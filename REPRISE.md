@@ -69,7 +69,7 @@ Le curseur se cache avec les boutons sous Windows seulement (`native.rs`) : zgx 
 ### Petits défauts connus
 
 - À l'ajout d'une source, une réponse 404 du fournisseur s'affiche telle quelle. Dire que l'adresse ou le compte est peut-être faux, ou que le fournisseur a un raté (c'était le cas chez le propriétaire).
-- La construction télécharge `libmpv-2.dll` depuis les versions publiées de `moderniptvplayer` : ne pas supprimer ce dépôt.
+- La construction télécharge `libmpv-2.dll` (version LGPL) depuis la version stable publiée par `mpv-player/mpv`, le dépôt officiel. Pour changer de version, modifier `LIBMPV_URL` et `LIBMPV_SHA256` ensemble dans les trois workflows.
 
 ## Vérifier son travail
 
