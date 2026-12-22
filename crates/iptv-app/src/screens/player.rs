@@ -607,7 +607,7 @@ fn audio_menu(app: &App, open: Signal<bool>) -> View {
     });
     let choose = with!([app] move |id: Option<i64>| {
         if let Some(id) = id {
-            app.playback.select_audio(id);
+            app.select_audio(id);
         }
     });
     track_menu("Langue", Icon::Audio, open, choices, choose)

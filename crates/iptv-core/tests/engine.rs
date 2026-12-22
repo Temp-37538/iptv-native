@@ -1,6 +1,7 @@
 mod support;
 use iptv_core::{
     Engine, Error, Item, ItemQuery, Kind, Sort, SourceType, Target, Theme,
+    playback::TrackChoice,
     progress::NextKind,
     time::now_ms,
     vault::{MemoryVault, Vault},
@@ -358,9 +359,12 @@ fn settings_are_kept_between_runs() {
     assert_eq!(bench.engine.settings().unwrap().theme, Theme::Dark);
     bench.engine.update_settings(|settings| (settings.volume, settings.auto_next) = (250., false)).unwrap();
     bench.engine.update_settings(|settings| settings.theme = Theme::Light).unwrap();
+    let french = Some(TrackChoice { language: "fra".into(), title: None });
+    bench.engine.update_settings(|settings| settings.audio = french.clone()).unwrap();
     let again = Engine::open(&path, bench.vault.clone(), options()).unwrap();
     let settings = again.settings().unwrap();
     assert_eq!((settings.volume, settings.auto_next, settings.theme), (100., false, Theme::Light));
+    assert_eq!((settings.audio, settings.subtitle), (french, None));
 }
 
 #[test]

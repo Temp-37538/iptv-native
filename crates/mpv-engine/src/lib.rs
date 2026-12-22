@@ -659,6 +659,11 @@ impl Player {
         self.mpv.set_property("aid", &id.map_or("no".into(), |i| i.to_string()))
     }
 
+    /// Lets mpv choose, from the title's own default.
+    pub fn select_default_audio(&self) -> Result<()> {
+        self.mpv.set_property("aid", "auto")
+    }
+
     pub fn select_subtitle(&self, id: Option<i64>) -> Result<()> {
         self.mpv.set_property("sid", &id.map_or("no".into(), |i| i.to_string()))?;
         let track = id.and_then(|id| self.tracks().ok()?.into_iter().find(|t| t.kind == TrackKind::Sub && t.id == id));

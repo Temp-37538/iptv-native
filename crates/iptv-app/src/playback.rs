@@ -4,7 +4,10 @@ use crate::{
     app::{App, Peek},
     bridge,
 };
-use iptv_core::{Target, playback::remember_subtitle};
+use iptv_core::{
+    Target,
+    playback::{TrackChoice, remember_track},
+};
 use iptv_player::{Entry, Notice, Output, Remote, Track};
 use std::{
     cell::{Cell, RefCell},
@@ -116,11 +119,6 @@ impl Playback {
         self.remote().set_muted(muted);
     }
 
-    pub fn select_audio(&self, id: i64) {
-        self.remote().select_audio(id);
-        self.audio.update(|tracks| choose(tracks, Some(id)));
-    }
-
     /// A new title: nothing is known of it yet.
     fn reset(&self, playing: Playing) {
         self.playing.set(Some(playing));
@@ -140,10 +138,15 @@ impl Playback {
     }
 }
 
-fn choose(tracks: &mut [Track], id: Option<i64>) {
-    for track in tracks {
-        track.selected = Some(track.id) == id;
-    }
+/// Marks the track `id` as the one, and gives what to remember of it.
+fn choose(tracks: &Signal<Vec<Track>>, id: Option<i64>) -> Option<TrackChoice> {
+    tracks.update(|tracks| {
+        for track in tracks {
+            track.selected = Some(track.id) == id;
+        }
+    });
+    let chosen = tracks.with_untracked(|tracks| tracks.iter().find(|t| t.selected).map(iptv_player::language_track));
+    remember_track(chosen.as_ref())
 }
 
 impl App {
@@ -270,14 +273,15 @@ impl App {
         }
     }
 
+    pub fn select_audio(&self, id: i64) {
+        self.playback.remote().select_audio(id);
+        let choice = choose(&self.playback.audio, Some(id));
+        self.change_settings(move |settings| settings.audio = choice, false);
+    }
+
     pub fn select_subtitle(&self, id: Option<i64>) {
         self.playback.remote().select_subtitle(id);
-        self.playback.subtitles.update(|tracks| choose(tracks, id));
-        let chosen = self
-            .playback
-            .subtitles
-            .with_untracked(|tracks| tracks.iter().find(|track| track.selected).map(iptv_player::subtitle));
-        let choice = remember_subtitle(chosen.as_ref());
+        let choice = choose(&self.playback.subtitles, id);
         self.change_settings(move |settings| settings.subtitle = choice, false);
     }
 

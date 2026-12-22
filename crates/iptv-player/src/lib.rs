@@ -6,7 +6,7 @@ mod remote;
 use awake::Awake;
 use iptv_core::{
     Engine, Episode, Season, Series, Target,
-    playback::{LIVE_RETRY_RESET, SubtitleTrack, choose_subtitle, live_retry, mpv_volume},
+    playback::{LIVE_RETRY_RESET, LanguageTrack, TrackChoice, choose_track, live_retry, mpv_volume},
     progress::{Pace, episode_label},
     time::now_ms,
 };
@@ -121,9 +121,9 @@ struct Playback<'a> {
     awake: Awake,
 }
 
-/// What tells a subtitle track apart from one title to the next.
-pub fn subtitle(track: &Track) -> SubtitleTrack {
-    SubtitleTrack { id: track.id, language: track.lang.clone(), title: track.title.clone() }
+/// What tells a track apart from one title to the next.
+pub fn language_track(track: &Track) -> LanguageTrack {
+    LanguageTrack { id: track.id, language: track.lang.clone(), title: track.title.clone() }
 }
 
 fn say(error: iptv_core::Error) -> String {
@@ -140,6 +140,8 @@ impl Playback<'_> {
         let address = self.engine.address(self.source_id, target).map_err(say)?;
         let _ = self.player.set_title(name);
         let load = |from: Option<f64>| self.player.load(address.reveal(), from).map_err(|error| error.to_string());
+        // mpv would keep the number of the track chosen in the title before.
+        let _ = self.player.select_default_audio();
         load(start.map(|seconds| seconds as f64))?;
 
         let mut pace = Pace::default();
@@ -219,15 +221,22 @@ impl Playback<'_> {
         }
     }
 
-    /// Shows the subtitles last chosen, then tells what the title has.
+    /// Takes the language and the subtitles last chosen, then tells what the
+    /// title has.
     fn opened(&self) -> Result<(), String> {
         let tracks = |kind| {
             let all = self.player.tracks().unwrap_or_default();
             all.into_iter().filter(|track| track.kind == kind).collect::<Vec<_>>()
         };
-        let subtitles: Vec<_> = tracks(TrackKind::Sub).iter().map(subtitle).collect();
-        let choice = self.engine.settings().map_err(say)?.subtitle;
-        let _ = self.player.select_subtitle(choose_subtitle(&subtitles, choice.as_ref()));
+        let settings = self.engine.settings().map_err(say)?;
+        let find = |kind, choice: Option<&TrackChoice>| {
+            choose_track(&tracks(kind).iter().map(language_track).collect::<Vec<_>>(), choice)
+        };
+        // Without that language, the audio stays the title's own choice.
+        if let Some(id) = find(TrackKind::Audio, settings.audio.as_ref()) {
+            let _ = self.player.select_audio(Some(id));
+        }
+        let _ = self.player.select_subtitle(find(TrackKind::Sub, settings.subtitle.as_ref()));
         (self.tell)(Notice::Tracks { audio: tracks(TrackKind::Audio), subtitles: tracks(TrackKind::Sub) });
         Ok(())
     }

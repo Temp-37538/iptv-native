@@ -3,7 +3,7 @@ use crate::{
     http::{Http, HttpOptions},
     m3u,
     model::{Account, Category, Details, Item, Kind, Movie, Programme, SecretUrl, Series, Source, SourceType, Target},
-    playback::SubtitleChoice,
+    playback::TrackChoice,
     progress::{Continue, NextKind, Resume, episode_label, is_completed, next_episode},
     store::{ProgressRow, SourceRow, Store, Veil},
     text::{clip, search_tokens},
@@ -136,8 +136,10 @@ pub struct Settings {
     pub auto_next: bool,
     /// Leaves out every category and title for adults.
     pub adult_lock: bool,
+    /// `None`: the title's own choice.
+    pub audio: Option<TrackChoice>,
     /// `None`: subtitles off.
-    pub subtitle: Option<SubtitleChoice>,
+    pub subtitle: Option<TrackChoice>,
     /// The sidebar is folded to its icons.
     pub sidebar_folded: bool,
     /// The parts whose links are unfolded in the sidebar.
@@ -151,6 +153,7 @@ impl Default for Settings {
             volume: 100.,
             auto_next: true,
             adult_lock: false,
+            audio: None,
             subtitle: None,
             sidebar_folded: false,
             sidebar_parts: Vec::new(),
