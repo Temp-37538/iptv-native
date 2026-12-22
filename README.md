@@ -18,6 +18,7 @@ Windows peut afficher un avertissement, le programme n'étant pas signé : « In
 ### Raccourcis
 
 - `Ctrl + F` ou `Ctrl + K` : recherche.
+- `Ctrl + B` : replier ou déplier la barre latérale.
 - `Alt + ←` ou le bouton précédent de la souris : retour.
 - Double clic sur une chaîne : la regarder. Un clic montre son programme.
 - Dans la fenêtre de lecture : espace pour la pause, flèches pour avancer, `f` pour le plein écran, `q` pour fermer.

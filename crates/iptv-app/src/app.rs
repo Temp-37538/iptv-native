@@ -19,6 +19,7 @@ use zgx::{
     background::BackgroundPool,
     compose::Context,
     reactive::{Runtime, Signal},
+    scene::Rect,
 };
 use zgx_components::{Toast, ToastKind, Toaster};
 use zgx_desktop::TaskSpawner;
@@ -112,6 +113,8 @@ pub struct Shared {
     pub runtime: Runtime,
     pub tasks: TaskSpawner,
     pub viewport: Signal<(f32, f32)>,
+    /// The window's own buttons, over the header.
+    pub controls: Signal<Option<Rect>>,
     pool: BackgroundPool,
 
     pub route: Signal<Route>,
@@ -124,6 +127,9 @@ pub struct Shared {
     pub syncing: Signal<Option<(i64, String)>>,
     pub form: Signal<Option<Form>>,
     pub settings: Signal<Settings>,
+    pub sidebar_folded: Signal<bool>,
+    /// The parts whose links are unfolded in the sidebar.
+    pub sidebar_parts: Signal<Vec<Kind>>,
     pub favorites: Signal<HashSet<Key>>,
     pub watch_later: Signal<HashSet<Key>>,
     /// Bumped when the catalogue or what was watched changes.
@@ -157,6 +163,7 @@ impl App {
         runtime: Runtime,
         tasks: TaskSpawner,
         viewport: Signal<(f32, f32)>,
+        controls: Signal<Option<Rect>>,
     ) -> Result<Self, String> {
         let sources = engine.sources().map_err(say)?;
         let settings = engine.settings().map_err(say)?;
@@ -184,6 +191,8 @@ impl App {
             sources: r.signal(sources),
             syncing: r.signal(None),
             form: r.signal(None),
+            sidebar_folded: r.signal(settings.sidebar_folded),
+            sidebar_parts: r.signal(settings.sidebar_parts.clone()),
             settings: r.signal(settings),
             favorites: r.signal(HashSet::new()),
             watch_later: r.signal(HashSet::new()),
@@ -200,6 +209,7 @@ impl App {
             images,
             tasks,
             viewport,
+            controls,
             runtime: runtime.clone(),
         }));
         app.refresh_lists();
@@ -315,6 +325,28 @@ impl App {
             self.can_go_back.set(!self.history.borrow().is_empty());
             self.route.set(previous);
         }
+    }
+
+    pub fn search_in(&self, kind: Option<Kind>) {
+        self.query_kind.set(kind);
+        self.go(Route::Search);
+    }
+
+    pub fn fold_sidebar(&self, folded: bool) {
+        self.sidebar_folded.set(folded);
+        self.change_settings(move |settings| settings.sidebar_folded = folded, false);
+    }
+
+    /// Unfolds or folds the links of a part of the catalogue.
+    pub fn unfold_part(&self, kind: Kind, unfolded: bool) {
+        self.sidebar_parts.update(|parts| {
+            parts.retain(|part| *part != kind);
+            if unfolded {
+                parts.push(kind);
+            }
+        });
+        let parts = self.sidebar_parts.get_untracked();
+        self.change_settings(move |settings| settings.sidebar_parts = parts, false);
     }
 
     // ------------------------------------------------------------- sources --

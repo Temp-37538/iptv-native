@@ -39,12 +39,7 @@ L'ordre a été proposé au propriétaire, qui ne l'a pas encore validé : le lu
 
 ### 1. Aligner les écrans sur le site
 
-Comparer chaque écran, captures côte à côte. Barre latérale d'abord (`components/ui/sidebar.tsx`, `app-sidebar.tsx`, `nav-main.tsx`, `nav-projects.tsx`) :
-
-- texte des liens en graisse 400, 500 seulement pour la page ouverte (l'appli met 500 partout) ;
-- fond de la page ouverte en `--sidebar-accent` plein, texte en `--sidebar-accent-foreground` (l'appli met un brun transparent) ;
-- liens de 32 px de haut, icônes de 16 px, titres de groupe en 12 px graisse 500 (l'appli : 38 px, 17 px) ;
-- vérifier que Windows prend la bonne graisse d'Inter : le texte y paraît plus gras que demandé.
+Comparer chaque écran, captures côte à côte. La barre latérale et l'en-tête sont faits (`screens/sidebar.rs`, `screens/header.rs`). Reste à vérifier que Windows prend la bonne graisse d'Inter : le texte y paraissait plus gras que demandé.
 
 Inventé sans modèle, à revoir face au site : la colonne des catégories, le panneau du guide (EPG) à droite des chaînes, les réglages, les textes. Manque aussi le thème clair, qui existe sur le site.
 

@@ -60,9 +60,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let running = running.clone();
             move |cx| {
                 theme(cx.ui.theme());
+                // Ctrl + F opens the app's own search.
+                cx.ui.set_find_in_page(false);
                 let app = engine.clone().and_then(|engine| {
                     let images = media::Images::new(folder.join("images")).map_err(|error| error.to_string())?;
-                    App::new(engine, images, cx.ui.runtime.clone(), cx.tasks.clone(), cx.viewport.clone())
+                    let (viewport, controls) = (cx.viewport.clone(), cx.window_info.controls.clone());
+                    App::new(engine, images, cx.ui.runtime.clone(), cx.tasks.clone(), viewport, controls)
                 });
                 match app {
                     Ok(app) => {

@@ -127,11 +127,22 @@ pub struct Settings {
     pub adult_lock: bool,
     /// `None`: subtitles off.
     pub subtitle: Option<SubtitleChoice>,
+    /// The sidebar is folded to its icons.
+    pub sidebar_folded: bool,
+    /// The parts whose links are unfolded in the sidebar.
+    pub sidebar_parts: Vec<Kind>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { volume: 100., auto_next: true, adult_lock: false, subtitle: None }
+        Self {
+            volume: 100.,
+            auto_next: true,
+            adult_lock: false,
+            subtitle: None,
+            sidebar_folded: false,
+            sidebar_parts: Vec::new(),
+        }
     }
 }
 
