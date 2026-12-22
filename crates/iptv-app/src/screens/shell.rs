@@ -1,5 +1,5 @@
-//! The window around the screens: the sidebar, the way back, what plays.
-use super::{browse, cards::kind_name, form, home, live, saved, search, settings, title};
+//! The window around the screens: the sidebar and the way back.
+use super::{browse, cards::kind_name, form, home, live, player, saved, search, settings, title};
 use crate::{
     app::{App, Form, Route},
     ui::*,
@@ -16,7 +16,10 @@ pub const SIDEBAR_WIDTH: f32 = 228.;
 pub const MARGINS: f32 = 72.;
 
 pub fn shell(app: &App) -> View {
-    let keys = with!([app] move |event: &mut zgx::input::EventContext| match &event.event {
+    let watching = with!([app] move || app.playback.playing.with(Option::is_some));
+    let keys = with!([app, watching] move |event: &mut zgx::input::EventContext| match &event.event {
+        // The player covers the screens and has its own shortcuts.
+        _ if watching() => {}
         InputEvent::KeyDown { key, modifiers, repeat: false } => {
             let find = matches!(key, Key::Character(c) if modifiers.control && matches!(c.as_str(), "f" | "k"));
             if find {
@@ -45,40 +48,38 @@ pub fn shell(app: &App) -> View {
                 with!([app] move |none, _| if none { welcome(&app) } else { inside(&app) }),
             )
             .w_full()
-            .h_full(),
+            .h_full()
+            .reactive_style(move || match watching() {
+                true => Styles::new().invisible(),
+                false => Styles::new().visible(),
+            }),
         )
         .child(form::modal_form(app))
+        .child(player::player(app))
         .child(zgx_components::toast_host())
 }
 
 fn inside(app: &App) -> View {
-    let main = column()
-        .h_full()
-        .flex_grow(1.)
-        .flex_basis(0.)
-        .min_w(0.)
-        .child(top_strip(app))
-        .child(
-            switch(
-                with!([app] move || app.route.get()),
-                with!([app] move |route, cx| match route {
-                    Route::Home => home::screen(&app, cx),
-                    Route::Browse(Kind::Live) => live::screen(&app, cx),
-                    Route::Browse(kind) => browse::screen(&app, kind, cx),
-                    Route::Title(item) => title::screen(&app, item, cx),
-                    Route::Search => search::screen(&app, cx),
-                    Route::Favorites => saved::screen(&app, true, cx),
-                    Route::WatchLater => saved::screen(&app, false, cx),
-                    Route::Settings => settings::screen(&app, cx),
-                }),
-            )
-            .flex_col()
-            .items_stretch()
-            .w_full()
-            .flex_grow(1.)
-            .flex_basis(0.),
+    let main = column().h_full().flex_grow(1.).flex_basis(0.).min_w(0.).child(top_strip(app)).child(
+        switch(
+            with!([app] move || app.route.get()),
+            with!([app] move |route, cx| match route {
+                Route::Home => home::screen(&app, cx),
+                Route::Browse(Kind::Live) => live::screen(&app, cx),
+                Route::Browse(kind) => browse::screen(&app, kind, cx),
+                Route::Title(item) => title::screen(&app, item, cx),
+                Route::Search => search::screen(&app, cx),
+                Route::Favorites => saved::screen(&app, true, cx),
+                Route::WatchLater => saved::screen(&app, false, cx),
+                Route::Settings => settings::screen(&app, cx),
+            }),
         )
-        .child(now_playing(app));
+        .flex_col()
+        .items_stretch()
+        .w_full()
+        .flex_grow(1.)
+        .flex_basis(0.),
+    );
     row().w_full().h_full().items_stretch().child(sidebar(app)).child(main)
 }
 
@@ -226,38 +227,6 @@ fn entry(symbol: Icon, label: &str, lit: bool) -> View {
         .hover(|s| s.bg(rgb(RAISED)))
         .child(icon(symbol, 15., if lit { PRIMARY } else { MUTED }))
         .child(text(label.to_owned()).truncate().flex_grow(1.).flex_basis(0.))
-}
-
-fn now_playing(app: &App) -> View {
-    switch_or_none(
-        with!([app] move || app.playing.get()),
-        with!([app] move |playing, _| {
-            let playing = playing?;
-            Some(
-                row()
-                    .w_full()
-                    .h(64.)
-                    .shrink_0()
-                    .px(24.)
-                    .gap(14.)
-                    .items_center()
-                    .bg(rgb(CARD))
-                    .border_edges(zgx::scene::Insets { top: 1., ..Default::default() })
-                    .border_color(rgb(BORDER))
-                    .child(icon_filled(Icon::Play, 16., PRIMARY))
-                    .child(
-                        column()
-                            .flex_grow(1.)
-                            .flex_basis(0.)
-                            .gap(2.)
-                            .child(text(playing.name).w_full().font_weight(500).truncate())
-                            .child(muted(playing.state, 12.)),
-                    )
-                    .child(secondary(Some(Icon::X), "Arrêter").h(36.).on_click(with!([app] move || app.stop()))),
-            )
-        }),
-    )
-    .w_full()
 }
 
 /// Nothing yet: the first source to add.

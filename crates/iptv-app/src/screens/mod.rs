@@ -3,6 +3,7 @@ pub mod cards;
 pub mod form;
 pub mod home;
 pub mod live;
+pub mod player;
 pub mod saved;
 pub mod search;
 pub mod settings;

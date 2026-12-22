@@ -44,6 +44,8 @@ icons! {
     ChevronDown = "chevron-down", ChevronRight = "chevron-right", Done = "circle-check", EyeOff = "eye-off",
     Film = "film", Heart = "heart", Home = "house", List = "list-video", Movies = "clapperboard",
     Pencil = "pencil", Pin = "pin", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
+    Audio = "audio-lines", Captions = "captions", Maximize = "maximize", Minimize = "minimize", Pause = "pause",
+    Replay = "rotate-ccw", Volume = "volume-2", VolumeOff = "volume-x",
     Series = "library", Settings = "settings", Star = "star", Trash = "trash", Tv = "tv", X = "x",
 }
 

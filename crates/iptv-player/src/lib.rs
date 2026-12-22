@@ -1,29 +1,64 @@
-//! La lecture d'un titre dans la fenêtre de mpv, avec la reprise et l'épisode
-//! suivant. Bloquante : sur un fil à elle.
+//! La lecture d'un titre, dans la fenêtre de l'application ou dans celle de
+//! mpv, avec la reprise et l'épisode suivant. Bloquante : sur un fil à elle.
+mod awake;
+mod remote;
+
+use awake::Awake;
 use iptv_core::{
-    Engine, Target,
-    playback::{LIVE_RETRY_RESET, live_retry, mpv_volume},
+    Engine, Episode, Season, Series, Target,
+    playback::{LIVE_RETRY_RESET, SubtitleTrack, choose_subtitle, live_retry, mpv_volume},
     progress::{NextKind, Pace, episode_label},
     time::now_ms,
 };
 use mpv_engine::{EndReason, Event, Library, Player, PlayerOptions, PropValue};
+pub use mpv_engine::{Track, TrackKind};
+pub use remote::{Picture, Remote};
 use std::{
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::{Duration, Instant},
 };
 
 /// What happens during a playback, for the interface to show.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Notice {
     /// A title starts, from this many seconds when it was left part way.
-    Started { name: String, target: Target, from: Option<i64> },
+    Started {
+        name: String,
+        target: Target,
+        from: Option<i64>,
+    },
     /// The picture is there.
     Playing,
     /// The channel dropped and is tried again.
     Retrying,
     /// The position could not be saved.
     NotSaved(String),
+    Paused(bool),
+    /// Where it is, in seconds, a few times a second. No duration: 0.
+    At {
+        position: f64,
+        duration: f64,
+    },
+    /// The languages and subtitles of the title, once it is open.
+    Tracks {
+        audio: Vec<Track>,
+        subtitles: Vec<Track>,
+    },
 }
+
+/// Where the picture goes.
+pub enum Output<'a> {
+    /// A window of mpv's, with mpv's own controls.
+    Window,
+    /// The application's window, which draws the picture and the controls.
+    Embedded(&'a Remote),
+}
+
+/// How often `Notice::At` is sent.
+const POSITION_EVERY: Duration = Duration::from_millis(250);
 
 /// Plays `target`, then the next episodes if the settings say so, until the
 /// window is closed, `stop` is set or nothing follows.
@@ -32,30 +67,44 @@ pub fn play(
     source_id: i64,
     name: &str,
     target: Target,
+    output: Output<'_>,
     stop: &AtomicBool,
     tell: &dyn Fn(Notice),
 ) -> Result<(), String> {
     let library = Library::open_default().map_err(|_| "libmpv-2.dll est introuvable à côté du programme.")?;
-    let extra = [
+    let own_window = [
         ("force-window", "yes"),
         ("autofit-larger", "90%x90%"),
         ("osc", "yes"),
         ("input-default-bindings", "yes"),
         ("input-vo-keyboard", "yes"),
+        ("title", "${media-title}"),
     ];
-    let mut extra: Vec<(String, String)> = extra.map(|(key, value)| (key.into(), value.into())).into();
+    let options: &[(&str, &str)] = match output {
+        Output::Window => &own_window,
+        Output::Embedded(_) => &[],
+    };
+    let owned = |(key, value): (&str, &str)| (key.to_owned(), value.to_owned());
+    let mut extra: Vec<(String, String)> = options.iter().copied().map(owned).collect();
     // For trials: "vo=x11,ao=null".
     let trial = std::env::var("IPTV_MPV").unwrap_or_default();
-    extra.extend(
-        trial.split(',').filter_map(|option| option.split_once('=')).map(|(key, value)| (key.into(), value.into())),
-    );
-    extra.push(("title".into(), "${media-title}".into()));
-    let player =
-        Player::new(library, &PlayerOptions { extra, ..Default::default() }).map_err(|error| error.to_string())?;
+    extra.extend(trial.split(',').filter_map(|option| option.split_once('=')).map(owned));
+    let mut options = PlayerOptions { extra, ..Default::default() };
+    if let Output::Embedded(_) = output {
+        options.extra.push(("vo".into(), "libmpv".into()));
+        // The picture is needed in memory: hardware decoders that copy back.
+        options.hwdec = "auto-copy-safe".into();
+    }
+    let player = Arc::new(Player::new(library, &options).map_err(|error| error.to_string())?);
+    let _drawing = match output {
+        Output::Window => None,
+        Output::Embedded(remote) => Some(remote.attach(&player)?),
+    };
     let volume = engine.settings().map_err(|error| error.to_string())?.volume;
     let _ = player.set_volume(mpv_volume(volume));
 
-    let playback = Playback { engine, player: &player, source_id, stop, tell };
+    let awake = Awake;
+    let playback = Playback { engine, player: &player, source_id, stop, tell, awake };
     let (mut name, mut target) = (name.to_owned(), target);
     while let Some((next_name, next)) = playback.one(&name, &target)? {
         (name, target) = (next_name, next);
@@ -69,6 +118,12 @@ struct Playback<'a> {
     source_id: i64,
     stop: &'a AtomicBool,
     tell: &'a dyn Fn(Notice),
+    awake: Awake,
+}
+
+/// What tells a subtitle track apart from one title to the next.
+pub fn subtitle(track: &Track) -> SubtitleTrack {
+    SubtitleTrack { id: track.id, language: track.lang.clone(), title: track.title.clone() }
 }
 
 fn say(error: iptv_core::Error) -> String {
@@ -89,6 +144,7 @@ impl Playback<'_> {
 
         let mut pace = Pace::default();
         let (mut position, mut duration) = (0., 0.);
+        let mut told = None::<Instant>;
         let (mut attempt, mut playing_since) = (0, None::<Instant>);
         let mut save = |position: f64, duration: f64, force: bool, ended: bool| {
             if live {
@@ -112,11 +168,20 @@ impl Playback<'_> {
                 Event::Property { name, value: PropValue::Double(value) } if name == "time-pos" => {
                     position = value;
                     save(position, duration, false, false);
+                    if told.is_none_or(|at| at.elapsed() >= POSITION_EVERY) {
+                        told = Some(Instant::now());
+                        (self.tell)(Notice::At { position, duration });
+                    }
                 }
                 Event::Property { name, value: PropValue::Double(value) } if name == "duration" => duration = value,
-                Event::Property { name, value: PropValue::Bool(true) } if name == "pause" => {
-                    save(position, duration, true, false)
+                Event::Property { name, value: PropValue::Bool(paused) } if name == "pause" => {
+                    if paused {
+                        save(position, duration, true, false);
+                    }
+                    self.awake.keep(!paused);
+                    (self.tell)(Notice::Paused(paused));
                 }
+                Event::FileLoaded => self.opened()?,
                 Event::PlaybackRestart => {
                     playing_since = Some(Instant::now());
                     (self.tell)(Notice::Playing);
@@ -152,6 +217,19 @@ impl Playback<'_> {
         }
     }
 
+    /// Shows the subtitles last chosen, then tells what the title has.
+    fn opened(&self) -> Result<(), String> {
+        let tracks = |kind| {
+            let all = self.player.tracks().unwrap_or_default();
+            all.into_iter().filter(|track| track.kind == kind).collect::<Vec<_>>()
+        };
+        let subtitles: Vec<_> = tracks(TrackKind::Sub).iter().map(subtitle).collect();
+        let choice = self.engine.settings().map_err(say)?.subtitle;
+        let _ = self.player.select_subtitle(choose_subtitle(&subtitles, choice.as_ref()));
+        (self.tell)(Notice::Tracks { audio: tracks(TrackKind::Audio), subtitles: tracks(TrackKind::Sub) });
+        Ok(())
+    }
+
     fn wait(&self, time: Duration) {
         let end = Instant::now() + time;
         while Instant::now() < end && !self.stop.load(Relaxed) {
@@ -174,9 +252,59 @@ impl Playback<'_> {
         let Some((season, episode)) = series.episodes().find(|(_, episode)| episode.id == id) else {
             return Ok(None);
         };
-        // The name ends with the label of the episode just played.
-        let show = if series.details.name.is_empty() { name } else { &series.details.name };
-        let name = format!("{show} {}", episode_label(season.number, episode.number));
+        let name = episode_name(&series, name, season, episode);
         Ok(Some((name, Target::Episode { series_id: series_id.clone(), id })))
+    }
+}
+
+/// `name` is what the series is called when its provider does not say.
+fn episode_name(series: &Series, name: &str, season: &Season, episode: &Episode) -> String {
+    let show = if series.details.name.is_empty() { name } else { &series.details.name };
+    format!("{show} {}", episode_label(season.number, episode.number))
+}
+
+/// A title and how to play it.
+pub type Entry = (String, Target);
+
+/// The episodes before and after `target`, in watching order.
+pub fn neighbors(series: &Series, name: &str, target: &Target) -> (Option<Entry>, Option<Entry>) {
+    let Target::Episode { series_id, id } = target else { return (None, None) };
+    let episodes: Vec<_> = series.episodes().collect();
+    let Some(at) = episodes.iter().position(|(_, episode)| episode.id == *id) else { return (None, None) };
+    let entry = |at: usize| {
+        let (season, episode) = episodes.get(at)?;
+        let target = Target::Episode { series_id: series_id.clone(), id: episode.id.clone() };
+        Some((episode_name(series, name, season, episode), target))
+    };
+    (at.checked_sub(1).and_then(entry), entry(at + 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn episodes_follow_each_other_across_seasons() {
+        let season = |number, ids: &[&str]| Season {
+            number,
+            episodes: ids
+                .iter()
+                .zip(1..)
+                .map(|(id, number)| Episode { id: id.to_string(), number, ..Default::default() })
+                .collect(),
+            ..Default::default()
+        };
+        let mut series = Series { seasons: vec![season(1, &["a", "b"]), season(2, &["c"])], ..Default::default() };
+        series.details.name = "Le Bureau".into();
+        let target = |id: &str| Target::Episode { series_id: "7".into(), id: id.into() };
+        let around = |id: &str| neighbors(&series, "", &target(id));
+        assert_eq!(around("a"), (None, Some(("Le Bureau S1 E02".into(), target("b")))));
+        assert_eq!(
+            around("b"),
+            (Some(("Le Bureau S1 E01".into(), target("a"))), Some(("Le Bureau S2 E01".into(), target("c"))))
+        );
+        assert_eq!(around("c"), (Some(("Le Bureau S1 E02".into(), target("b"))), None));
+        assert_eq!(around("gone"), (None, None));
+        assert_eq!(neighbors(&series, "", &Target::Movie { id: "a".into() }), (None, None));
     }
 }
