@@ -1,7 +1,7 @@
 //! The sources, playback, the adult lock and the hidden categories.
-use super::{cards::kind_name, home::subscription};
+use super::{cards::kind_name, home::subscription, parts::*};
 use crate::{
-    app::{App, Form, Peek},
+    app::{App, Peek, Route},
     clock,
     ui::{rgb, *},
     with,
@@ -17,16 +17,14 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
     )
     .flex_col()
     .w_full()
-    .gap(12.)
     .items_stretch();
-    let add = primary(Some(Icon::Plus), "Ajouter une source").on_click(with!([app] move || {
-        app.form.set(Some(Form::Add));
-    }));
+    let add =
+        primary(Some(Icon::Plus), "Ajouter une source").on_click(with!([app] move || app.go(Route::AddSource(None))));
     let content = column()
         .max_w(820.)
         .gap(40.)
         .items_stretch()
-        .child(serif("Réglages", 40.).heading(1))
+        .child(page_title("Réglages"))
         .child(part("Apparence", appearance(app)))
         .child(part("Sources", column().w_full().gap(16.).items_stretch().child(sources).child(row().child(add))))
         .child(part("Lecture", playback(app, cx)))
@@ -44,11 +42,11 @@ impl std::hash::Hash for ById {
 }
 
 fn part(title: &str, content: View) -> View {
-    column().w_full().gap(16.).items_stretch().child(section(title)).child(content)
+    column().w_full().gap(16.).items_stretch().child(section_title(title)).child(content)
 }
 
 fn block() -> View {
-    column().w_full().p(20.).gap(16.).items_stretch().rounded(16.).bg(rgb(CARD)).border_1().border_color(rgb(BORDER))
+    column().w_full().gap(20.).items_stretch()
 }
 
 fn source_card(app: &App, source: Source, cx: &mut Context) -> View {
@@ -85,9 +83,10 @@ fn source_card(app: &App, source: Source, cx: &mut Context) -> View {
                 .child(danger("Supprimer, favoris compris").h(34.).on_click(with!([app] move || app.remove_source(id)))),
         }),
     );
-    block().p(18.).child(
+    column().w_full().items_stretch().child(divider()).child(
         row()
             .w_full()
+            .py(16.)
             .gap(14.)
             .items_center()
             .child(
@@ -111,7 +110,7 @@ fn source_card(app: &App, source: Source, cx: &mut Context) -> View {
                             .on_click(with!([app] move || app.sync(id))),
                     )
                     .child(icon_button(Icon::Pencil, "Modifier").on_click(with!([app, source] move || {
-                        app.form.set(Some(Form::Change(source.clone())));
+                        app.editing.set(Some(source.clone()));
                     })))
                     .child(remove),
             ),
@@ -249,7 +248,7 @@ fn hidden(app: &App, cx: &mut Context) -> View {
     );
     block()
         .child(toggle("Verrou adulte", "Retire les catégories pour adultes de partout, recherche comprise.", lock))
-        .child(div().w_full().h(1.).bg(rgb(BORDER)))
+        .child(divider())
         .child(text("Catégories masquées").font_weight(500))
         .child(lines)
 }

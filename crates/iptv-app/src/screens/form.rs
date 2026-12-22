@@ -1,48 +1,98 @@
-//! The form that adds a source or changes its account.
+//! The form that changes a source, and what it shares with the pages that
+//! add one.
 use crate::{
-    app::{App, Form, Peek},
+    app::{App, Peek},
     ui::{rgb, *},
     with,
 };
-use iptv_core::SourceType;
-use zgx::compose::prelude::*;
+use iptv_core::{Source, SourceType};
+use zgx::{compose::prelude::*, reactive::Signal};
 
-pub fn modal_form(app: &App) -> View {
+/// A field under its name.
+pub fn labelled(label: &str, input: View) -> View {
+    column().w_full().gap(8.).items_stretch().child(text(label.to_owned()).text_size(14.).font_weight(500)).child(input)
+}
+
+/// A tall field with an icon. `with` completes the input itself.
+pub fn icon_field(
+    symbol: Icon,
+    label: &str,
+    placeholder: &str,
+    value: Signal<String>,
+    with: impl FnOnce(View) -> View,
+) -> View {
+    let input = text_input(label, value)
+        .placeholder(placeholder)
+        .placeholder_color(fade(MUTED, 0.8))
+        .apply(bare_field)
+        .text_size(14.);
+    row()
+        .w_full()
+        .h(48.)
+        .px(12.)
+        .gap(12.)
+        .items_center()
+        .rounded(6.)
+        .bg(fade(RAISED, 0.3))
+        .border_1()
+        .border_color(rgb(BORDER))
+        .child(icon(symbol, 16., MUTED))
+        .child(with(input))
+}
+
+/// Why the form was refused.
+pub fn message(error: Signal<Option<String>>) -> View {
+    switch_or_none(
+        move || error.get(),
+        |error, _| {
+            error.map(|error| {
+                row()
+                    .w_full()
+                    .px(16.)
+                    .py(12.)
+                    .rounded(8.)
+                    .bg(rgb(CARD))
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .child(text(error).text_color(rgb(DANGER)).text_wrap(true).flex_grow(1.).flex_basis(0.))
+            })
+        },
+    )
+    .w_full()
+}
+
+pub fn edit_source(app: &App) -> View {
     let app = app.clone();
     component(move |cx| {
         let open = cx.state(false);
         let effect = app.runtime.effect(with!([app, open] move || {
-            open.set(app.form.with(Option::is_some));
+            open.set(app.editing.with(Option::is_some));
         }));
         cx.retain(effect);
-        let close = with!([app] move || { app.form.set(None); });
+        let close = with!([app] move || { app.editing.set(None); });
         modal("Source", open)
             .on_dismiss(close)
             .w(462.)
             .p(0.)
             .bg(rgb(OVERLAY))
-            .rounded(20.)
+            .rounded(12.)
             .border_1()
             .border_color(rgb(BORDER))
             .child(switch_or_none(
-                with!([app] move || app.form.get()),
-                with!([app] move |form, cx| form.map(|form| content(&app, form, cx))),
+                with!([app] move || app.editing.get()),
+                with!([app] move |source, cx| source.map(|source| content(&app, source, cx))),
             ))
     })
 }
 
-fn content(app: &App, form: Form, cx: &mut Context) -> View {
-    let changed = match &form {
-        Form::Add => None,
-        Form::Change(source) => Some(source.clone()),
-    };
-    let xtream = cx.state(changed.as_ref().is_none_or(|source| source.source_type == SourceType::Xtream));
-    let name = cx.state(changed.as_ref().map(|source| source.name.clone()).unwrap_or_default());
+fn content(app: &App, source: Source, cx: &mut Context) -> View {
+    let is_xtream = source.source_type == SourceType::Xtream;
+    let name = cx.state(source.name.clone());
     let [server, username, password, address] = [(); 4].map(|()| cx.state(String::new()));
     let error = cx.state(None::<String>);
     let busy = cx.state(false);
 
-    let submit = with!([app, xtream, name, server, username, password, address, error, busy, changed] move || {
+    let submit = with!([app, name, server, username, password, address, error, busy] move || {
         if busy.get_untracked() {
             return;
         }
@@ -50,23 +100,13 @@ fn content(app: &App, form: Form, cx: &mut Context) -> View {
         busy.set(true);
         let [name, server, username, password, address] =
             [&name, &server, &username, &password, &address].map(|field| field.with_untracked(|t| t.trim().to_owned()));
-        let (is_xtream, before) = (xtream.get_untracked(), changed.clone());
+        let before = source.clone();
         let work = move |engine: &iptv_core::Engine| {
-            let Some(before) = before else {
-                let added = match is_xtream {
-                    true => engine.add_xtream(&name, &server, &username, &password),
-                    false => engine.add_m3u(&name, &address),
-                };
-                return added.map(|source| (source.id, true));
-            };
             if !name.is_empty() && name != before.name {
                 engine.rename_source(before.id, &name)?;
             }
             // Only the name when nothing else is typed.
-            let account = match is_xtream {
-                true => !(server.is_empty() && username.is_empty() && password.is_empty()),
-                false => !address.is_empty(),
-            };
+            let account = [&server, &username, &password, &address].iter().any(|field| !field.is_empty());
             if account {
                 match is_xtream {
                     true => engine.change_xtream(before.id, &server, &username, &password)?,
@@ -82,7 +122,7 @@ fn content(app: &App, form: Form, cx: &mut Context) -> View {
                 Ok((id, true)) => app.source_ready(id),
                 Ok((_, false)) => {
                     app.refresh_sources();
-                    app.form.set(None);
+                    app.editing.set(None);
                 }
                 Err(message) => {
                     error.set(Some(message));
@@ -91,32 +131,23 @@ fn content(app: &App, form: Form, cx: &mut Context) -> View {
         });
     });
 
-    let labelled = |label: &'static str, input: View| {
-        column().w_full().gap(6.).items_stretch().child(muted(label, 12.)).child(input)
-    };
-    let adding = changed.is_none();
-    let fields = switch(with!([xtream] move || xtream.get()), move |is_xtream, _| {
-        let fields = column().w_full().gap(14.).items_stretch();
-        if is_xtream {
-            fields
-                .child(labelled("Serveur", field("Serveur", "http://exemple.com:8080", server.clone())))
-                .child(labelled("Identifiant", field("Identifiant", "", username.clone())))
-                .child(labelled("Mot de passe", field("Mot de passe", "", password.clone()).secure(true)))
-        } else {
-            fields.child(labelled(
-                "Adresse de la playlist",
-                field("Adresse", "http://exemple.com/liste.m3u", address.clone()),
+    let fields = column().w_full().gap(16.).items_stretch();
+    let fields = if is_xtream {
+        fields
+            .child(labelled(
+                "Adresse du serveur",
+                icon_field(Icon::Globe, "Serveur", "http://exemple.com:8080", server, |f| f),
             ))
-        }
-    });
-    let choose = |is_xtream: bool, label: &'static str| {
-        pill(label, with!([xtream] move || xtream.get() == is_xtream)).on_click(with!([xtream] move || {
-            xtream.set(is_xtream);
-        }))
-    };
-    let hint = match adding {
-        true => "Les identifiants sont gardés dans le coffre de Windows, jamais ailleurs.",
-        false => "Laissez le compte vide pour ne changer que le nom.",
+            .child(labelled("Identifiant", icon_field(Icon::User, "Identifiant", "Votre identifiant", username, |f| f)))
+            .child(labelled(
+                "Mot de passe",
+                icon_field(Icon::Lock, "Mot de passe", "Votre mot de passe", password, |f| f.secure(true)),
+            ))
+    } else {
+        fields.child(labelled(
+            "Adresse M3U",
+            icon_field(Icon::Link, "Adresse", "http://exemple.com/playlist.m3u", address, |f| f),
+        ))
     };
     let on_key = on_enter(submit.clone());
     column()
@@ -128,38 +159,24 @@ fn content(app: &App, form: Form, cx: &mut Context) -> View {
         .font_family(SANS)
         .text_size(14.)
         .on_event(on_key)
-        .child(serif(if adding { "Ajouter une source" } else { "Modifier la source" }, 32.).heading(2))
-        .when(adding, |view| {
-            view.child(row().gap(8.).child(choose(true, "Compte Xtream")).child(choose(false, "Adresse M3U")))
-        })
-        .child(labelled("Nom", focused(field("Nom", "Mon abonnement", name), cx)))
+        .child(serif("Modifier la source", 32.).heading(2))
+        .child(
+            muted("Laissez le compte vide pour ne changer que le nom. Les favoris et la progression restent.", 14.)
+                .text_wrap(true),
+        )
+        .child(labelled("Nom", icon_field(Icon::List, "Nom", "Ma playlist", name, |f| focused(f, cx))))
         .child(fields)
-        .child(muted(hint, 12.).text_wrap(true))
-        .child(switch_or_none(with!([error] move || error.get()), |error, _| {
-            error.map(|error| {
-                row()
-                    .gap(10.)
-                    .p(12.)
-                    .rounded(10.)
-                    .items_center()
-                    .bg(fade(DANGER, 0.14))
-                    .child(icon(Icon::Alert, 16., DANGER))
-                    .child(text(error).text_size(13.).text_wrap(true).flex_grow(1.).flex_basis(0.))
-            })
-        }))
+        .child(message(error))
         .child(
             row()
                 .pt(4.)
                 .gap(10.)
                 .justify_end()
-                .child(secondary(None, "Annuler").on_click(with!([app] move || { app.form.set(None); })))
+                .child(secondary(None, "Annuler").on_click(with!([app] move || { app.editing.set(None); })))
                 .child(switch(with!([busy] move || busy.get()), move |busy, _| {
-                    let label = match (busy, adding) {
-                        (true, _) => "Vérification",
-                        (false, true) => "Ajouter",
-                        (false, false) => "Enregistrer",
-                    };
-                    primary(None, label).disabled(busy).on_click(submit.clone())
+                    primary(None, if busy { "Vérification..." } else { "Enregistrer" })
+                        .disabled(busy)
+                        .on_click(submit.clone())
                 })),
         )
 }

@@ -93,7 +93,9 @@ macro_rules! icons {
 }
 
 icons! {
-    Alert = "circle-alert", Bookmark = "bookmark", Check = "check", ChevronDown = "chevron-down",
+    Alert = "circle-alert", ArrowLeft = "arrow-left", File = "file-text", Globe = "globe", Link = "link-2",
+    Lock = "lock", RadioTower = "radio-tower", User = "user",
+    Bookmark = "bookmark", Check = "check", ChevronDown = "chevron-down",
     ChevronLeft = "chevron-left", ChevronRight = "chevron-right", ChevronsUpDown = "chevrons-up-down",
     Done = "circle-check", Ellipsis = "ellipsis", EyeOff = "eye-off", Film = "film", Heart = "heart",
     History = "history", Home = "house", List = "list-video", Movies = "clapperboard", Panel = "panel-left",
@@ -158,8 +160,9 @@ pub fn duration(seconds: i64) -> String {
     if minutes < 60 { format!("{} min", minutes.max(1)) } else { format!("{} h {:02}", minutes / 60, minutes % 60) }
 }
 
+/// The site only has the italic of this face.
 pub fn serif(content: impl Into<String>, size: f32) -> View {
-    text(content.into()).font_family(SERIF).text_size(size).line_height(size * 1.12).text_wrap(true)
+    text(content.into()).font_family(SERIF).italic(true).text_size(size).line_height(size * 1.12).text_wrap(true)
 }
 
 pub fn muted(content: impl Into<String>, size: f32) -> View {
@@ -170,9 +173,10 @@ pub fn section(title: &str) -> View {
     serif(title, 26.).heading(2)
 }
 
-/// A button bare of zgx's own padding and background.
+/// A button bare of zgx's own padding and background, under the pointer too:
+/// its own hover would take away the background of a chosen one.
 pub fn plain(label: impl Into<String>) -> View {
-    button().accessible_label(label.into()).p(0.).bg(rgba(0)).cursor(Cursor::Pointer)
+    button().accessible_label(label.into()).p(0.).bg(rgba(0)).cursor(Cursor::Pointer).hover(|s| s.opacity(1.))
 }
 
 /// Gives a field the keyboard as it shows, over the first control a dialog
@@ -216,7 +220,7 @@ fn labelled(view: View, symbol: Option<View>, label: &str) -> View {
 }
 
 pub fn primary(symbol: Option<Icon>, label: &str) -> View {
-    let view = base(label).h(40.).px(18.).rounded(20.).bg(rgb(PRIMARY)).text_color(rgb(ON_PRIMARY));
+    let view = base(label).h(36.).px(14.).rounded(6.).bg(rgb(PRIMARY)).text_color(rgb(ON_PRIMARY));
     labelled(view, symbol.map(|symbol| icon_filled_if_play(symbol, ON_PRIMARY)), label)
         .hover(|s| s.bg(rgb(PRIMARY_HOVER)))
         .active(|s| s.bg(rgb(PRIMARY_PRESSED)))
@@ -227,14 +231,14 @@ fn icon_filled_if_play(symbol: Icon, color: Shade) -> View {
 }
 
 pub fn secondary(symbol: Option<Icon>, label: &str) -> View {
-    let view = base(label).h(40.).px(16.).rounded(20.).bg(rgb(CARD)).border_1().border_color(rgb(BORDER));
+    let view = base(label).h(36.).px(14.).rounded(6.).bg(rgb(CARD)).border_1().border_color(rgb(BORDER));
     labelled(view, symbol.map(|symbol| icon(symbol, 16., MUTED)), label)
         .hover(|s| s.bg(rgb(RAISED)))
         .active(|s| s.bg(rgb(RAISED_MORE)))
 }
 
 pub fn danger(label: &str) -> View {
-    let view = base(label).h(40.).px(18.).rounded(20.).bg(rgb(DANGER)).text_color(rgb(ON_DANGER));
+    let view = base(label).h(36.).px(14.).rounded(6.).bg(rgb(DANGER)).text_color(rgb(ON_DANGER));
     labelled(view, None, label).hover(|s| s.bg(rgb(DANGER_HOVER)))
 }
 
@@ -251,30 +255,16 @@ pub fn icon_button(symbol: Icon, label: &str) -> View {
 /// A choice among a few, lit when it is the one.
 pub fn pill(label: &str, chosen: impl Fn() -> bool + 'static) -> View {
     base(label)
-        .h(34.)
-        .px(14.)
-        .rounded(17.)
+        .h(32.)
+        .px(12.)
+        .rounded(16.)
         .border_1()
         .reactive_style(move || match chosen() {
             true => Styles::new().bg(rgb(PRIMARY)).border_color(rgb(PRIMARY)).text_color(rgb(ON_PRIMARY)),
-            false => Styles::new().bg(rgb(CARD)).border_color(rgb(BORDER)).text_color(rgb(TEXT)),
+            false => Styles::new().bg(rgb(CARD)).border_color(rgb(BORDER)).text_color(rgb(MUTED)),
         })
+        .hover(|s| s.brightness(1.1))
         .child(text(label.to_owned()).text_size(13.).font_weight(500))
-}
-
-pub fn field(label: &str, placeholder: &str, value: Signal<String>) -> View {
-    text_input(label, value)
-        .placeholder(placeholder)
-        .placeholder_color(fade(MUTED, 0.6))
-        .h(40.)
-        .px(14.)
-        .py(10.)
-        .rounded(10.)
-        .bg(rgb(CARD))
-        .border_1()
-        .border_color(rgb(BORDER))
-        .text_size(14.)
-        .focus(|s| s.border_color(rgb(PRIMARY)))
 }
 
 /// Runs `then` when Enter is pressed in a field.
@@ -340,22 +330,11 @@ pub fn bar(ratio: f32, width: f32) -> View {
 pub fn empty(symbol: Icon, title: &str, hint: &str) -> View {
     column()
         .w_full()
-        .py(72.)
-        .gap(12.)
+        .py(80.)
         .items_center()
-        .child(
-            row()
-                .size(64., 64.)
-                .rounded(32.)
-                .bg(rgb(CARD))
-                .border_1()
-                .border_color(rgb(BORDER))
-                .items_center()
-                .justify_center()
-                .child(icon(symbol, 26., MUTED)),
-        )
-        .child(serif(title, 26.))
-        .child(muted(hint, 14.).text_wrap(true).text_align(TextAlign::Center).max_w(420.))
+        .child(icon(symbol, 48., MUTED).opacity(0.3).mb(16.))
+        .child(muted(title, 18.).font_weight(500).line_height(28.))
+        .child(muted(hint, 14.).line_height(20.).text_wrap(true).text_align(TextAlign::Center))
 }
 
 pub fn waiting() -> View {

@@ -1,4 +1,5 @@
 //! The header: where the user is, the way back and the way home.
+use super::add_source;
 use crate::{
     app::{App, Route},
     ui::{rgb, *},
@@ -39,6 +40,10 @@ fn crumbs(route: &Route, source: Option<String>) -> Vec<Crumb> {
         Route::Favorites => (("Favoris", Route::Favorites), false, None),
         Route::WatchLater => (("À regarder plus tard", Route::WatchLater), false, None),
         Route::Settings => (("Réglages", Route::Settings), false, None),
+        Route::AddSource(kind) => {
+            let form = kind.map(|kind| crumb(add_source::title(kind), route));
+            (("Ajouter une source", Route::AddSource(None)), false, form)
+        }
     };
     let source = source.filter(|_| of_source).map(|name| crumb(&name, &section));
     [home, crumb(label, &section)].into_iter().chain(source).chain(title).collect()
@@ -173,7 +178,7 @@ fn hidden_crumbs(app: &App, crumbs: Vec<Crumb>) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iptv_core::Item;
+    use iptv_core::{Item, SourceType};
     use std::rc::Rc;
 
     fn labels(route: Route) -> Vec<String> {
@@ -187,6 +192,8 @@ mod tests {
         assert_eq!(labels(Route::Search), ["Accueil", "Recherche", "Ma TV"]);
         assert_eq!(labels(Route::Favorites), ["Accueil", "Favoris"]);
         assert_eq!(labels(Route::Settings), ["Accueil", "Réglages"]);
+        assert_eq!(labels(Route::AddSource(None)), ["Accueil", "Ajouter une source"]);
+        assert_eq!(labels(Route::AddSource(Some(SourceType::M3u))), ["Accueil", "Ajouter une source", "Adresse M3U"]);
     }
 
     #[test]

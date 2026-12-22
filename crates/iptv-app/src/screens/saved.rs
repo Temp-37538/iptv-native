@@ -54,25 +54,42 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
         Load::Ready(entries) => counted(entries.len() as u64, "élément", "éléments"),
         _ => String::new(),
     });
+    let nothing = switch_or_none(
+        with!([answer] move || matches!(answer.get(), Load::Ready(entries) if entries.is_empty())),
+        move |none, _| none.then(|| nothing(list)),
+    );
     let lines = loaded(
         answer,
         with!([app] move |entries: Rc<Vec<Listed>>, _| {
             if entries.is_empty() {
-                return match list {
-                    List::Favorites => {
-                        empty(Icon::Heart, "Aucun favori", "Le cœur d'un film, d'une série ou d'une chaîne l'ajoute ici.")
-                    }
-                    List::WatchLater => {
-                        empty(Icon::Bookmark, "Rien de prévu", "Le marque-page d'un film ou d'une série l'ajoute ici.")
-                    }
-                };
+                return row();
             }
             let lines = entries.iter().flat_map(|entry| [line(&app, list, entry), divider()]);
             column().w_full().items_stretch().child(divider()).children(lines.collect::<Vec<_>>())
         }),
     );
     let content = column().gap(24.).items_stretch().child(page_header(list.title(), text_signal(about))).child(lines);
-    narrow_page(cx.state(0.), content)
+    div()
+        .relative()
+        .flex_col()
+        .w_full()
+        .h_full()
+        .items_stretch()
+        .child(nothing.absolute().left(0.).top(0.).w_full().h_full())
+        .child(narrow_page(cx.state(0.), content))
+}
+
+/// Said in the middle of the whole page, its title aside.
+fn nothing(list: List) -> View {
+    let message = match list {
+        List::Favorites => {
+            empty(Icon::Heart, "Aucun favori", "Le cœur d'un film, d'une série ou d'une chaîne l'ajoute ici.")
+        }
+        List::WatchLater => {
+            empty(Icon::Bookmark, "Rien de prévu", "Le marque-page d'un film ou d'une série l'ajoute ici.")
+        }
+    };
+    column().w_full().h_full().justify_center().child(message)
 }
 
 /// A poster for a film or a series, a square logo for a channel.

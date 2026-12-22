@@ -1,3 +1,4 @@
+pub mod add_source;
 pub mod browse;
 pub mod cards;
 pub mod form;

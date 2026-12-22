@@ -43,7 +43,7 @@ Comparer chaque écran, captures côte à côte. La barre latérale et l'en-têt
 
 Accueil, catégories, chaînes, favoris et à regarder plus tard suivent les dispositions du site. Le guide (EPG) n'est plus affiché, à la demande du propriétaire ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
 
-Inventé sans modèle, à revoir face au site : les réglages, les textes. Le thème clair est fait : chaque couleur de `ui.rs` a ses deux valeurs, prises dans `index.css`.
+Deux écarts voulus par le propriétaire : les réglages n'ont pas de cartes, et le message d'une liste vide est au milieu de toute la page. À revoir face au site : les textes. Le thème clair est fait : chaque couleur de `ui.rs` a ses deux valeurs, prises dans `index.css`.
 
 ### 2. Le lecteur dans la fenêtre
 
@@ -64,6 +64,6 @@ Différences avec le site : les boutons disparaissent sans fondu, et le curseur 
 ## Vérifier son travail
 
 - `python3 outils/faux_fournisseur.py` imite un fournisseur sur `http://127.0.0.1:8098`.
-- Sous Linux sans écran : `libdbus-1-dev`, `libmpv2`, `xvfb`, `openbox`, `xdotool` et `imagemagick`. Lancer l'appli dans `dbus-run-session`, avec `IPTV_DOSSIER` pour un dossier jetable et `IPTV_MPV="vo=x11,ao=null"`. Les comptes y sont oubliés à la fermeture.
+- Sous Linux sans écran : `libdbus-1-dev`, `libmpv2`, `xvfb`, `openbox`, `xdotool`, `libxkbcommon-x11-0` et `imagemagick`. Lancer l'appli dans `dbus-run-session`, avec `IPTV_DOSSIER` pour un dossier jetable et `IPTV_MPV="vo=x11,ao=null"`. Les comptes y sont oubliés à la fermeture.
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings` et `cargo test`, avec les `-p` indiqués dans le `README`.
 - GitHub Actions, workflow **Interface** : construit `iptv-native` (l'exécutable) et `ouverture-windows` (une photo de l'appli ouverte sous Windows). Les essais sous Windows, c'est le propriétaire qui les fait.

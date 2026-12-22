@@ -24,7 +24,7 @@ const FONTS: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/Inter_400Regular.ttf"),
     include_bytes!("../assets/fonts/Inter_500Medium.ttf"),
     include_bytes!("../assets/fonts/Inter_600SemiBold.ttf"),
-    include_bytes!("../assets/fonts/InstrumentSerif_400Regular.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSerif_400Regular_Italic.ttf"),
 ];
 
 fn main() {

@@ -1,6 +1,6 @@
 //! What the screens share: the engine, where the user is, what is playing.
 use crate::{bridge, media::Images, playback::Playback};
-use iptv_core::{Engine, Error, Item, ItemQuery, Kind, Settings, Sort, Source};
+use iptv_core::{Engine, Error, Item, ItemQuery, Kind, Settings, Sort, Source, SourceType};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -46,6 +46,8 @@ pub enum Route {
     Favorites,
     WatchLater,
     Settings,
+    /// Which kind of source to add, then its form.
+    AddSource(Option<SourceType>),
 }
 
 /// What a worker answers, for a screen to show.
@@ -98,13 +100,6 @@ pub struct Shelf {
     turn: Rc<Cell<u64>>,
 }
 
-/// Which source the form edits.
-#[derive(Clone, PartialEq)]
-pub enum Form {
-    Add,
-    Change(Source),
-}
-
 pub struct Shared {
     pub engine: Arc<Engine>,
     pub images: Images,
@@ -123,7 +118,8 @@ pub struct Shared {
     pub source: Signal<Option<i64>>,
     /// The source being synchronised and how far it is.
     pub syncing: Signal<Option<(i64, String)>>,
-    pub form: Signal<Option<Form>>,
+    /// The source whose name or account is being changed.
+    pub editing: Signal<Option<Source>>,
     pub settings: Signal<Settings>,
     pub sidebar_folded: Signal<bool>,
     /// The parts whose links are unfolded in the sidebar.
@@ -188,7 +184,7 @@ impl App {
             source: r.signal(sources.first().map(|source| source.id)),
             sources: r.signal(sources),
             syncing: r.signal(None),
-            form: r.signal(None),
+            editing: r.signal(None),
             sidebar_folded: r.signal(settings.sidebar_folded),
             sidebar_parts: r.signal(settings.sidebar_parts.clone()),
             settings: r.signal(settings),
@@ -367,6 +363,9 @@ impl App {
             Route::Title(_) => {
                 self.route.set(Route::Home);
             }
+            Route::AddSource(_) => {
+                self.route.set(Route::Home);
+            }
             Route::Category { kind, .. } => {
                 self.route.set(Route::Browse(kind));
             }
@@ -385,10 +384,10 @@ impl App {
         }
     }
 
-    /// After the form added or changed a source.
+    /// After a source was added, or its account changed.
     pub fn source_ready(&self, id: i64) {
         self.refresh_sources();
-        self.form.set(None);
+        self.editing.set(None);
         if self.source.get_untracked() != Some(id) {
             self.use_source(Some(id));
         }

@@ -245,32 +245,6 @@ fn channel_tile(app: &App, item: &Rc<Item>, width: f32) -> View {
     })
 }
 
-/// A channel on a line: its number, its logo, its name.
-pub fn channel(app: &App, item: &Rc<Item>, click: impl FnMut() + 'static) -> View {
-    let mark = key(item);
-    row()
-        .w_full()
-        .h(60.)
-        .px(12.)
-        .gap(14.)
-        .items_center()
-        .rounded(12.)
-        .child(muted(item.number.map(|number| number.to_string()).unwrap_or_default(), 12.).w(40.).truncate())
-        .child(row().size(64., 40.).rounded(8.).bg(rgb(CARD)).items_center().justify_center().shrink_0().child(
-            picture(app, item.image.as_deref(), ObjectFit::Contain, (56., 32.), 4., || {
-                row().items_center().justify_center().child(icon(Icon::Tv, 18., FAINT))
-            }),
-        ))
-        .child(text(item.name.clone()).flex_grow(1.).flex_basis(0.).text_size(14.).font_weight(500).truncate())
-        .child(switch_or_none(with!([app] move || app.favorites.with(|keys| keys.contains(&mark))), |on, _| {
-            on.then(|| icon_filled(Icon::Heart, 13., PRIMARY))
-        }))
-        .cursor(Cursor::Pointer)
-        .role(zgx::semantics::Role::Button)
-        .accessible_label(item.name.clone())
-        .on_click(click)
-}
-
 /// The tiles of a category, only those in sight being built.
 pub fn grid(
     app: &App,

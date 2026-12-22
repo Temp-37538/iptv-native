@@ -5,7 +5,7 @@ use super::{
     shell::{SIDEBAR_FOLDED, SIDEBAR_WIDTH},
 };
 use crate::{
-    app::{App, Form, Peek, Route},
+    app::{App, Peek, Route},
     ui::{rgb, *},
     with,
 };
@@ -322,7 +322,7 @@ fn source_menu(app: &App) -> View {
             .hover(|s| s.bg(rgb(PRIMARY)).text_color(rgb(ON_PRIMARY)))
             .child(icon_plain(Icon::Plus, 16.))
             .child(text("Ajouter une source").font_weight(500))
-            .on_click(with!([app] move || { app.form.set(Some(Form::Add)); }));
+            .on_click(with!([app] move || app.go(Route::AddSource(None))));
         menu("Sources", open, trigger)
             .placement(Placement { side: PlacementSide::Right, align: PlacementEdge::Start, offset: 4. })
             .w(320.)
@@ -375,7 +375,7 @@ fn source_line(app: &App, id: i64, open: &Signal<bool>) -> View {
         .on_click(with!([app] move || app.select_source(id)));
     let edit = action(Icon::Pencil, "Modifier").on_click(with!([app, open] move || {
         open.set(false);
-        app.form.set(Some(Form::Change(source.clone())));
+        app.editing.set(Some(source.clone()));
     }));
     let refresh = action(Icon::Refresh, "Mettre à jour le catalogue").on_click(with!([app, open] move || {
         open.set(false);

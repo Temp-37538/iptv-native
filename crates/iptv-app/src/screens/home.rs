@@ -4,7 +4,7 @@ use super::{
     parts::*,
 };
 use crate::{
-    app::{App, Form, Load, Route},
+    app::{App, Load, Route},
     media::picture,
     ui::{rgb, *},
     with,
@@ -15,7 +15,35 @@ use zgx::{canvas::GradientStop, compose::prelude::*, reactive::Signal};
 
 const CARD_GAP: f32 = 16.;
 
-pub fn screen(app: &App, cx: &mut Context) -> View {
+pub fn screen(app: &App) -> View {
+    switch(
+        with!([app] move || app.sources.with(Vec::is_empty)),
+        with!([app] move |none, cx| if none { welcome(&app, cx) } else { library(&app, cx) }),
+    )
+    .flex_col()
+    .items_stretch()
+    .w_full()
+    .h_full()
+}
+
+/// Nothing yet: the first source to add.
+fn welcome(app: &App, cx: &mut Context) -> View {
+    let about = "Ajoutez une source Xtream ou M3U pour regarder vos chaînes, vos films et vos séries. Vous pourrez en ajouter d'autres ensuite.";
+    let content = column()
+        .max_w(576.)
+        .pt(24.)
+        .items_start()
+        .child(page_title("Bienvenue"))
+        .child(muted(about, 16.).pt(12.).line_height(28.).text_wrap(true))
+        .child(
+            primary(Some(Icon::Plus), "Ajouter une source")
+                .mt(24.)
+                .on_click(with!([app] move || app.go(Route::AddSource(None)))),
+        );
+    page(cx.state(0.), content)
+}
+
+fn library(app: &App, cx: &mut Context) -> View {
     let quick = |symbol: Icon, label: &'static str, route: Route| {
         secondary(Some(symbol), label)
             .h(36.)
@@ -253,9 +281,7 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
 /// Every source, on a line each.
 fn playlists(app: &App) -> View {
     let count = app.sources.clone();
-    let add = outline(Icon::Plus, "Ajouter une source").on_click(with!([app] move || {
-        app.form.set(Some(Form::Add));
-    }));
+    let add = outline(Icon::Plus, "Ajouter une source").on_click(with!([app] move || app.go(Route::AddSource(None))));
     let title = column().gap(2.).child(section_title("Vos playlists")).child(
         text_signal(move || counted(count.with(Vec::len) as u64, "source", "sources"))
             .text_size(14.)
@@ -346,7 +372,7 @@ fn more_menu(app: &App, id: i64, sure: Signal<bool>, cx: &mut Context) -> View {
     };
     let edit = with!([app] move || {
         let source = app.sources.with_untracked(|all| all.iter().find(|source| source.id == id).cloned());
-        app.form.set(source.map(Form::Change));
+        app.editing.set(source);
     });
     menu("Plus d'actions", cx.state(false), ghost_icon(Icon::Ellipsis, 32., "Plus d'actions"))
         .w(200.)
