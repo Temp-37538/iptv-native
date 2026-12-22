@@ -123,6 +123,8 @@ impl Http {
             request = request.header("authorization", authorization);
         }
         let response = request.call().map_err(|error| match error {
+            // No connection at all: Windows insists for a while on a closed port.
+            ureq::Error::Timeout(ureq::Timeout::Connect | ureq::Timeout::Resolve) => Error::Unreachable,
             ureq::Error::Timeout(_) => Error::Timeout,
             ureq::Error::BadUri(_) => Error::InvalidAddress,
             _ => Error::Unreachable,
