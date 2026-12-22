@@ -6,7 +6,7 @@ use super::{
 use crate::{
     app::{App, Form, Load, Route},
     media::picture,
-    ui::*,
+    ui::{rgb, *},
     with,
 };
 use iptv_core::{Continue, Item, Kind, SourceType, Target, playback, time::now_ms};
@@ -335,7 +335,7 @@ fn playlist(app: &App, id: i64, name: &str, m3u: bool, cx: &mut Context) -> View
 }
 
 fn more_menu(app: &App, id: i64, sure: Signal<bool>, cx: &mut Context) -> View {
-    let entry = |label: &'static str, color: u32| {
+    let entry = |label: &'static str, color: Shade| {
         menu_item(label)
             .h(32.)
             .px(8.)

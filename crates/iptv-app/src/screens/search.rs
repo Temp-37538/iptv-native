@@ -2,7 +2,7 @@
 use super::cards::{channel, kind_name, open, tile_rows};
 use crate::{
     app::{App, Peek},
-    ui::*,
+    ui::{rgb, *},
     with,
 };
 use iptv_core::{Item, Kind};

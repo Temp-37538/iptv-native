@@ -2,7 +2,7 @@
 use crate::{
     app::{App, Peek},
     playback::{Playing, Stage},
-    ui::*,
+    ui::{rgb, *},
     video, with,
 };
 use iptv_core::{Target, playback::language, time::timestamp};
@@ -21,8 +21,11 @@ const HIDE_AFTER: Duration = Duration::from_secs(3);
 const DOUBLE_CLICK: Duration = Duration::from_millis(250);
 const SEEK_STEP: f32 = 10.;
 const VOLUME_STEP: f32 = 10.;
-const WHITE: u32 = 0xffffff;
-const BLACK: u32 = 0;
+// Over a picture: the same in both themes.
+const WHITE: Shade = Shade::fixed(0xffffff);
+const BLACK: Shade = Shade::fixed(0);
+const FIELD: Shade = Shade::fixed(0x171717);
+const SYMBOL: Shade = Shade::fixed(0xcccccc);
 
 pub fn player(app: &App) -> View {
     let open = with!([app] move || app.playback.playing.with(Option::is_some));
@@ -645,7 +648,7 @@ fn track_menu(
         .gap(6.)
         .items_center()
         .rounded(6.)
-        .bg(rgb(0x171717))
+        .bg(rgb(FIELD))
         .border_1()
         .border_color(fade(WHITE, 0.2))
         .child(text_signal(current).text_size(14.).truncate().flex_grow(1.).flex_basis(0.).min_w(0.))
@@ -667,11 +670,11 @@ fn track_menu(
         .w(220.)
         .p(4.)
         .rounded(8.)
-        .bg(rgb(0x171717))
+        .bg(rgb(FIELD))
         .border_1()
         .border_color(fade(WHITE, 0.2))
         .child(entries.flex_col().w_full().items_stretch());
-    row().gap(6.).items_center().child(icon(symbol, 16., 0xcccccc)).child(menu).reactive_style(move || {
+    row().gap(6.).items_center().child(icon(symbol, 16., SYMBOL)).child(menu).reactive_style(move || {
         match choices().is_empty() {
             true => Styles::new().hidden(),
             false => Styles::new().flex(),

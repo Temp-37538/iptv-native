@@ -3,7 +3,7 @@ use super::cards::{kind_icon, placeholder};
 use crate::{
     app::{App, Peek, key},
     media::picture,
-    ui::*,
+    ui::{rgb, *},
     with,
 };
 use iptv_core::{

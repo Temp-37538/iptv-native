@@ -6,7 +6,7 @@ use super::{
 use crate::{
     app::{App, Route, key},
     media::picture,
-    ui::*,
+    ui::{rgb, *},
     with,
 };
 use iptv_core::{Item, Kind};
@@ -33,7 +33,7 @@ pub fn kind_icon(kind: Kind) -> Icon {
 
 /// What stands for a missing image.
 pub fn placeholder(symbol: Icon, size: f32) -> impl Fn() -> View {
-    move || row().bg(rgb(RAISED)).items_center().justify_center().child(icon(symbol, size, 0x5c4c46))
+    move || row().bg(rgb(RAISED)).items_center().justify_center().child(icon(symbol, size, FAINT))
 }
 
 /// Opens a title's page, or plays a channel.
@@ -219,7 +219,7 @@ fn channel_tile(app: &App, item: &Rc<Item>, width: f32) -> View {
                             .bg(fade(RAISED, 0.4))
                             .hover(|s| s.bg(fade(RAISED, 0.8)))
                             .child(picture(&app, item.image.as_deref(), ObjectFit::Contain, logo, 0., || {
-                                row().items_center().justify_center().child(icon(Icon::Tv, 24., 0x5c4c46))
+                                row().items_center().justify_center().child(icon(Icon::Tv, 24., FAINT))
                             })),
                     )
                     .child(
@@ -258,7 +258,7 @@ pub fn channel(app: &App, item: &Rc<Item>, click: impl FnMut() + 'static) -> Vie
         .child(muted(item.number.map(|number| number.to_string()).unwrap_or_default(), 12.).w(40.).truncate())
         .child(row().size(64., 40.).rounded(8.).bg(rgb(CARD)).items_center().justify_center().shrink_0().child(
             picture(app, item.image.as_deref(), ObjectFit::Contain, (56., 32.), 4., || {
-                row().items_center().justify_center().child(icon(Icon::Tv, 18., 0x5c4c46))
+                row().items_center().justify_center().child(icon(Icon::Tv, 18., FAINT))
             }),
         ))
         .child(text(item.name.clone()).flex_grow(1.).flex_basis(0.).text_size(14.).font_weight(500).truncate())

@@ -2,7 +2,7 @@
 use super::{browse, form, header::header, home, player, saved, search, settings, sidebar::sidebar, title};
 use crate::{
     app::{App, Form, Peek, Route},
-    ui::*,
+    ui::{rgb, *},
     with,
 };
 use zgx::{

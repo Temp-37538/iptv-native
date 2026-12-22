@@ -1,7 +1,7 @@
 //! The form that adds a source or changes its account.
 use crate::{
     app::{App, Form, Peek},
-    ui::*,
+    ui::{rgb, *},
     with,
 };
 use iptv_core::SourceType;
@@ -20,7 +20,7 @@ pub fn modal_form(app: &App) -> View {
             .on_dismiss(close)
             .w(462.)
             .p(0.)
-            .bg(rgb(0x180f0d))
+            .bg(rgb(OVERLAY))
             .rounded(20.)
             .border_1()
             .border_color(rgb(BORDER))

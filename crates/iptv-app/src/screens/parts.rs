@@ -1,6 +1,9 @@
 //! What the site's pages have in common: their titles, their small buttons,
 //! their fields.
-use crate::{ui::*, with};
+use crate::{
+    ui::{rgb, *},
+    with,
+};
 use zgx::{
     compose::prelude::*,
     input::{EventContext, InputEvent},

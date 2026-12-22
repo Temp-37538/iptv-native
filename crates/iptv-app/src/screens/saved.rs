@@ -7,7 +7,7 @@ use crate::{
     app::{App, Load, key},
     clock,
     media::picture,
-    ui::*,
+    ui::{rgb, *},
     with,
 };
 use iptv_core::{Item, Kind, Listed};
@@ -79,7 +79,7 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
 fn thumbnail(app: &App, item: &Item) -> View {
     let missing = {
         let symbol = kind_icon(item.kind);
-        move || row().items_center().justify_center().child(icon(symbol, 16., 0x5c4c46))
+        move || row().items_center().justify_center().child(icon(symbol, 16., FAINT))
     };
     let (height, fit, size) = match item.kind {
         Kind::Live => (40., ObjectFit::Contain, (28., 28.)),

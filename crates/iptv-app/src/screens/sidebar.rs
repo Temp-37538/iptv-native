@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     app::{App, Form, Peek, Route},
-    ui::*,
+    ui::{rgb, *},
     with,
 };
 use iptv_core::{Kind, Source, SourceType};
@@ -328,7 +328,7 @@ fn source_menu(app: &App) -> View {
             .w(320.)
             .p(4.)
             .rounded(8.)
-            .bg(rgb(0x180f0d))
+            .bg(rgb(OVERLAY))
             .border_1()
             .border_color(rgb(BORDER))
             .child(muted("Mes sources", 12.).px(8.).py(6.))

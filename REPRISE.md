@@ -43,7 +43,7 @@ Comparer chaque écran, captures côte à côte. La barre latérale et l'en-têt
 
 Accueil, catégories, chaînes, favoris et à regarder plus tard suivent les dispositions du site. Le guide (EPG) n'est plus affiché, à la demande du propriétaire ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
 
-Inventé sans modèle, à revoir face au site : les réglages, les textes. Manque aussi le thème clair, qui existe sur le site.
+Inventé sans modèle, à revoir face au site : les réglages, les textes. Le thème clair est fait : chaque couleur de `ui.rs` a ses deux valeurs, prises dans `index.css`.
 
 ### 2. Le lecteur dans la fenêtre
 

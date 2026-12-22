@@ -3,7 +3,14 @@ use crate::{
     app::{App, Key, Load},
     with,
 };
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc, time::Duration};
+use iptv_core::Theme;
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 use zgx::{
     compose::{ScrollbarStyle, prelude::*},
     input::{EventContext, InputEvent, Key as KeyboardKey},
@@ -11,21 +18,64 @@ use zgx::{
     scene::Color,
 };
 
-pub const BACKGROUND: u32 = 0x070303;
-pub const SIDEBAR: u32 = 0x0d0705;
+/// A colour of the site, in each of its themes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shade {
+    dark: u32,
+    light: u32,
+}
+
+const fn shade(dark: u32, light: u32) -> Shade {
+    Shade { dark, light }
+}
+
+impl Shade {
+    /// The same in both themes.
+    pub const fn fixed(color: u32) -> Self {
+        shade(color, color)
+    }
+
+    fn hex(self) -> u32 {
+        match THEME.get() {
+            Theme::Dark => self.dark,
+            Theme::Light => self.light,
+        }
+    }
+}
+
+thread_local!(static THEME: Cell<Theme> = const { Cell::new(Theme::Dark) });
+
+/// What is drawn from now on takes this theme's colours. What is already
+/// there keeps its own: the window is drawn again after a change.
+pub fn use_theme(theme: Theme) {
+    THEME.set(theme);
+}
+
+pub const BACKGROUND: Shade = shade(0x070303, 0xffefe1);
+pub const SIDEBAR: Shade = shade(0x0d0705, 0xffe9dd);
 /// The link of the page shown, in the sidebar.
-pub const SIDEBAR_ACCENT: u32 = 0xda8757;
-pub const ON_SIDEBAR_ACCENT: u32 = 0x0e0706;
-pub const CARD: u32 = 0x140c0b;
-pub const RAISED: u32 = 0x201715;
-pub const RAISED_MORE: u32 = 0x2b201d;
-pub const BORDER: u32 = 0x322927;
-pub const TEXT: u32 = 0xf2e1d4;
-pub const MUTED: u32 = 0xad9e94;
-pub const PRIMARY: u32 = 0xfd9057;
-pub const ON_PRIMARY: u32 = 0x0e0706;
-pub const DANGER: u32 = 0xe15247;
-pub const GOLD: u32 = 0xe7b551;
+pub const SIDEBAR_ACCENT: Shade = shade(0xda8757, 0xf2985f);
+pub const ON_SIDEBAR_ACCENT: Shade = shade(0x0e0706, 0x271511);
+pub const CARD: Shade = shade(0x140c0b, 0xfff7ec);
+pub const RAISED: Shade = shade(0x201715, 0xf5e2d8);
+pub const RAISED_MORE: Shade = shade(0x2b201d, 0xeddad0);
+pub const BORDER: Shade = shade(0x322927, 0xe5d1c9);
+pub const TEXT: Shade = shade(0xf2e1d4, 0x1e100c);
+pub const MUTED: Shade = shade(0xad9e94, 0x6e5c57);
+pub const PRIMARY: Shade = shade(0xfd9057, 0xe67339);
+pub const ON_PRIMARY: Shade = shade(0x0e0706, 0xfff9f4);
+pub const DANGER: Shade = shade(0xe15247, 0xd73f36);
+pub const GOLD: Shade = shade(0xe7b551, 0xe9ab2b);
+
+pub const OVERLAY: Shade = shade(0x180f0d, 0xfff9f1);
+pub const PRIMARY_HOVER: Shade = shade(0xffa471, 0xf47f46);
+const PRIMARY_PRESSED: Shade = shade(0xe67f49, 0xd3652c);
+const ON_DANGER: Shade = shade(0xffffff, 0xfff9f4);
+const DANGER_HOVER: Shade = shade(0xec665b, 0xe55246);
+/// The icon in place of a missing image.
+pub const FAINT: Shade = shade(0x5c4c46, 0xbca59c);
+pub const SWITCH_OFF: Shade = shade(0x43342f, 0xe5d1c9);
+pub const KNOB: Shade = shade(0xf2e1d4, 0xffefe1);
 
 pub const SANS: &str = "Inter";
 pub const SERIF: &str = "Instrument Serif";
@@ -67,7 +117,7 @@ fn drawing(icon: Icon, filled: bool) -> Arc<SvgData> {
     })
 }
 
-pub fn icon(icon: Icon, size: f32, color: u32) -> View {
+pub fn icon(icon: Icon, size: f32, color: Shade) -> View {
     svg("", drawing(icon, false)).size(size, size).shrink_0().text_color(rgb(color))
 }
 
@@ -76,12 +126,17 @@ pub fn icon_plain(icon: Icon, size: f32) -> View {
     svg("", drawing(icon, false)).size(size, size).shrink_0()
 }
 
-pub fn icon_filled(icon: Icon, size: f32, color: u32) -> View {
+pub fn icon_filled(icon: Icon, size: f32, color: Shade) -> View {
     svg("", drawing(icon, true)).size(size, size).shrink_0().text_color(rgb(color))
 }
 
-pub fn fade(color: u32, alpha: f32) -> Color {
-    rgba((color << 8) | (alpha * 255.).round() as u32)
+/// In the place of zgx's own, for the screens to take a `Shade`.
+pub fn rgb(color: Shade) -> Color {
+    zgx::compose::prelude::rgb(color.hex())
+}
+
+pub fn fade(color: Shade, alpha: f32) -> Color {
+    rgba((color.hex() << 8) | (alpha * 255.).round() as u32)
 }
 
 /// `200 000`
@@ -163,11 +218,11 @@ fn labelled(view: View, symbol: Option<View>, label: &str) -> View {
 pub fn primary(symbol: Option<Icon>, label: &str) -> View {
     let view = base(label).h(40.).px(18.).rounded(20.).bg(rgb(PRIMARY)).text_color(rgb(ON_PRIMARY));
     labelled(view, symbol.map(|symbol| icon_filled_if_play(symbol, ON_PRIMARY)), label)
-        .hover(|s| s.bg(rgb(0xffa471)))
-        .active(|s| s.bg(rgb(0xe67f49)))
+        .hover(|s| s.bg(rgb(PRIMARY_HOVER)))
+        .active(|s| s.bg(rgb(PRIMARY_PRESSED)))
 }
 
-fn icon_filled_if_play(symbol: Icon, color: u32) -> View {
+fn icon_filled_if_play(symbol: Icon, color: Shade) -> View {
     if symbol == Icon::Play { icon_filled(symbol, 15., color) } else { icon(symbol, 16., color) }
 }
 
@@ -179,8 +234,8 @@ pub fn secondary(symbol: Option<Icon>, label: &str) -> View {
 }
 
 pub fn danger(label: &str) -> View {
-    let view = base(label).h(40.).px(18.).rounded(20.).bg(rgb(DANGER)).text_color(rgb(0xffffff));
-    labelled(view, None, label).hover(|s| s.bg(rgb(0xec665b)))
+    let view = base(label).h(40.).px(18.).rounded(20.).bg(rgb(DANGER)).text_color(rgb(ON_DANGER));
+    labelled(view, None, label).hover(|s| s.bg(rgb(DANGER_HOVER)))
 }
 
 /// A round button with an icon, named by its tooltip.
@@ -371,6 +426,13 @@ pub fn page(offset: Signal<f32>, content: View) -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_colour_follows_the_theme() {
+        assert_eq!(BACKGROUND.hex(), 0x070303);
+        use_theme(Theme::Light);
+        assert_eq!(BACKGROUND.hex(), 0xffefe1);
+    }
 
     #[test]
     fn numbers_and_durations_read_in_french() {

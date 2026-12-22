@@ -1,7 +1,7 @@
 //! The header: where the user is, the way back and the way home.
 use crate::{
     app::{App, Route},
-    ui::*,
+    ui::{rgb, *},
     with,
 };
 use iptv_core::Kind;
@@ -163,7 +163,7 @@ fn hidden_crumbs(app: &App, crumbs: Vec<Crumb>) -> View {
             .max_w(288.)
             .p(4.)
             .rounded(6.)
-            .bg(rgb(0x180f0d))
+            .bg(rgb(OVERLAY))
             .border_1()
             .border_color(rgb(BORDER))
             .children(entries.collect::<Vec<_>>())

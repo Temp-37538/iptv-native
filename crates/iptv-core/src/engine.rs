@@ -118,6 +118,15 @@ pub struct SyncReport {
     pub skipped: usize,
 }
 
+/// The colours of the application.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -133,6 +142,7 @@ pub struct Settings {
     pub sidebar_folded: bool,
     /// The parts whose links are unfolded in the sidebar.
     pub sidebar_parts: Vec<Kind>,
+    pub theme: Theme,
 }
 
 impl Default for Settings {
@@ -144,6 +154,7 @@ impl Default for Settings {
             subtitle: None,
             sidebar_folded: false,
             sidebar_parts: Vec::new(),
+            theme: Theme::default(),
         }
     }
 }

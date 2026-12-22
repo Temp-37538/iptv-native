@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     app::{App, Load, Peek, Route, Shelf},
-    ui::*,
+    ui::{rgb, *},
     with,
 };
 use iptv_core::{Category, Item, Kind, Sort};
@@ -316,7 +316,7 @@ fn adult_lock(app: &App) -> View {
                     true => Styles::new().bg(rgb(PRIMARY)).justify_end(),
                     false => Styles::new().bg(rgb(RAISED_MORE)).justify_start(),
                 })
-                .child(div().size(12., 12.).rounded(6.).bg(rgb(TEXT))),
+                .child(div().size(12., 12.).rounded(6.).bg(rgb(KNOB))),
         )
         .child(muted(LABEL, 14.))
         .on_click(with!([app] move || {
