@@ -7,7 +7,7 @@ use awake::Awake;
 use iptv_core::{
     Engine, Episode, Season, Series, Target,
     playback::{LIVE_RETRY_RESET, SubtitleTrack, choose_subtitle, live_retry, mpv_volume},
-    progress::{NextKind, Pace, episode_label},
+    progress::{Pace, episode_label},
     time::now_ms,
 };
 use mpv_engine::{EndReason, Event, Library, Player, PlayerOptions, PropValue};
@@ -191,8 +191,10 @@ impl Playback<'_> {
                     return Ok(None);
                 }
                 Event::EndFile { reason: EndReason::Eof, .. } if !live => {
-                    save(position, duration, true, position >= duration * 0.9);
-                    return self.next(name, target);
+                    // Cut before its end, it is not watched and nothing follows.
+                    let ended = position > 0. && position >= duration * 0.9;
+                    save(position, duration, true, ended);
+                    return if ended { self.next(name, target) } else { Ok(None) };
                 }
                 Event::EndFile { reason: reason @ (EndReason::Eof | EndReason::Error), error } => {
                     playing_since = None;
@@ -243,17 +245,7 @@ impl Playback<'_> {
             return Ok(None);
         }
         let series = self.engine.series(self.source_id, series_id).map_err(say)?;
-        let next = self.engine.next_episode(self.source_id, &series).map_err(say)?;
-        let Some((id, NextKind::Next | NextKind::Resume)) = next else { return Ok(None) };
-        if matches!(target, Target::Episode { id: played, .. } if *played == id) {
-            // Cut before its end: it is not watched, and must not loop.
-            return Ok(None);
-        }
-        let Some((season, episode)) = series.episodes().find(|(_, episode)| episode.id == id) else {
-            return Ok(None);
-        };
-        let name = episode_name(&series, name, season, episode);
-        Ok(Some((name, Target::Episode { series_id: series_id.clone(), id })))
+        Ok(neighbors(&series, name, target).1)
     }
 }
 
@@ -266,10 +258,14 @@ fn episode_name(series: &Series, name: &str, season: &Season, episode: &Episode)
 /// A title and how to play it.
 pub type Entry = (String, Target);
 
-/// The episodes before and after `target`, in watching order.
+/// The episodes before and after `target`, in watching order, from one season
+/// to the next. Nothing before the first nor after the last: the specials,
+/// kept after the last season, only follow each other.
 pub fn neighbors(series: &Series, name: &str, target: &Target) -> (Option<Entry>, Option<Entry>) {
     let Target::Episode { series_id, id } = target else { return (None, None) };
-    let episodes: Vec<_> = series.episodes().collect();
+    let Some((current, _)) = series.episodes().find(|(_, episode)| episode.id == *id) else { return (None, None) };
+    let special = |season: &Season| season.number == 0;
+    let episodes: Vec<_> = series.episodes().filter(|(season, _)| special(season) == special(current)).collect();
     let Some(at) = episodes.iter().position(|(_, episode)| episode.id == *id) else { return (None, None) };
     let entry = |at: usize| {
         let (season, episode) = episodes.get(at)?;
@@ -294,7 +290,10 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        let mut series = Series { seasons: vec![season(1, &["a", "b"]), season(2, &["c"])], ..Default::default() };
+        let mut series = Series {
+            seasons: vec![season(1, &["a", "b"]), season(2, &["c"]), season(0, &["x", "y"])],
+            ..Default::default()
+        };
         series.details.name = "Le Bureau".into();
         let target = |id: &str| Target::Episode { series_id: "7".into(), id: id.into() };
         let around = |id: &str| neighbors(&series, "", &target(id));
@@ -304,6 +303,7 @@ mod tests {
             (Some(("Le Bureau S1 E01".into(), target("a"))), Some(("Le Bureau S2 E01".into(), target("c"))))
         );
         assert_eq!(around("c"), (Some(("Le Bureau S1 E02".into(), target("b"))), None));
+        assert_eq!(around("x"), (None, Some(("Le Bureau S0 E02".into(), target("y")))), "the specials");
         assert_eq!(around("gone"), (None, None));
         assert_eq!(neighbors(&series, "", &Target::Movie { id: "a".into() }), (None, None));
     }
