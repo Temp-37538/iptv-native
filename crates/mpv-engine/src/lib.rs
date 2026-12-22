@@ -131,13 +131,12 @@ impl Library {
         let path = path.as_ref();
         // SAFETY: loading a shared library runs its initialisers; the caller
         // chooses which file to trust.
-        let lib = unsafe { libloading::Library::new(path) }
-            .map_err(|e| {
-                // Windows' message names no file; Linux's already does.
-                let text = e.to_string();
-                let shown = path.display().to_string();
-                Error::Load(if text.starts_with(&shown) { text } else { format!("{shown}: {text}") })
-            })?;
+        let lib = unsafe { libloading::Library::new(path) }.map_err(|e| {
+            // Windows' message names no file; Linux's already does.
+            let text = e.to_string();
+            let shown = path.display().to_string();
+            Error::Load(if text.starts_with(&shown) { text } else { format!("{shown}: {text}") })
+        })?;
 
         macro_rules! sym {
             ($name:literal, $ty:ty) => {{
@@ -272,9 +271,19 @@ pub enum Event {
     FileLoaded,
     Seek,
     PlaybackRestart,
-    EndFile { reason: EndReason, error: Option<String> },
-    Property { name: String, value: PropValue },
-    Log { level: String, prefix: String, text: String },
+    EndFile {
+        reason: EndReason,
+        error: Option<String>,
+    },
+    Property {
+        name: String,
+        value: PropValue,
+    },
+    Log {
+        level: String,
+        prefix: String,
+        text: String,
+    },
     Other(i32),
 }
 
@@ -298,7 +307,9 @@ impl Mpv {
             let (n, v) = (cstring(name)?, cstring(value)?);
             let code = unsafe { (mpv.lib.set_option_string)(mpv.handle.as_ptr(), n.as_ptr(), v.as_ptr()) };
             mpv.lib.check(code).map_err(|e| match e {
-                Error::Mpv { code, message } => Error::Mpv { code, message: format!("option {name}={value}: {message}") },
+                Error::Mpv { code, message } => {
+                    Error::Mpv { code, message: format!("option {name}={value}: {message}") }
+                }
                 other => other,
             })?;
         }
@@ -364,7 +375,11 @@ impl Mpv {
             }
             let ev = &*raw;
             let text = |p: *const c_char| -> String {
-                if p.is_null() { String::new() } else { CStr::from_ptr(p).to_string_lossy().into_owned() }
+                if p.is_null() {
+                    String::new()
+                } else {
+                    CStr::from_ptr(p).to_string_lossy().into_owned()
+                }
             };
             match ev.event_id {
                 0 => Event::None,
@@ -403,7 +418,9 @@ impl Mpv {
                         FORMAT_FLAG if !prop.data.is_null() => PropValue::Bool(*(prop.data as *const c_int) != 0),
                         FORMAT_INT64 if !prop.data.is_null() => PropValue::Int(*(prop.data as *const i64)),
                         FORMAT_DOUBLE if !prop.data.is_null() => PropValue::Double(*(prop.data as *const f64)),
-                        FORMAT_STRING if !prop.data.is_null() => PropValue::Text(text(*(prop.data as *const *const c_char))),
+                        FORMAT_STRING if !prop.data.is_null() => {
+                            PropValue::Text(text(*(prop.data as *const *const c_char)))
+                        }
                         _ => PropValue::Unavailable,
                     };
                     Event::Property { name: text(prop.name), value }
@@ -437,7 +454,13 @@ pub struct PlayerOptions {
 
 impl Default for PlayerOptions {
     fn default() -> Self {
-        PlayerOptions { headless: false, hwdec: "auto-safe".into(), user_agent: None, network_timeout_secs: 15, extra: Vec::new() }
+        PlayerOptions {
+            headless: false,
+            hwdec: "auto-safe".into(),
+            user_agent: None,
+            network_timeout_secs: 15,
+            extra: Vec::new(),
+        }
     }
 }
 
@@ -495,7 +518,13 @@ pub struct Player {
 /// `sub-pos` would move them over the picture: they keep the default.
 fn subtitle_position(bottom_margin: f64, codec: Option<&str>) -> f64 {
     match codec {
-        None | Some("ass") | Some("ssa") | Some("hdmv_pgs_subtitle") | Some("dvd_subtitle") | Some("dvb_subtitle") | Some("xsub") => 100.0,
+        None
+        | Some("ass")
+        | Some("ssa")
+        | Some("hdmv_pgs_subtitle")
+        | Some("dvd_subtitle")
+        | Some("dvb_subtitle")
+        | Some("xsub") => 100.0,
         Some(_) => 100.0 * (1.0 - bottom_margin.clamp(0.0, 0.95)),
     }
 }
@@ -567,7 +596,8 @@ impl Player {
         }
         // A property rather than a `loadfile` option: the syntax of that
         // command changed between mpv 0.37 and 0.38.
-        self.mpv.set_property("options/start", &start.filter(|s| *s > 0.0).map_or("none".into(), |s| format!("{s:.3}")))?;
+        self.mpv
+            .set_property("options/start", &start.filter(|s| *s > 0.0).map_or("none".into(), |s| format!("{s:.3}")))?;
         self.mpv.command(&["loadfile", url, "replace"])
     }
 
@@ -576,6 +606,13 @@ impl Player {
         let path = path.to_str().ok_or(Error::UnsupportedUrl)?;
         self.mpv.set_property("options/start", "none")?;
         self.mpv.command(&["loadfile", path, "replace"])
+    }
+
+    /// The name shown in the window's title, instead of the address.
+    pub fn set_title(&self, title: &str) -> Result<()> {
+        // Control characters would be read from the provider's own names.
+        let title: String = title.chars().filter(|c| !c.is_control()).collect();
+        self.mpv.set_property("force-media-title", &title)
     }
 
     pub fn pause(&self, paused: bool) -> Result<()> {
@@ -746,14 +783,23 @@ mod tests {
 
     #[test]
     fn drops_credentials_path_and_query_but_keeps_the_host() {
-        assert_eq!(redact_urls("https://user:pass@host.example:8080/live/u/p/1.m3u8?token=abc"), "https://host.example:8080/<redacted>");
+        assert_eq!(
+            redact_urls("https://user:pass@host.example:8080/live/u/p/1.m3u8?token=abc"),
+            "https://host.example:8080/<redacted>"
+        );
         assert_eq!(redact_urls("http://cf.example/movie/USER/PASS/123.mkv"), "http://cf.example/<redacted>");
     }
 
     #[test]
     fn works_inside_log_lines() {
-        assert_eq!(redact_urls("Opening 'http://a.example/x/y.ts' for reading"), "Opening 'http://a.example/<redacted>' for reading");
-        assert_eq!(redact_urls("redirect http://a.example/p?x=1, then (https://b.example/q) done"), "redirect http://a.example/<redacted>, then (https://b.example/<redacted>) done");
+        assert_eq!(
+            redact_urls("Opening 'http://a.example/x/y.ts' for reading"),
+            "Opening 'http://a.example/<redacted>' for reading"
+        );
+        assert_eq!(
+            redact_urls("redirect http://a.example/p?x=1, then (https://b.example/q) done"),
+            "redirect http://a.example/<redacted>, then (https://b.example/<redacted>) done"
+        );
     }
 
     #[test]

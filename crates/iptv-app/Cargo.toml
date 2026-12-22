@@ -1,0 +1,22 @@
+[package]
+name = "iptv-app"
+version = "0.1.0"
+edition = "2024"
+description = "Lecteur IPTV pour Windows"
+publish = false
+
+[[bin]]
+name = "iptv-native"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+iptv-core = { path = "../iptv-core" }
+iptv-player = { path = "../iptv-player" }
+zgx = { workspace = true }
+zgx-components = { git = "https://github.com/zeronsh/zgx", rev = "09144063fa556483ee681b65a718fa723e00abaa" }
+zgx-desktop = { workspace = true }
+zgx-gpu = { git = "https://github.com/zeronsh/zgx", rev = "09144063fa556483ee681b65a718fa723e00abaa" }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

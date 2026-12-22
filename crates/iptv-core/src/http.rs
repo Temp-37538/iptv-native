@@ -14,6 +14,7 @@ use url::Url;
 
 /// A large provider's film list is around 100 MB of JSON.
 pub const MAX_LISTING_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_IMAGE_BYTES: usize = 12 * 1024 * 1024;
 const MAX_ANSWER_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
@@ -147,6 +148,11 @@ impl Http {
             401 | 403 => Err(Error::Rejected),
             status => Err(Error::Http(status)),
         }
+    }
+
+    pub(crate) fn image(&self, address: &str) -> Result<Vec<u8>> {
+        let bytes = self.get_ok(&web_address(address)?, false)?.bytes()?;
+        if bytes.len() > MAX_IMAGE_BYTES { Err(Error::TooLarge) } else { Ok(bytes) }
     }
 
     pub(crate) fn json<T: DeserializeOwned>(&self, url: &Url) -> Result<T> {

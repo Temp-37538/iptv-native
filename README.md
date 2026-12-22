@@ -2,7 +2,34 @@
 
 Lecteur IPTV natif en Rust, sans serveur : interface zgx, lecture mpv, données locales.
 
-Le dépôt contient le moteur, un outil en ligne de commande pour l'essayer, et les tests vidéo. L'interface n'est pas encore écrite.
+Le dépôt contient l'application, son moteur, un outil en ligne de commande pour l'essayer, et les tests vidéo. L'application ouvre pour l'instant la vidéo dans une fenêtre mpv à part ; elle passera dans la fenêtre principale si le test vidéo est concluant.
+
+## Application
+
+`crates/iptv-app`, avec zgx. Accueil et reprise, chaînes avec leur programme, films, séries, recherche, favoris, à regarder plus tard, réglages, plusieurs sources.
+
+### La lancer sous Windows
+
+1. Onglet **Actions**, workflow **Interface**, dernière exécution : télécharger `iptv-native` et extraire tout le contenu.
+2. Lancer `iptv-native.exe`. `libmpv-2.dll` doit rester à côté.
+
+Windows peut afficher un avertissement, le programme n'étant pas signé : « Informations complémentaires », puis « Exécuter quand même ». Si rien ne s'ouvre, la raison est dans `%LOCALAPPDATA%\iptv-native\erreur.txt`.
+
+### Raccourcis
+
+- `Ctrl + F` ou `Ctrl + K` : recherche.
+- `Alt + ←` ou le bouton précédent de la souris : retour.
+- Double clic sur une chaîne : la regarder. Un clic montre son programme.
+- Dans la fenêtre de lecture : espace pour la pause, flèches pour avancer, `f` pour le plein écran, `q` pour fermer.
+
+### Comment c'est fait
+
+- `app.rs` : l'état partagé par les écrans. Tout ce qui attend le réseau ou la base passe par un fil de travail.
+- `screens/` : un fichier par écran, `ui.rs` : les couleurs, les polices et les petits éléments repris du site.
+- `media.rs` : les affiches, gardées dans `%LOCALAPPDATA%\iptv-native\images` (400 Mo au plus, les plus anciennes partent d'abord).
+- `crates/iptv-player` : la lecture dans la fenêtre de mpv, partagée avec l'outil en ligne de commande.
+
+Polices Inter et Instrument Serif (licence OFL), icônes Lucide (licence ISC) : les licences sont à côté des fichiers, dans `crates/iptv-app/assets`.
 
 ## Moteur
 
@@ -34,11 +61,11 @@ Classement de la recherche, détection des catégories adultes, lecture des fich
 ### Développer
 
 ```
-cargo test -p iptv-core -p iptv-cli
-cargo clippy -p iptv-core -p iptv-cli --all-targets -- -D warnings
+cargo test -p iptv-app -p iptv-core -p iptv-player -p iptv-cli
+cargo clippy -p iptv-app -p iptv-core -p iptv-player -p iptv-cli --all-targets -- -D warnings
 ```
 
-Sous Linux, l'outil oublie les comptes en se fermant : seul le coffre de Windows est géré.
+Sous Linux, l'application et l'outil oublient les comptes en se fermant : seul le coffre de Windows est géré. L'application y demande aussi une session D-Bus. `IPTV_DOSSIER` choisit un autre dossier de données.
 
 ## Tests vidéo
 

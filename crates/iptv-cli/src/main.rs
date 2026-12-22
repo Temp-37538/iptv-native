@@ -2,7 +2,6 @@
 //!
 //! Sans argument, attend des commandes ; avec, exécute celle qu'ils forment.
 mod console;
-mod player;
 
 use console::{ask, ask_secret, clean};
 use iptv_core::{
@@ -13,7 +12,13 @@ use iptv_core::{
     time::{now_ms, timestamp},
     vault::Vault,
 };
-use std::{path::PathBuf, process::ExitCode, sync::Arc, time::Instant};
+use iptv_player::Notice;
+use std::{
+    path::PathBuf,
+    process::ExitCode,
+    sync::{Arc, atomic::AtomicBool},
+    time::Instant,
+};
 
 const HELP: &str = "\
   ajouter               ajouter un compte Xtream ou une adresse M3U
@@ -404,7 +409,14 @@ impl Session {
             }
             Entry::Category { .. } => return Err("Ouvre la catégorie, puis lance un titre.".into()),
         };
-        player::play(engine, source_id, &name, target)
+        println!("Dans la fenêtre : espace pour la pause, flèches pour avancer, f pour le plein écran, q pour fermer.");
+        iptv_player::play(engine, source_id, &name, target, &AtomicBool::new(false), &|notice| match notice {
+            Notice::Started { name, from: Some(at), .. } => println!("{} à partir de {}", clean(&name), timestamp(at)),
+            Notice::Started { name, .. } => println!("{}", clean(&name)),
+            Notice::Playing => {}
+            Notice::Retrying => println!("La chaîne a coupé, nouvel essai..."),
+            Notice::NotSaved(error) => println!("Position non enregistrée : {error}"),
+        })
     }
 }
 

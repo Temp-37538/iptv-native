@@ -490,6 +490,11 @@ impl Engine {
         }
     }
 
+    /// The bytes of a poster or a logo. Kept nowhere: that is the caller's.
+    pub fn image(&self, address: &str) -> Result<Vec<u8>> {
+        self.http.image(address)
+    }
+
     /// The address to give the player.
     pub fn address(&self, source_id: i64, target: &Target) -> Result<SecretUrl> {
         let (kind, listed, played) = match target {

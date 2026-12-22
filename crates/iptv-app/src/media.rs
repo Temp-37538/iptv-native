@@ -1,0 +1,156 @@
+//! Posters and logos: downloaded once, then read from the disk.
+use crate::app::App;
+use iptv_core::Engine;
+use std::{
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::SystemTime,
+};
+use zgx::{
+    background::BackgroundPool,
+    compose::prelude::*,
+    image::ImageData,
+    image_cache::{ImageCache, ImageLoadError},
+};
+
+const DISK_BUDGET: u64 = 400 * 1024 * 1024;
+const MEMORY_BUDGET: usize = 64 * 1024 * 1024;
+
+pub struct Images {
+    cache: ImageCache,
+    pool: BackgroundPool,
+    folder: Arc<Path>,
+}
+
+impl Images {
+    pub fn new(folder: PathBuf) -> std::io::Result<Self> {
+        let folder: Arc<Path> = folder.into();
+        let pool = BackgroundPool::new(6, 256)?;
+        let to_prune = folder.clone();
+        std::thread::spawn(move || {
+            let _ = fs::create_dir_all(&to_prune);
+            prune(&to_prune, DISK_BUDGET);
+        });
+        Ok(Self { cache: ImageCache::new(MEMORY_BUDGET), pool, folder })
+    }
+}
+
+/// Deletes the oldest files until the folder holds at most `budget` bytes.
+fn prune(folder: &Path, budget: u64) {
+    let Ok(entries) = fs::read_dir(folder) else { return };
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let data = entry.metadata().ok()?;
+            data.is_file().then(|| (data.modified().unwrap_or(SystemTime::UNIX_EPOCH), data.len(), entry.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|file| file.1).sum();
+    files.sort();
+    for (_, size, path) in files {
+        if total <= budget {
+            break;
+        }
+        if fs::remove_file(path).is_ok() {
+            total -= size;
+        }
+    }
+}
+
+fn file_name(address: &str) -> String {
+    let hash = |salt: u8| {
+        let mut hasher = DefaultHasher::new();
+        (salt, address).hash(&mut hasher);
+        hasher.finish()
+    };
+    format!("{:016x}{:016x}", hash(0), hash(1))
+}
+
+fn read(engine: &Engine, folder: &Path, address: &str) -> Result<Arc<ImageData>, String> {
+    let path = folder.join(file_name(address));
+    let decode = |bytes: Vec<u8>| zgx_gpu::assets::decode_image_kept(bytes.into()).map_err(|error| error.to_string());
+    if let Ok(bytes) = fs::read(&path)
+        && let Ok(image) = decode(bytes)
+    {
+        return Ok(image);
+    }
+    let bytes = engine.image(address).map_err(|error| error.to_string())?;
+    let image = decode(bytes.clone())?;
+    // Written aside first: a file cut short would be read as a broken image.
+    let aside = path.with_extension(format!("{:?}", std::thread::current().id()));
+    if fs::write(&aside, bytes).is_err() || fs::rename(&aside, &path).is_err() {
+        let _ = fs::remove_file(&aside);
+    }
+    Ok(image)
+}
+
+/// The image at `address` filling a box of this size, or `missing` while it
+/// loads and when there is none.
+pub fn picture(
+    app: &App,
+    address: Option<&str>,
+    fit: ObjectFit,
+    size: (f32, f32),
+    radius: f32,
+    missing: impl Fn() -> View + 'static,
+) -> View {
+    let address = address.filter(|address| address.starts_with("http")).map(str::to_owned);
+    let app = app.clone();
+    let (width, height) = size;
+    component(move |cx| {
+        let shown = cx.state(None::<Arc<ImageData>>);
+        if let Some(address) = address {
+            let (engine, images) = (app.engine.clone(), &app.images);
+            let (folder, pool) = (images.folder.clone(), images.pool.clone());
+            let wanted = address.clone();
+            let request = images.cache.load(address, move || async move {
+                let job = pool.spawn(move || read(&engine, &folder, &wanted));
+                let job = job.map_err(|_| ImageLoadError::from("file pleine"))?;
+                job.await.map_err(|_| ImageLoadError::from("abandonné"))?.map_err(ImageLoadError::from)
+            });
+            let shown = shown.clone();
+            cx.tasks().spawn(async move {
+                if let Ok(image) = request.await {
+                    shown.set(Some(image));
+                }
+            });
+        }
+        switch(
+            move || shown.get(),
+            move |pixels, _| match pixels {
+                Some(pixels) => image("", pixels).size(width, height).object_fit(fit).rounded(radius),
+                None => missing().size(width, height).rounded(radius),
+            },
+        )
+        .size(width, height)
+        .shrink_0()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_oldest_images_go_first() {
+        let folder = std::env::temp_dir().join(format!("iptv-images-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        for (age, name) in [(30, "old"), (20, "middle"), (10, "new")] {
+            let file = fs::File::create(folder.join(name)).unwrap();
+            file.set_len(100).unwrap();
+            file.set_modified(SystemTime::now() - std::time::Duration::from_secs(age)).unwrap();
+        }
+        prune(&folder, 200);
+        assert!(!folder.join("old").exists() && folder.join("middle").exists() && folder.join("new").exists());
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_name_on_disk_says_nothing_of_the_address() {
+        let name = file_name("http://example.test/user/pass/1.png");
+        assert_eq!(name.len(), 32);
+        assert_ne!(name, file_name("http://example.test/user/pass/2.png"));
+    }
+}
