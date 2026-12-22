@@ -221,6 +221,7 @@ fn part_links(app: &App, kind: Kind, [browse, search]: [&str; 2]) -> View {
         app.route.with(|route| match route {
             Route::Browse(shown) | Route::Category { kind: shown, .. } => *shown == kind,
             Route::Title(item) => item.kind == kind,
+            Route::Channel { .. } => kind == Kind::Live,
             _ => false,
         })
     });

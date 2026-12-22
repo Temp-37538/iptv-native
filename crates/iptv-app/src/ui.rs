@@ -97,7 +97,7 @@ icons! {
     ChevronLeft = "chevron-left", ChevronRight = "chevron-right", ChevronsUpDown = "chevrons-up-down",
     Done = "circle-check", Ellipsis = "ellipsis", EyeOff = "eye-off", Film = "film", Heart = "heart",
     History = "history", Home = "house", List = "list-video", Movies = "clapperboard", Panel = "panel-left",
-    Pencil = "pencil", Pin = "pin", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
+    Pencil = "pencil", Pin = "pin", Radio = "radio", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
     Audio = "audio-lines", Captions = "captions", Maximize = "maximize", Minimize = "minimize", Pause = "pause",
     Replay = "rotate-ccw", Volume = "volume-2", VolumeOff = "volume-x",
     Series = "library", Settings = "settings", Star = "star", Trash = "trash", Tv = "tv", X = "x",

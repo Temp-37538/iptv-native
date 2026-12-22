@@ -201,6 +201,23 @@ fn search_stays_inside_a_category() {
 }
 
 #[test]
+fn a_channel_comes_with_those_of_its_category() {
+    let bench = bench();
+    let channel = |id: i64, categories: &[i64]| json!({"stream_id": id, "name": "C", "category_ids": categories});
+    let list = json!([channel(1, &[2]), channel(2, &[1, 2]), channel(3, &[1])]);
+    bench.provider.json("get_live_streams", list);
+    let (id, engine) = (bench.source(), &bench.engine);
+    let beside = |channel: &str, category| engine.channels_beside(id, channel, category).unwrap();
+    assert_eq!(ids(&beside("2", Some("2"))), ["1", "2"]);
+    assert_eq!(ids(&beside("2", None)), ["2", "3"], "its first category");
+    assert_eq!(ids(&beside("3", Some("2"))), ["2", "3"], "not in that one");
+    assert!(beside("9", None).is_empty());
+    engine.hide_category(id, Kind::Live, "1", true).unwrap();
+    assert_eq!(ids(&beside("2", None)), ["1", "2"]);
+    assert!(beside("3", None).is_empty());
+}
+
+#[test]
 fn a_saved_title_keeps_its_date() {
     let bench = bench();
     let (id, engine) = (bench.source(), &bench.engine);

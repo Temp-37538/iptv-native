@@ -1,6 +1,6 @@
 //! What the screens share: the engine, where the user is, what is playing.
 use crate::{bridge, media::Images, playback::Playback};
-use iptv_core::{Engine, Error, Item, ItemQuery, Kind, Settings, Sort, Source};
+use iptv_core::{Engine, Error, Item, ItemQuery, Kind, Settings, Sort, Source, Target};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -42,6 +42,11 @@ pub enum Route {
         name: String,
     },
     Title(Rc<Item>),
+    /// A channel, with the id and the name of the category it was opened from.
+    Channel {
+        item: Rc<Item>,
+        category: Option<(String, String)>,
+    },
     Search,
     Favorites,
     WatchLater,
@@ -119,6 +124,9 @@ pub struct Shared {
     history: RefCell<Vec<Route>>,
     pub can_go_back: Signal<bool>,
 
+    /// The one its page plays: the page stays from one channel to the next.
+    pub channel: Signal<Option<Rc<Item>>>,
+
     pub sources: Signal<Vec<Source>>,
     pub source: Signal<Option<i64>>,
     /// The source being synchronised and how far it is.
@@ -183,6 +191,7 @@ impl App {
         let app = Self(Rc::new(Shared {
             pool: BackgroundPool::new(4, 256).map_err(|error| error.to_string())?,
             route: r.signal(Route::Home),
+            channel: r.signal(None),
             history: RefCell::default(),
             can_go_back: r.signal(false),
             source: r.signal(sources.first().map(|source| source.id)),
@@ -305,20 +314,54 @@ impl App {
     // ---------------------------------------------------------- navigation --
 
     pub fn go(&self, route: Route) {
-        let current = self.route.get_untracked();
+        let mut current = self.route.get_untracked();
         if current == route {
             return;
         }
+        if let (Route::Channel { item, .. }, Some(now)) = (&mut current, self.channel.get_untracked()) {
+            *item = now;
+        }
         self.history.borrow_mut().push(current);
         self.can_go_back.set(true);
+        self.show(route);
+    }
+
+    /// A channel plays with its page, and stops with it.
+    fn show(&self, route: Route) {
+        match &route {
+            Route::Channel { item, .. } => self.watch_channel(item.clone()),
+            _ if self.channel.set(None) => self.close_player(),
+            _ => {}
+        }
         self.route.set(route);
+    }
+
+    pub fn watch_channel(&self, item: Rc<Item>) {
+        if self.channel.set(Some(item.clone())) {
+            self.play(item.source_id, &item.name, Target::Live { id: item.id.clone() });
+        }
+    }
+
+    /// Whether what plays shows in its page, when not in full screen.
+    pub fn plays_in_page(&self) -> bool {
+        self.channel.with(Option::is_some) && self.playback.playing.with(Option::is_some)
+    }
+
+    /// Whether the player is over the whole window.
+    pub fn player_covers(&self) -> bool {
+        self.playback.playing.with(Option::is_some) && (!self.plays_in_page() || self.playback.fullscreen.get())
+    }
+
+    /// Closes the player, and the page it is in.
+    pub fn leave_player(&self) {
+        if self.channel.with_untracked(Option::is_some) { self.back() } else { self.close_player() }
     }
 
     pub fn back(&self) {
         let previous = self.history.borrow_mut().pop();
         if let Some(previous) = previous {
             self.can_go_back.set(!self.history.borrow().is_empty());
-            self.route.set(previous);
+            self.show(previous);
         }
     }
 
@@ -365,11 +408,12 @@ impl App {
         }
         match self.route.get_untracked() {
             Route::Title(_) => {
-                self.route.set(Route::Home);
+                self.show(Route::Home);
             }
             Route::Category { kind, .. } => {
-                self.route.set(Route::Browse(kind));
+                self.show(Route::Browse(kind));
             }
+            Route::Channel { .. } => self.show(Route::Browse(Kind::Live)),
             _ => {}
         }
         self.source.set(id);

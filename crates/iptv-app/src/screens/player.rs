@@ -25,16 +25,16 @@ const SEEK_STEP: f32 = 10.;
 const VOLUME_STEP: f32 = 10.;
 // Over a picture: the same in both themes.
 const WHITE: Shade = Shade::fixed(0xffffff);
-const BLACK: Shade = Shade::fixed(0);
+pub const BLACK: Shade = Shade::fixed(0);
 const FIELD: Shade = Shade::fixed(0x171717);
 const SYMBOL: Shade = Shade::fixed(0xcccccc);
 
 pub fn player(app: &App) -> View {
-    let open = with!([app] move || app.playback.playing.with(Option::is_some));
-    switch_or_none(open, with!([app] move |open, cx| open.then(|| stage(&app, cx))))
+    let open = with!([app] move || app.player_covers());
+    switch_or_none(open.clone(), with!([app] move |open, cx| open.then(|| stage(&app, cx))))
         .w_full()
         .h_full()
-        .pointer_events_when(with!([app] move || app.playback.playing.with(Option::is_some)))
+        .pointer_events_when(open)
 }
 
 /// Whether the controls show: while the mouse moves or is on them, while one
@@ -108,13 +108,29 @@ fn shown(app: &App, awake: &Signal<bool>, held: &Signal<bool>, menus: &[Signal<b
     !running || awake.get() || held.get() || menus.iter().any(Signal::get)
 }
 
-fn stage(app: &App, cx: &mut Context) -> View {
-    let bars = Bars::new(app, cx);
-    bars.wake();
-    let frame = overlay()
+/// The picture and its controls.
+fn frame(app: &App) -> View {
+    overlay()
         .relative()
         .w_full()
         .overflow_hidden()
+        .child(video::view(app).w_full().h_full())
+        .child(picture_clicks(app))
+        .child(message(app))
+}
+
+/// In a page, which has the title and the way out.
+pub fn in_page(app: &App, cx: &mut Context) -> View {
+    let bars = Bars::new(app, cx);
+    bars.wake();
+    let frame = frame(app).h_full().child(controls(app, &bars));
+    keyboard_and_mouse(app, bars, column().w_full().h_full().child(frame))
+}
+
+fn stage(app: &App, cx: &mut Context) -> View {
+    let bars = Bars::new(app, cx);
+    bars.wake();
+    let frame = frame(app)
         // As the site: 88 % of the height, never taller than 16:9.
         .reactive_style(with!([app] move || {
             let (width, height) = app.viewport.get();
@@ -123,18 +139,23 @@ fn stage(app: &App, cx: &mut Context) -> View {
                 false => (height * 0.88).min(width * 0.5625),
             })
         }))
-        .child(video::view(app).w_full().h_full())
-        .child(picture_clicks(app))
-        .child(message(app))
         .child(title_bar(app, &bars))
         .child(controls(app, &bars));
-    let keys = with!([app] move |event: &mut EventContext| shortcuts(&app, event));
-    let app = app.clone();
-    column()
+    let view = column()
         .w_full()
         .h_full()
         .justify_center()
-        .bg(rgb(BLACK))
+        .child(div().w_full().flex_grow(1.).flex_basis(0.).window_drag())
+        .child(frame.shrink_0())
+        .child(div().w_full().flex_grow(1.).flex_basis(0.));
+    keyboard_and_mouse(app, bars, view)
+}
+
+/// `view` with the player's shortcuts, waking the controls as the mouse moves.
+fn keyboard_and_mouse(app: &App, bars: Bars, view: View) -> View {
+    let keys = with!([app] move |event: &mut EventContext| shortcuts(&app, event));
+    let app = app.clone();
+    view.bg(rgb(BLACK))
         .text_color(rgb(WHITE))
         .focusable(true)
         .focus(|s| s.stroke(0., rgba(0), StrokeAlign::Inside))
@@ -145,9 +166,6 @@ fn stage(app: &App, cx: &mut Context) -> View {
                 bars.wake();
             }
         }))
-        .child(div().w_full().flex_grow(1.).flex_basis(0.).window_drag())
-        .child(frame.shrink_0())
-        .child(div().w_full().flex_grow(1.).flex_basis(0.))
         .on_mount(move |player| {
             // The keyboard comes back here as the control that had it hides.
             let node = player.clone();
@@ -155,7 +173,7 @@ fn stage(app: &App, cx: &mut Context) -> View {
                 let node = node.clone();
                 app.tasks.spawn(async move {
                     zgx::timer::sleep(Duration::from_millis(30)).await;
-                    node.focus();
+                    node.focus_with(false);
                 });
             });
             player.retain(app.runtime.effect(with!([app, take_keyboard] move || {
@@ -229,7 +247,7 @@ fn shortcuts(app: &App, event: &mut EventContext) {
         Action::ToggleMute => playback.toggle_mute(),
         Action::ToggleFullscreen => playback.set_fullscreen(!playback.fullscreen.get_untracked()),
         Action::Leave if playback.fullscreen.get_untracked() => playback.set_fullscreen(false),
-        Action::Leave => app.close_player(),
+        Action::Leave => app.leave_player(),
     }
     event.prevent_default();
     event.stop_propagation();
@@ -276,7 +294,7 @@ fn message(app: &App) -> View {
     let note = |label: &str| {
         row().px(12.).py(6.).rounded(6.).bg(fade(BLACK, 0.6)).child(text(label.to_owned()).text_size(14.))
     };
-    let close = with!([app] move || with!([app] move || app.close_player()));
+    let close = with!([app] move || with!([app] move || app.leave_player()));
     let again = with!([app] move || with!([app] move || app.play_again()));
     switch_or_none(
         with!([app] move || app.playback.stage.get()),
@@ -380,7 +398,7 @@ fn title_bar(app: &App, bars: &Bars) -> View {
         .bg_gradient(DOWN, shade(0.8, 0.))
         .child(text_signal(name).text_size(14.).font_weight(500).truncate().flex_grow(1.).flex_basis(0.).min_w(0.))
         .child(episodes(app))
-        .child(round(Icon::X, "Fermer").w(32.).on_click(with!([app] move || app.close_player())).tooltip("Fermer"));
+        .child(round(Icon::X, "Fermer").w(32.).on_click(with!([app] move || app.leave_player())).tooltip("Fermer"));
     bars.strip(bar, || true)
 }
 

@@ -41,7 +41,7 @@ L'ordre a été proposé au propriétaire, qui ne l'a pas encore validé : le lu
 
 Comparer chaque écran, captures côte à côte. La barre latérale et l'en-tête sont faits (`screens/sidebar.rs`, `screens/header.rs`). Reste à vérifier que Windows prend la bonne graisse d'Inter : le texte y paraissait plus gras que demandé.
 
-Accueil, catégories, chaînes, favoris et à regarder plus tard suivent les dispositions du site. Le guide (EPG) n'est plus affiché, à la demande du propriétaire ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
+Accueil, catégories, chaînes, favoris et à regarder plus tard suivent les dispositions du site. Une chaîne a sa page (`screens/channel.rs`) : lecteur et sélecteur virtualisé des chaînes de la catégorie. Le guide (EPG) n'est plus affiché, à la demande du propriétaire ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
 
 Inventé sans modèle, à revoir face au site : les réglages, les textes. Le thème clair est fait : chaque couleur de `ui.rs` a ses deux valeurs, prises dans `index.css`.
 

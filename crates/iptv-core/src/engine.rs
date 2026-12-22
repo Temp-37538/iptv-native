@@ -424,6 +424,18 @@ impl Engine {
         store.items(query.source_id, query.kind, query.category, order, query.offset, query.limit, &veil)
     }
 
+    /// The channels to go through from this one: those of `category`, else of
+    /// the first of its own that is shown. Itself among them.
+    pub fn channels_beside(&self, source_id: i64, id: &str, category: Option<&str>) -> Result<Vec<Item>> {
+        let store = self.store();
+        let veil = self.veil(&store, source_id, Kind::Live)?;
+        let mut open = store.categories_of(source_id, Kind::Live, id)?;
+        open.retain(|category| !veil.blocks(category));
+        let wanted = open.iter().find(|open| Some(open.as_str()) == category).or(open.first());
+        let Some(wanted) = wanted else { return Ok(Vec::new()) };
+        store.items(source_id, Kind::Live, Some(wanted), "i.position", 0, i64::MAX as u64, &veil)
+    }
+
     /// The best matches of each kind, in `kinds`' order, `limit` for each. A
     /// query under two letters finds nothing.
     pub fn search(&self, source_id: i64, query: &str, kinds: &[Kind], limit: u64) -> Result<Vec<Item>> {
