@@ -46,7 +46,9 @@ Comparer chaque écran, captures côte à côte. Barre latérale d'abord (`compo
 - liens de 32 px de haut, icônes de 16 px, titres de groupe en 12 px graisse 500 (l'appli : 38 px, 17 px) ;
 - vérifier que Windows prend la bonne graisse d'Inter : le texte y paraît plus gras que demandé.
 
-Inventé sans modèle, à revoir face au site : la colonne des catégories, le panneau du guide (EPG) à droite des chaînes, les réglages, les textes. Manque aussi le thème clair, qui existe sur le site.
+Accueil, catégories, chaînes, favoris et à regarder plus tard suivent les dispositions du site. Le guide (EPG) n'est plus affiché, à la demande du propriétaire ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
+
+Inventé sans modèle, à revoir face au site : les réglages, les textes. Manque aussi le thème clair, qui existe sur le site.
 
 ### 2. Le lecteur dans la fenêtre
 
@@ -63,7 +65,6 @@ Inventé sans modèle, à revoir face au site : la colonne des catégories, le p
 ### Petits défauts connus
 
 - À l'ajout d'une source, une réponse 404 du fournisseur s'affiche telle quelle. Dire que l'adresse ou le compte est peut-être faux, ou que le fournisseur a un raté (c'était le cas chez le propriétaire).
-- Seul le programme en cours peut être repris au début ; les programmes passés ne sont pas listés.
 - La construction télécharge `libmpv-2.dll` depuis les versions publiées de `moderniptvplayer` : ne pas supprimer ce dépôt.
 
 ## Vérifier son travail

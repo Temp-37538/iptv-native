@@ -6,7 +6,7 @@ Le dépôt contient l'application, son moteur, un outil en ligne de commande pou
 
 ## Application
 
-`crates/iptv-app`, avec zgx. Accueil et reprise, chaînes avec leur programme, films, séries, recherche, favoris, à regarder plus tard, réglages, plusieurs sources.
+`crates/iptv-app`, avec zgx. Accueil et reprise, chaînes, films, séries, recherche, favoris, à regarder plus tard, réglages, plusieurs sources.
 
 ### La lancer sous Windows
 
@@ -19,7 +19,7 @@ Windows peut afficher un avertissement, le programme n'étant pas signé : « In
 
 - `Ctrl + F` ou `Ctrl + K` : recherche.
 - `Alt + ←` ou le bouton précédent de la souris : retour.
-- Double clic sur une chaîne : la regarder. Un clic montre son programme.
+- Un clic sur une chaîne : la regarder. Le cœur de sa case l'ajoute aux favoris.
 - Dans la fenêtre de lecture : espace pour la pause, flèches pour avancer, `f` pour le plein écran, `q` pour fermer.
 
 ### Comment c'est fait

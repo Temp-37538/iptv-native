@@ -1,5 +1,5 @@
 //! The window around the screens: the sidebar, the way back, what plays.
-use super::{browse, cards::kind_name, form, home, live, saved, search, settings, title};
+use super::{browse, cards::kind_name, form, home, saved, search, settings, title};
 use crate::{
     app::{App, Form, Route},
     ui::*,
@@ -63,8 +63,8 @@ fn inside(app: &App) -> View {
                 with!([app] move || app.route.get()),
                 with!([app] move |route, cx| match route {
                     Route::Home => home::screen(&app, cx),
-                    Route::Browse(Kind::Live) => live::screen(&app, cx),
                     Route::Browse(kind) => browse::screen(&app, kind, cx),
+                    Route::Category { kind, id, name } => browse::category(&app, kind, id, name, cx),
                     Route::Title(item) => title::screen(&app, item, cx),
                     Route::Search => search::screen(&app, cx),
                     Route::Favorites => saved::screen(&app, true, cx),

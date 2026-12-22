@@ -43,7 +43,7 @@ icons! {
     Alert = "circle-alert", Bookmark = "bookmark", Check = "check", ChevronLeft = "chevron-left",
     ChevronDown = "chevron-down", ChevronRight = "chevron-right", Done = "circle-check", EyeOff = "eye-off",
     Film = "film", Heart = "heart", Home = "house", List = "list-video", Movies = "clapperboard",
-    Pencil = "pencil", Pin = "pin", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
+    More = "ellipsis", Pencil = "pencil", Pin = "pin", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
     Series = "library", Settings = "settings", Star = "star", Trash = "trash", Tv = "tv", X = "x",
 }
 

@@ -105,6 +105,8 @@ pub struct Listed {
     pub item: Item,
     /// False when the provider no longer lists it.
     pub available: bool,
+    /// Epoch seconds.
+    pub saved_at: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -385,7 +387,7 @@ impl Engine {
     pub fn items(&self, query: &ItemQuery) -> Result<Vec<Item>> {
         let store = self.store();
         let veil = self.veil(&store, query.source_id, query.kind)?;
-        if query.category.is_some_and(|id| veil.hidden.iter().chain(&veil.adult).any(|blocked| blocked == id)) {
+        if query.category.is_some_and(|id| veil.blocks(id)) {
             return Err(Error::Blocked);
         }
         let order = match query.sort {
@@ -407,9 +409,29 @@ impl Engine {
         let mut found = Vec::new();
         for kind in kinds {
             let veil = self.veil(&store, source_id, *kind)?;
-            found.extend(store.search(source_id, *kind, &tokens, limit, &veil)?);
+            found.extend(store.search(source_id, *kind, None, &tokens, limit, &veil)?);
         }
         Ok(found)
+    }
+
+    /// The best matches inside one category.
+    pub fn search_category(
+        &self,
+        source_id: i64,
+        kind: Kind,
+        category: &str,
+        query: &str,
+        limit: u64,
+    ) -> Result<Vec<Item>> {
+        let Some(tokens) = search_tokens(query) else {
+            return Ok(Vec::new());
+        };
+        let store = self.store();
+        let veil = self.veil(&store, source_id, kind)?;
+        if veil.blocks(category) {
+            return Err(Error::Blocked);
+        }
+        store.search(source_id, kind, Some(category), &tokens, limit, &veil)
     }
 
     /// Refuses a title that the restrictions leave out.
@@ -564,9 +586,9 @@ impl Engine {
     fn saved(&self, list: i64) -> Result<Vec<Listed>> {
         let store = self.store();
         let mut kept = Vec::new();
-        for (item, available) in store.saved(list)? {
+        for (item, available, saved_at) in store.saved(list)? {
             match self.check_open(&store, item.source_id, item.kind, &item.id) {
-                Ok(()) => kept.push(Listed { item, available }),
+                Ok(()) => kept.push(Listed { item, available, saved_at: saved_at / 1000 }),
                 Err(Error::Blocked) => {}
                 Err(error) => return Err(error),
             }

@@ -137,6 +137,10 @@ pub struct Veil {
 }
 
 impl Veil {
+    pub fn blocks(&self, category: &str) -> bool {
+        self.hidden.iter().chain(&self.adult).any(|blocked| blocked == category)
+    }
+
     /// `i` is the items table. A title is shown when it has a category that is
     /// not hidden and none that is locked.
     fn visible(&self) -> &'static str {
@@ -425,11 +429,22 @@ impl Store {
 
     /// Best matches first: the exact name, names starting with the query,
     /// names with a word starting like its first word, then the rest.
-    pub fn search(&self, source_id: i64, kind: Kind, tokens: &[String], limit: u64, veil: &Veil) -> Result<Vec<Item>> {
+    pub fn search(
+        &self,
+        source_id: i64,
+        kind: Kind,
+        category: Option<&str>,
+        tokens: &[String],
+        limit: u64,
+        veil: &Veil,
+    ) -> Result<Vec<Item>> {
         let words: String = (0..tokens.len()).map(|at| format!(" AND instr(i.search, :word{at}) > 0")).collect();
         let visible = veil.visible();
         let sql = format!(
             "SELECT {ITEM} FROM items i WHERE i.source_id = :source AND i.kind = :kind {words} AND {visible}
+                 AND (:category IS NULL OR EXISTS (
+                     SELECT 1 FROM item_categories l WHERE l.source_id = i.source_id AND l.kind = i.kind
+                         AND l.item_id = i.id AND l.category_id = :category))
              ORDER BY CASE
                  WHEN i.search = :all THEN 0
                  WHEN substr(i.search, 1, length(:all)) = :all THEN 1
@@ -444,6 +459,7 @@ impl Store {
         let mut values: Vec<(&str, &dyn rusqlite::ToSql)> = vec![
             (":source", &source_id),
             (":kind", &code),
+            (":category", &category),
             (":all", &all),
             (":hidden", &hidden),
             (":adult", &adult),
@@ -513,15 +529,17 @@ impl Store {
         Ok(())
     }
 
-    /// Latest first, and whether the provider still has each.
-    pub fn saved(&self, list: i64) -> Result<Vec<(Item, bool)>> {
+    /// Latest first, whether the provider still has each, and when it was
+    /// saved in epoch milliseconds.
+    pub fn saved(&self, list: i64) -> Result<Vec<(Item, bool, i64)>> {
         let mut query = self.db.prepare_cached(
             "SELECT s.source_id, s.kind, s.item_id, coalesce(i.name, s.name), coalesce(i.image, s.image),
-                    i.number, i.added, i.rating, coalesce(i.archive_days, 0), i.id IS NOT NULL
+                    i.number, i.added, i.rating, coalesce(i.archive_days, 0), i.id IS NOT NULL,
+                    s.saved_at
              FROM saved s LEFT JOIN items i ON i.source_id = s.source_id AND i.kind = s.kind AND i.id = s.item_id
              WHERE s.list = ?1 ORDER BY s.saved_at DESC, s.item_id",
         )?;
-        let rows = query.query_map([list], |row| Ok((read_item(row)?, row.get(9)?)))?;
+        let rows = query.query_map([list], |row| Ok((read_item(row)?, row.get(9)?, row.get(10)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

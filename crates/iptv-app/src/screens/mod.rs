@@ -2,7 +2,7 @@ pub mod browse;
 pub mod cards;
 pub mod form;
 pub mod home;
-pub mod live;
+pub mod parts;
 pub mod saved;
 pub mod search;
 pub mod settings;
