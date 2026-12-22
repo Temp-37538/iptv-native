@@ -5,6 +5,7 @@ mod app;
 mod bridge;
 mod clock;
 mod media;
+mod native;
 mod playback;
 mod screens;
 mod ui;

@@ -1,6 +1,8 @@
 //! The player over the whole window: the picture, and the site's controls.
+use super::sidebar::glide;
 use crate::{
     app::{App, Peek},
+    native::CursorHider,
     playback::{Playing, Stage},
     ui::{rgb, *},
     video, with,
@@ -43,6 +45,8 @@ struct Bars {
     awake: Signal<bool>,
     held: Signal<bool>,
     menus: [Signal<bool>; 2],
+    /// From 0, gone, to 1: the controls come and go in a fade.
+    opacity: Signal<f32>,
     /// Where the position bar is dragged to.
     scrub: Signal<Option<f32>>,
     turn: Rc<Cell<u64>>,
@@ -51,20 +55,17 @@ struct Bars {
 impl Bars {
     fn new(app: &App, cx: &mut Context) -> Self {
         let menus = [cx.state(false), cx.state(false)];
-        Self {
-            app: app.clone(),
-            awake: cx.state(true),
-            held: cx.state(false),
-            menus,
-            scrub: cx.state(None),
-            turn: Rc::default(),
-        }
+        let (awake, held) = (cx.state(true), cx.state(false));
+        let opacity = glide(
+            app,
+            cx,
+            with!([app, awake, held, menus] move || if shown(&app, &awake, &held, &menus) { 1. } else { 0. }),
+        );
+        Self { app: app.clone(), awake, held, menus, opacity, scrub: cx.state(None), turn: Rc::default() }
     }
 
     fn shown(&self) -> bool {
-        let playback = &self.app.playback;
-        let running = playback.stage.get() == Stage::Playing && !playback.paused.get();
-        !running || self.awake.get() || self.held.get() || self.menus.iter().any(Signal::get)
+        shown(&self.app, &self.awake, &self.held, &self.menus)
     }
 
     fn wake(&self) {
@@ -94,11 +95,17 @@ impl Bars {
                 }
                 _ => {}
             }))
-            .reactive_style(move || match shown() && bars.shown() {
-                true => Styles::new().visible(),
-                false => Styles::new().invisible(),
+            .reactive_style(move || match bars.opacity.get() {
+                opacity if shown() && opacity > 0. => Styles::new().visible().opacity(opacity),
+                _ => Styles::new().invisible(),
             })
     }
+}
+
+fn shown(app: &App, awake: &Signal<bool>, held: &Signal<bool>, menus: &[Signal<bool>; 2]) -> bool {
+    let playback = &app.playback;
+    let running = playback.stage.get() == Stage::Playing && !playback.paused.get();
+    !running || awake.get() || held.get() || menus.iter().any(Signal::get)
 }
 
 fn stage(app: &App, cx: &mut Context) -> View {
@@ -154,8 +161,11 @@ fn stage(app: &App, cx: &mut Context) -> View {
             player.retain(app.runtime.effect(with!([app, take_keyboard] move || {
                 app.playback.stage.with(|_| take_keyboard());
             })));
+            let cursor = CursorHider::default();
             player.retain(app.runtime.effect(move || {
-                if !bars.shown() {
+                let shown = bars.shown();
+                cursor.hide(!shown);
+                if !shown {
                     take_keyboard();
                 }
             }));

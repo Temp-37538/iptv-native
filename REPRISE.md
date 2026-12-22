@@ -49,7 +49,7 @@ Inventé sans modèle, à revoir face au site : les réglages, les textes. Le th
 
 Fait, d'après `desktop-player.tsx` et `shortcuts.ts` du site. À essayer sous Windows : fluidité, plein écran, écran qui reste allumé pendant la lecture.
 
-Différences avec le site : les boutons disparaissent sans fondu, et le curseur de la souris reste visible (zgx ne sait pas le cacher).
+Le curseur se cache avec les boutons sous Windows seulement (`native.rs`) : zgx ne sait pas le faire.
 
 ### 3. Nettoyer
 

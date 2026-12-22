@@ -2,7 +2,7 @@
 //! player to show.
 use crate::{
     app::{App, Peek},
-    bridge,
+    bridge, native,
 };
 use iptv_core::{
     Target,
@@ -69,6 +69,8 @@ pub struct Playback {
     pub muted: Signal<bool>,
     pub fullscreen: Signal<bool>,
     window: WindowHandle,
+    /// Before the full screen, for the window to come back to it.
+    was_maximized: Cell<bool>,
     remote: RefCell<Arc<Remote>>,
     thread: RefCell<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
     /// What an earlier playback still says is dropped.
@@ -91,6 +93,7 @@ impl Playback {
             muted: r.signal(false),
             fullscreen: r.signal(false),
             window,
+            was_maximized: Cell::new(false),
             remote: RefCell::default(),
             thread: RefCell::default(),
             turn: Cell::new(0),
@@ -103,8 +106,19 @@ impl Playback {
     }
 
     pub fn set_fullscreen(&self, on: bool) {
-        if self.fullscreen.set(on) {
-            self.window.set_fullscreen(on);
+        if !self.fullscreen.set(on) {
+            return;
+        }
+        // A window left maximized keeps the taskbar's room in full screen.
+        if on {
+            self.was_maximized.set(native::is_maximized());
+            if self.was_maximized.get() {
+                self.window.set_maximized(false);
+            }
+        }
+        self.window.set_fullscreen(on);
+        if !on && self.was_maximized.take() {
+            self.window.set_maximized(true);
         }
     }
 

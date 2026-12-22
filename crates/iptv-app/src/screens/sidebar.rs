@@ -21,7 +21,7 @@ use zgx::{
 const MOVE: Duration = Duration::from_millis(200);
 
 /// Follows `target` in a straight line, over 200 ms.
-fn glide(app: &App, cx: &mut Context, target: impl Fn() -> f32 + 'static) -> Signal<f32> {
+pub(super) fn glide(app: &App, cx: &mut Context, target: impl Fn() -> f32 + 'static) -> Signal<f32> {
     let value = cx.state(target());
     let (tasks, frames, themes) = (cx.tasks(), cx.frames(), Themes::of(&app.runtime));
     let turn = Rc::new(Cell::new(0_u64));
