@@ -478,7 +478,7 @@ pub enum TrackKind {
     Sub,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Track {
     pub id: i64,
     #[serde(rename = "type")]

@@ -2,7 +2,7 @@
 
 Lecteur IPTV natif en Rust, sans serveur : interface zgx, lecture mpv, données locales.
 
-Le dépôt contient l'application, son moteur, un outil en ligne de commande pour l'essayer, et les tests vidéo. L'application ouvre pour l'instant la vidéo dans une fenêtre mpv à part ; elle passera dans la fenêtre principale si le test vidéo est concluant.
+Le dépôt contient l'application, son moteur, un outil en ligne de commande pour l'essayer, et les tests vidéo. L'application affiche la vidéo dans sa propre fenêtre ; l'outil en ligne de commande l'ouvre dans une fenêtre mpv à part.
 
 ## Application
 
@@ -21,14 +21,15 @@ Windows peut afficher un avertissement, le programme n'étant pas signé : « In
 - `Ctrl + B` : replier ou déplier la barre latérale.
 - `Alt + ←` ou le bouton précédent de la souris : retour.
 - Un clic sur une chaîne : la regarder. Le cœur de sa case l'ajoute aux favoris.
-- Dans la fenêtre de lecture : espace pour la pause, flèches pour avancer, `f` pour le plein écran, `q` pour fermer.
+- Dans le lecteur : espace ou `k` pour la pause, `←` `→` ou `j` `l` pour reculer et avancer de 10 s, `↑` `↓` pour le volume, `m` pour couper le son, `f` ou un double clic pour le plein écran, Échap pour en sortir puis fermer.
 
 ### Comment c'est fait
 
 - `app.rs` : l'état partagé par les écrans. Tout ce qui attend le réseau ou la base passe par un fil de travail.
 - `screens/` : un fichier par écran, `ui.rs` : les couleurs, les polices et les petits éléments repris du site.
 - `media.rs` : les affiches, gardées dans `%LOCALAPPDATA%\iptv-native\images` (400 Mo au plus, les plus anciennes partent d'abord).
-- `crates/iptv-player` : la lecture dans la fenêtre de mpv, partagée avec l'outil en ligne de commande.
+- `playback.rs` : ce qui est en cours de lecture. `screens/player.rs` : le lecteur et ses boutons, `video.rs` : l'image de mpv envoyée à la carte graphique.
+- `crates/iptv-player` : la lecture (reprise, épisode suivant, chaîne qui coupe), partagée avec l'outil en ligne de commande.
 
 Polices Inter et Instrument Serif (licence OFL), icônes Lucide (licence ISC) : les licences sont à côté des fichiers, dans `crates/iptv-app/assets`.
 

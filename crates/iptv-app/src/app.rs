@@ -1,19 +1,14 @@
 //! What the screens share: the engine, where the user is, what is playing.
-use crate::{bridge, media::Images};
-use iptv_core::{Engine, Error, Item, ItemQuery, Kind, Settings, Sort, Source, Target, time::timestamp};
-use iptv_player::Notice;
+use crate::{bridge, media::Images, playback::Playback};
+use iptv_core::{Engine, Error, Item, ItemQuery, Kind, Settings, Sort, Source};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
     future::Future,
     ops::Deref,
     rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering::Relaxed},
-    },
-    thread::JoinHandle,
-    time::{Duration, Instant},
+    sync::Arc,
+    time::Duration,
 };
 use zgx::{
     background::BackgroundPool,
@@ -22,7 +17,7 @@ use zgx::{
     scene::Rect,
 };
 use zgx_components::{Toast, ToastKind, Toaster};
-use zgx_desktop::TaskSpawner;
+use zgx_desktop::{TaskSpawner, WindowHandle};
 
 /// Clones the named handles for a closure to own.
 #[macro_export]
@@ -103,12 +98,6 @@ pub struct Shelf {
     turn: Rc<Cell<u64>>,
 }
 
-#[derive(Clone, PartialEq)]
-pub struct Playing {
-    pub name: String,
-    pub state: String,
-}
-
 /// Which source the form edits.
 #[derive(Clone, PartialEq)]
 pub enum Form {
@@ -149,9 +138,7 @@ pub struct Shared {
     pub query_kind: Signal<Option<Kind>>,
     pub search_offset: Signal<f32>,
 
-    pub playing: Signal<Option<Playing>>,
-    playback: RefCell<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
-    playback_turn: Cell<u64>,
+    pub playback: Playback,
 }
 
 #[derive(Clone)]
@@ -172,6 +159,7 @@ impl App {
         tasks: TaskSpawner,
         viewport: Signal<(f32, f32)>,
         controls: Signal<Option<Rect>>,
+        window: WindowHandle,
     ) -> Result<Self, String> {
         let sources = engine.sources().map_err(say)?;
         let settings = engine.settings().map_err(say)?;
@@ -191,6 +179,7 @@ impl App {
             busy: Rc::default(),
             turn: Rc::default(),
         };
+        let playback = Playback::new(r, window, settings.volume as f32);
         let app = Self(Rc::new(Shared {
             pool: BackgroundPool::new(4, 256).map_err(|error| error.to_string())?,
             route: r.signal(Route::Home),
@@ -210,9 +199,7 @@ impl App {
             query: r.signal(String::new()),
             query_kind: r.signal(None),
             search_offset: r.signal(0.),
-            playing: r.signal(None),
-            playback: RefCell::default(),
-            playback_turn: Cell::new(0),
+            playback,
             engine,
             images,
             tasks,
@@ -584,92 +571,6 @@ impl App {
     /// Something was watched, marked or forgotten.
     pub fn progress_changed(&self) {
         self.changed();
-    }
-
-    // ------------------------------------------------------------ playback --
-
-    /// Plays in mpv's window. What was playing stops and saves first.
-    pub fn play(&self, source_id: i64, name: &str, target: Target) {
-        let before = self.playback.take();
-        if let Some((stop, _)) = &before {
-            stop.store(true, Relaxed);
-        }
-        let turn = self.playback_turn.get() + 1;
-        self.playback_turn.set(turn);
-        self.playing.set(Some(Playing { name: name.into(), state: "Ouverture".into() }));
-
-        let stop = Arc::new(AtomicBool::new(false));
-        let (sender, receiver) = bridge::channel::<Result<Notice, String>>();
-        let (engine, name) = (self.engine.clone(), name.to_owned());
-        let thread = std::thread::Builder::new().name("lecture".into()).spawn({
-            let stop = stop.clone();
-            move || {
-                if let Some((_, thread)) = before {
-                    let _ = thread.join();
-                }
-                if stop.load(Relaxed) {
-                    return;
-                }
-                let tell = |notice| sender.send(Ok(notice));
-                if let Err(error) = iptv_player::play(&engine, source_id, &name, target, &stop, &tell) {
-                    sender.send(Err(error));
-                }
-            }
-        });
-        match thread {
-            Ok(thread) => *self.playback.borrow_mut() = Some((stop, thread)),
-            Err(error) => self.warn("Lecture impossible", error.to_string()),
-        }
-
-        let app = self.clone();
-        self.tasks.spawn(async move {
-            let mut from = None;
-            while let Some(message) = receiver.next().await {
-                if app.playback_turn.get() != turn {
-                    continue;
-                }
-                let state = |state: &str| {
-                    app.playing.update(|playing| {
-                        if let Some(playing) = playing {
-                            playing.state = state.into();
-                        }
-                    });
-                };
-                match message {
-                    Ok(Notice::Started { name, from: at, .. }) => {
-                        from = at;
-                        app.playing.set(Some(Playing { name, state: "Ouverture".into() }));
-                    }
-                    Ok(Notice::Playing) => match from.take() {
-                        Some(at) => state(&format!("Lecture reprise à {}", timestamp(at))),
-                        None => state("Lecture en cours"),
-                    },
-                    Ok(Notice::Retrying) => state("La chaîne a coupé, nouvel essai"),
-                    Ok(Notice::NotSaved(error)) => app.warn("Position non enregistrée", error),
-                    Err(error) => app.warn("Lecture impossible", error),
-                }
-            }
-            if app.playback_turn.get() == turn {
-                app.playing.set(None);
-            }
-            app.progress_changed();
-        });
-    }
-
-    pub fn stop(&self) {
-        if let Some((stop, _)) = &*self.playback.borrow() {
-            stop.store(true, Relaxed);
-        }
-    }
-
-    /// Before the program ends: the position of what plays is saved.
-    pub fn finish(&self) {
-        let Some((stop, thread)) = self.playback.take() else { return };
-        stop.store(true, Relaxed);
-        let limit = Instant::now() + Duration::from_secs(3);
-        while !thread.is_finished() && Instant::now() < limit {
-            std::thread::sleep(Duration::from_millis(20));
-        }
     }
 }
 

@@ -23,7 +23,7 @@
 Aucune n'est fusionnée. Le travail continue sur `feat/interface`.
 
 - `crates/iptv-core` : comptes, catalogue, recherche, favoris, reprise, base SQLite. Ses appels bloquent : toujours depuis un fil de travail (`App::watch`, `App::act`).
-- `crates/iptv-player` : lecture dans une fenêtre mpv à part, partagée avec l'outil.
+- `crates/iptv-player` : la lecture, dans la fenêtre de l'appli ou dans une fenêtre mpv à part pour l'outil.
 - `crates/mpv-engine` : libmpv chargée à l'exécution, et son rendu vers une image (`render.rs`).
 - `crates/iptv-app` : l'interface zgx. `crates/iptv-cli` : l'outil `iptv`, à garder pour les agents.
 
@@ -47,10 +47,9 @@ Inventé sans modèle, à revoir face au site : les réglages, les textes. Manqu
 
 ### 2. Le lecteur dans la fenêtre
 
-- Modèle : `components/desktop-player.tsx`, `components/video-player.tsx` et `lib/player/shortcuts.ts` du site. Mêmes boutons, disposition et raccourcis.
-- Le code qui dessine l'image de mpv dans zgx est dans `spikes/video` et `spikes/commun`, avec `mpv-engine/src/render.rs`.
-- Garder de `iptv-player` : la reprise, l'enregistrement de la position, l'épisode suivant et les nouveaux essais d'une chaîne qui coupe.
-- Pause, avance, volume, sous-titres, langue, plein écran, épisode suivant.
+Fait, d'après `desktop-player.tsx` et `shortcuts.ts` du site. À essayer sous Windows : fluidité, plein écran, écran qui reste allumé pendant la lecture.
+
+Différences avec le site : les boutons disparaissent sans fondu, et le curseur de la souris reste visible (zgx ne sait pas le cacher).
 
 ### 3. Nettoyer
 

@@ -12,7 +12,7 @@ use iptv_core::{
     time::{now_ms, timestamp},
     vault::Vault,
 };
-use iptv_player::Notice;
+use iptv_player::{Notice, Output};
 use std::{
     path::PathBuf,
     process::ExitCode,
@@ -410,12 +410,16 @@ impl Session {
             Entry::Category { .. } => return Err("Ouvre la catégorie, puis lance un titre.".into()),
         };
         println!("Dans la fenêtre : espace pour la pause, flèches pour avancer, f pour le plein écran, q pour fermer.");
-        iptv_player::play(engine, source_id, &name, target, &AtomicBool::new(false), &|notice| match notice {
-            Notice::Started { name, from: Some(at), .. } => println!("{} à partir de {}", clean(&name), timestamp(at)),
-            Notice::Started { name, .. } => println!("{}", clean(&name)),
-            Notice::Playing => {}
-            Notice::Retrying => println!("La chaîne a coupé, nouvel essai..."),
-            Notice::NotSaved(error) => println!("Position non enregistrée : {error}"),
+        iptv_player::play(engine, source_id, &name, target, Output::Window, &AtomicBool::new(false), &|notice| {
+            match notice {
+                Notice::Started { name, from: Some(at), .. } => {
+                    println!("{} à partir de {}", clean(&name), timestamp(at))
+                }
+                Notice::Started { name, .. } => println!("{}", clean(&name)),
+                Notice::Playing | Notice::Paused(_) | Notice::At { .. } | Notice::Tracks { .. } => {}
+                Notice::Retrying => println!("La chaîne a coupé, nouvel essai..."),
+                Notice::NotSaved(error) => println!("Position non enregistrée : {error}"),
+            }
         })
     }
 }

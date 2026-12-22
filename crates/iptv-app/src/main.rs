@@ -1,12 +1,14 @@
-//! L'interface : une fenêtre zgx branchée sur le moteur. La vidéo s'ouvre dans
-//! la fenêtre de mpv.
+//! L'interface : une fenêtre zgx branchée sur le moteur. mpv dessine la vidéo
+//! dans cette même fenêtre.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod app;
 mod bridge;
 mod clock;
 mod media;
+mod playback;
 mod screens;
 mod ui;
+mod video;
 
 use app::App;
 use iptv_core::{Engine, http::HttpOptions, vault::Vault};
@@ -64,8 +66,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 cx.ui.set_find_in_page(false);
                 let app = engine.clone().and_then(|engine| {
                     let images = media::Images::new(folder.join("images")).map_err(|error| error.to_string())?;
-                    let (viewport, controls) = (cx.viewport.clone(), cx.window_info.controls.clone());
-                    App::new(engine, images, cx.ui.runtime.clone(), cx.tasks.clone(), viewport, controls)
+                    App::new(
+                        engine,
+                        images,
+                        cx.ui.runtime.clone(),
+                        cx.tasks.clone(),
+                        cx.viewport.clone(),
+                        cx.window_info.controls.clone(),
+                        cx.window.clone(),
+                    )
                 });
                 match app {
                     Ok(app) => {
