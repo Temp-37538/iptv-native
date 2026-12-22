@@ -267,6 +267,8 @@ fn addresses_are_built_for_the_player() {
     let address = |target: Target| bench.engine.address(id, &target).unwrap().reveal().to_owned();
     let base = &bench.provider.address;
     assert_eq!(address(Target::Live { id: "101".into() }), format!("{base}/live/alice/s3cret-pass/101.ts"));
+    let link = bench.engine.channel_link(id, "101").unwrap();
+    assert_eq!(link.reveal(), format!("{base}/live/alice/s3cret-pass/101.m3u8"));
     assert_eq!(address(Target::Movie { id: "201".into() }), format!("{base}/movie/alice/s3cret-pass/201.mkv"));
     // The list did not give this film's container: its page does.
     assert_eq!(address(Target::Movie { id: "203".into() }), format!("{base}/movie/alice/s3cret-pass/203.avi"));

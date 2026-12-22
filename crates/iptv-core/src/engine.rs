@@ -556,6 +556,17 @@ impl Engine {
 
     /// The address to give the player.
     pub fn address(&self, source_id: i64, target: &Target) -> Result<SecretUrl> {
+        self.address_in(source_id, target, None)
+    }
+
+    /// The address of a channel for another player: HLS, which a browser hands
+    /// over, where raw MPEG-TS would download without end.
+    pub fn channel_link(&self, source_id: i64, id: &str) -> Result<SecretUrl> {
+        self.address_in(source_id, &Target::Live { id: id.to_owned() }, Some("m3u8"))
+    }
+
+    /// `live_format`, when given, wins over those the account announces.
+    fn address_in(&self, source_id: i64, target: &Target, live_format: Option<&str>) -> Result<SecretUrl> {
         let (kind, listed, played) = match target {
             Target::Live { id } | Target::CatchUp { id, .. } => (Kind::Live, id, id),
             Target::Movie { id } => (Kind::Movie, id, id),
@@ -588,7 +599,8 @@ impl Engine {
                         Some(episode.ok_or(Error::NotFound)?.1.extension.clone())
                     }
                 };
-                self.xtream(server, username, password)?.address(target, extension.as_deref(), &row.live_formats)
+                let live_formats = live_format.map_or(row.live_formats, |format| vec![format.to_owned()]);
+                self.xtream(server, username, password)?.address(target, extension.as_deref(), &live_formats)
             }
         }
     }

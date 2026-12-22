@@ -63,7 +63,7 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
                         empty(Icon::Heart, "Aucun favori", "Le cœur d'un film, d'une série ou d'une chaîne l'ajoute ici.")
                     }
                     List::WatchLater => {
-                        empty(Icon::Bookmark, "Rien de prévu", "Le marque-page d'un film ou d'une série l'ajoute ici.")
+                        empty(Icon::Clock, "Rien de prévu", "L'horloge d'une chaîne, d'un film ou d'une série l'ajoute ici.")
                     }
                 };
             }

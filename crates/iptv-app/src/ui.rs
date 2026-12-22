@@ -97,7 +97,8 @@ icons! {
     ChevronLeft = "chevron-left", ChevronRight = "chevron-right", ChevronsUpDown = "chevrons-up-down",
     Done = "circle-check", Ellipsis = "ellipsis", EyeOff = "eye-off", Film = "film", Heart = "heart",
     History = "history", Home = "house", List = "list-video", Movies = "clapperboard", Panel = "panel-left",
-    Pencil = "pencil", Pin = "pin", Radio = "radio", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
+    Pencil = "pencil", Pin = "pin", Radio = "radio", Clipboard = "clipboard",
+    ClipboardCheck = "clipboard-check", Clock = "clock", ExternalLink = "external-link", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
     Audio = "audio-lines", Captions = "captions", Maximize = "maximize", Minimize = "minimize", Pause = "pause",
     Replay = "rotate-ccw", Volume = "volume-2", VolumeOff = "volume-x",
     Series = "library", Settings = "settings", Star = "star", Trash = "trash", Tv = "tv", X = "x",
@@ -248,6 +249,11 @@ pub fn icon_button(symbol: Icon, label: &str) -> View {
         .child(icon(symbol, 17., MUTED))
 }
 
+/// The site's small square button, for what goes along a content.
+pub fn small(label: &str) -> View {
+    base(label).size(32., 32.).rounded(6.).hover(|s| s.bg(rgb(RAISED))).active(|s| s.bg(rgb(RAISED_MORE)))
+}
+
 /// A choice among a few, lit when it is the one.
 pub fn pill(label: &str, chosen: impl Fn() -> bool + 'static) -> View {
     base(label)
@@ -393,24 +399,19 @@ pub fn list_buttons(app: &App, key: Key) -> View {
                     false => app.toggle_watch_later(&key),
                 });
                 let label = if on { on_label } else { off_label };
-                base(label)
-                    .size(40., 40.)
-                    .rounded(20.)
-                    .bg(rgb(CARD))
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .hover(|s| s.bg(rgb(RAISED)))
-                    .child(if on { icon_filled(symbol, 17., PRIMARY) } else { icon(symbol, 17., MUTED) })
-                    .on_click(click)
-                    .tooltip(label)
+                let mark = match (on, favorite) {
+                    (true, true) => icon_filled(symbol, 16., PRIMARY),
+                    (true, false) => icon(symbol, 16., PRIMARY),
+                    (false, _) => icon_plain(symbol, 16.),
+                };
+                small(label).child(mark).on_click(click).tooltip(label)
             },
         )
     };
-    // A channel has no end to keep for later.
-    let later = key.1 != iptv_core::Kind::Live;
-    row().gap(8.).child(toggle(Icon::Heart, "Retirer des favoris", "Ajouter aux favoris", true)).when(later, |view| {
-        view.child(toggle(Icon::Bookmark, "Retirer de À regarder plus tard", "À regarder plus tard", false))
-    })
+    row()
+        .gap(8.)
+        .child(toggle(Icon::Clock, "Retirer de À regarder plus tard", "À regarder plus tard", false))
+        .child(toggle(Icon::Heart, "Retirer des favoris", "Ajouter aux favoris", true))
 }
 
 /// A page that scrolls as a whole.

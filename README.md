@@ -20,7 +20,7 @@ Windows peut afficher un avertissement, le programme n'étant pas signé : « In
 - `Ctrl + F` ou `Ctrl + K` : recherche.
 - `Ctrl + B` : replier ou déplier la barre latérale.
 - `Alt + ←` ou le bouton précédent de la souris : retour.
-- Un clic sur une chaîne : sa page, où elle se lance avec, à côté, les autres chaînes de sa catégorie. `p` et `n` passent à la précédente et à la suivante. Quitter la page arrête la lecture. Le cœur de sa case l'ajoute aux favoris.
+- Un clic sur une chaîne : sa page, où elle se lance avec, à côté, les autres chaînes de sa catégorie. `p` et `n` passent à la précédente et à la suivante. Quitter la page arrête la lecture. Sous l'image : copier son lien, l'ouvrir ailleurs (ce lien contient les identifiants du compte), la garder pour plus tard, l'ajouter aux favoris. Le cœur de sa case l'ajoute aux favoris.
 - Dans le lecteur : espace ou `k` pour la pause, `←` `→` ou `j` `l` pour reculer et avancer de 10 s, `↑` `↓` pour le volume, `m` pour couper le son, `f` ou un double clic pour le plein écran, Échap pour en sortir puis fermer.
 
 ### Comment c'est fait
