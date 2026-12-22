@@ -25,6 +25,8 @@ const ROW: f32 = 44.;
 const OVERSCAN: usize = 8;
 /// What a row's background goes over on each side of the list.
 const BLEED: f32 = 8.;
+/// The scrollbar's room, past the rows.
+const BAR: f32 = 10.;
 
 type Channels = Signal<Vec<Rc<Item>>>;
 type WithLink = Rc<dyn Fn(&App, &str)>;
@@ -243,7 +245,7 @@ fn switcher(app: &App, channels: &Channels, cx: &mut Context) -> View {
         .reactive_style(with!([app, channels] move || {
             let highest = if is_wide(&app) { (app.viewport.get().1 * 0.7).min(640.) } else { 384. };
             Styles::new()
-                .w(list_width(&app) + 2. * BLEED)
+                .w(list_width(&app) + 2. * BLEED + BAR)
                 .h((channels.with(Vec::len) as f32 * ROW).min(highest))
         }))
         // The channel that plays comes to the middle.
@@ -299,4 +301,5 @@ fn line(app: &App, item: Rc<Item>) -> View {
             .on_click(with!([app, item] move || app.watch_channel(item.clone())))
     })
     .w_full()
+    .pr(BAR)
 }
