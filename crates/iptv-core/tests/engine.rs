@@ -1,6 +1,6 @@
 mod support;
 use iptv_core::{
-    Engine, Error, Item, ItemQuery, Kind, Sort, SourceType, Target,
+    Engine, Error, Item, ItemQuery, Kind, Sort, SourceType, Target, Theme,
     progress::NextKind,
     vault::{MemoryVault, Vault},
 };
@@ -333,10 +333,12 @@ fn settings_are_kept_between_runs() {
     let bench = bench();
     let path = bench.folder.path().join("iptv.db");
     assert_eq!(bench.engine.settings().unwrap().volume, 100.);
+    assert_eq!(bench.engine.settings().unwrap().theme, Theme::Dark);
     bench.engine.update_settings(|settings| (settings.volume, settings.auto_next) = (250., false)).unwrap();
+    bench.engine.update_settings(|settings| settings.theme = Theme::Light).unwrap();
     let again = Engine::open(&path, bench.vault.clone(), options()).unwrap();
     let settings = again.settings().unwrap();
-    assert_eq!((settings.volume, settings.auto_next), (100., false));
+    assert_eq!((settings.volume, settings.auto_next, settings.theme), (100., false, Theme::Light));
 }
 
 #[test]

@@ -3,7 +3,7 @@ use super::cards::{kind_name, placeholder};
 use crate::{
     app::{App, Load, Route},
     media::picture,
-    ui::*,
+    ui::{rgb, *},
     with,
 };
 use iptv_core::{Continue, Item, Kind, Target, playback, time::now_ms};

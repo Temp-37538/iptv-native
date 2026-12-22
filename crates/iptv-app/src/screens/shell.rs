@@ -2,7 +2,7 @@
 use super::{browse, cards::kind_name, form, home, live, saved, search, settings, title};
 use crate::{
     app::{App, Form, Route},
-    ui::*,
+    ui::{rgb, *},
     with,
 };
 use iptv_core::Kind;
@@ -206,7 +206,7 @@ fn source_menu(app: &App) -> View {
             .p(6.)
             .gap(2.)
             .rounded(12.)
-            .bg(rgb(0x180f0d))
+            .bg(rgb(OVERLAY))
             .border_1()
             .border_color(rgb(BORDER))
             .child(entries.flex_col().w_full().items_stretch())

@@ -116,6 +116,15 @@ pub struct SyncReport {
     pub skipped: usize,
 }
 
+/// The colours of the application.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -127,11 +136,12 @@ pub struct Settings {
     pub adult_lock: bool,
     /// `None`: subtitles off.
     pub subtitle: Option<SubtitleChoice>,
+    pub theme: Theme,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { volume: 100., auto_next: true, adult_lock: false, subtitle: None }
+        Self { volume: 100., auto_next: true, adult_lock: false, subtitle: None, theme: Theme::default() }
     }
 }
 

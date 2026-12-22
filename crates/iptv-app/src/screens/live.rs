@@ -7,7 +7,7 @@ use crate::{
     app::{App, key},
     clock::hour,
     media::picture,
-    ui::*,
+    ui::{rgb, *},
     with,
 };
 use iptv_core::{Item, Kind, Programme, Target, time::now_ms};
@@ -100,7 +100,7 @@ fn panel(app: &App, channel: &Rc<Item>, cx: &mut Context) -> View {
                     .justify_between()
                     .items_start()
                     .child(picture(app, channel.image.as_deref(), ObjectFit::Contain, (120., 60.), 6., || {
-                        row().items_center().justify_center().bg(rgb(RAISED)).child(icon(Icon::Tv, 24., 0x5c4c46))
+                        row().items_center().justify_center().bg(rgb(RAISED)).child(icon(Icon::Tv, 24., FAINT))
                     }))
                     .child(icon_button(Icon::X, "Fermer").on_click(with!([app] move || { app.channel.set(None); }))),
             )

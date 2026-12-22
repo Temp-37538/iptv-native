@@ -46,7 +46,7 @@ Comparer chaque écran, captures côte à côte. Barre latérale d'abord (`compo
 - liens de 32 px de haut, icônes de 16 px, titres de groupe en 12 px graisse 500 (l'appli : 38 px, 17 px) ;
 - vérifier que Windows prend la bonne graisse d'Inter : le texte y paraît plus gras que demandé.
 
-Inventé sans modèle, à revoir face au site : la colonne des catégories, le panneau du guide (EPG) à droite des chaînes, les réglages, les textes. Manque aussi le thème clair, qui existe sur le site.
+Inventé sans modèle, à revoir face au site : la colonne des catégories, le panneau du guide (EPG) à droite des chaînes, les réglages, les textes. Le thème clair est fait : chaque couleur de `ui.rs` a ses deux valeurs, prises dans `index.css`.
 
 ### 2. Le lecteur dans la fenêtre
 

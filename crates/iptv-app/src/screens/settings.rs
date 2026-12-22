@@ -3,10 +3,10 @@ use super::{cards::kind_name, home::subscription};
 use crate::{
     app::{App, Form, Peek},
     clock,
-    ui::*,
+    ui::{rgb, *},
     with,
 };
-use iptv_core::{Category, Kind, Source, SourceType};
+use iptv_core::{Category, Kind, Source, SourceType, Theme};
 use std::{rc::Rc, time::Duration};
 use zgx::{compose::prelude::*, reactive::Signal};
 
@@ -27,6 +27,7 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
         .gap(40.)
         .items_stretch()
         .child(serif("Réglages", 40.).heading(1))
+        .child(part("Apparence", appearance(app)))
         .child(part("Sources", column().w_full().gap(16.).items_stretch().child(sources).child(row().child(add))))
         .child(part("Lecture", playback(app, cx)))
         .child(part("Contenu", hidden(app, cx)));
@@ -143,11 +144,27 @@ fn toggle(title: &str, about: &str, on: Signal<bool>) -> View {
                 .items_center()
                 .reactive_style(move || match state.get() {
                     true => Styles::new().bg(rgb(PRIMARY)).justify_end(),
-                    false => Styles::new().bg(rgb(0x43342f)).justify_start(),
+                    false => Styles::new().bg(rgb(SWITCH_OFF)).justify_start(),
                 })
-                .child(div().size(20., 20.).rounded(10.).bg(rgb(TEXT)))
+                .child(div().size(20., 20.).rounded(10.).bg(rgb(KNOB)))
                 .on_click(with!([on] move || { on.update(|on| *on = !*on); })),
         )
+}
+
+fn appearance(app: &App) -> View {
+    let choice = |label: &str, theme: Theme| {
+        pill(label, with!([app] move || app.settings.with(|settings| settings.theme == theme)))
+            .on_click(with!([app] move || app.change_settings(move |settings| settings.theme = theme, false)))
+    };
+    block().child(
+        row()
+            .w_full()
+            .gap(8.)
+            .items_center()
+            .child(text("Thème").font_weight(500).flex_grow(1.).flex_basis(0.))
+            .child(choice("Sombre", Theme::Dark))
+            .child(choice("Clair", Theme::Light)),
+    )
 }
 
 fn playback(app: &App, cx: &mut Context) -> View {

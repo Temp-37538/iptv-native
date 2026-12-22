@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     app::{App, Peek, Shelf},
-    ui::*,
+    ui::{rgb, *},
     with,
 };
 use iptv_core::{Category, Kind, Sort};

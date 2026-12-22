@@ -9,11 +9,12 @@ mod screens;
 mod ui;
 
 use app::App;
-use iptv_core::{Engine, http::HttpOptions, vault::Vault};
+use iptv_core::{Engine, Theme, http::HttpOptions, vault::Vault};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
+use ui::rgb;
 use zgx::{
     compose::prelude::*,
-    theme::{DARK, Theme, ThemeKind},
+    theme::{self, ThemeKind, Themes},
 };
 use zgx_desktop::{Application, FontData, Titlebar, WindowOptions};
 
@@ -59,14 +60,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .run({
             let running = running.clone();
             move |cx| {
-                theme(cx.ui.theme());
+                let themes = cx.ui.theme().clone();
+                register_themes(&themes);
                 let app = engine.clone().and_then(|engine| {
                     let images = media::Images::new(folder.join("images")).map_err(|error| error.to_string())?;
                     App::new(engine, images, cx.ui.runtime.clone(), cx.tasks.clone(), cx.viewport.clone())
                 });
                 match app {
                     Ok(app) => {
-                        cx.render(screens::shell::shell(&app));
+                        cx.render(window(&app, themes));
                         *running.borrow_mut() = Some(app);
                     }
                     Err(error) => {
@@ -90,30 +92,62 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The site's colours for what zgx draws itself: menus, sliders, messages.
-fn theme(themes: &zgx::theme::Themes) {
-    let theme = Theme::new("iptv", ThemeKind::Dark)
-        .extending(DARK)
-        .with(tok::BACKGROUND, rgb(ui::BACKGROUND))
-        .with(tok::SURFACE_BASE, rgb(ui::SIDEBAR))
-        .with(tok::SURFACE_RAISED, rgb(ui::CARD))
-        .with(tok::SURFACE_OVERLAY, rgb(0x180f0d))
-        .with(tok::TEXT_PRIMARY, rgb(ui::TEXT))
-        .with(tok::TEXT_SECONDARY, rgb(ui::MUTED))
-        .with(tok::BUTTON_HOVER, rgba(0))
-        .with(tok::BUTTON_PRESSED, rgba(0))
-        .with(tok::BORDER, rgb(ui::BORDER))
-        .with(tok::BORDER_SUBTLE, rgb(ui::BORDER))
-        .with(tok::ACCENT, rgb(ui::PRIMARY))
-        .with(tok::ACCENT_HOVER, rgb(0xffa471))
-        .with(tok::ACCENT_TEXT, rgb(ui::ON_PRIMARY))
-        .with(tok::DANGER, rgb(ui::DANGER))
-        .with(tok::SELECTION, ui::fade(ui::PRIMARY, 0.35))
-        .with(tok::FOCUS_RING, ui::fade(ui::PRIMARY, 0.7));
-    themes.register(theme);
-    if let Err(error) = themes.set("iptv") {
+/// The whole window, drawn again when the theme changes.
+fn window(app: &App, themes: Rc<Themes>) -> View {
+    let app = app.clone();
+    switch(with!([app] move || app.settings.with(|settings| settings.theme)), move |theme, _| {
+        apply_theme(&themes, theme);
+        screens::shell::shell(&app)
+    })
+    .w_full()
+    .h_full()
+}
+
+fn theme_name(theme: Theme) -> &'static str {
+    match theme {
+        Theme::Dark => "iptv-sombre",
+        Theme::Light => "iptv-clair",
+    }
+}
+
+fn apply_theme(themes: &Themes, theme: Theme) {
+    ui::use_theme(theme);
+    if let Err(error) = themes.set(theme_name(theme)) {
         eprintln!("{error:?}");
     }
+}
+
+/// The site's colours for what zgx draws itself: menus, sliders, messages.
+/// The dark ones are applied, as on the site, until the settings are read.
+fn register_themes(themes: &Themes) {
+    for (theme, kind, base) in
+        [(Theme::Light, ThemeKind::Light, theme::LIGHT), (Theme::Dark, ThemeKind::Dark, theme::DARK)]
+    {
+        ui::use_theme(theme);
+        themes.register(
+            theme::Theme::new(theme_name(theme), kind)
+                .extending(base)
+                .with(tok::BACKGROUND, rgb(ui::BACKGROUND))
+                .with(tok::SURFACE_BASE, rgb(ui::SIDEBAR))
+                .with(tok::SURFACE_RAISED, rgb(ui::CARD))
+                .with(tok::SURFACE_OVERLAY, rgb(ui::OVERLAY))
+                .with(tok::TEXT_PRIMARY, rgb(ui::TEXT))
+                .with(tok::TEXT_SECONDARY, rgb(ui::MUTED))
+                .with(tok::BUTTON_BG, rgb(ui::CARD))
+                .with(tok::INPUT_BG, rgb(ui::CARD))
+                .with(tok::BUTTON_HOVER, rgba(0))
+                .with(tok::BUTTON_PRESSED, rgba(0))
+                .with(tok::BORDER, rgb(ui::BORDER))
+                .with(tok::BORDER_SUBTLE, rgb(ui::BORDER))
+                .with(tok::ACCENT, rgb(ui::PRIMARY))
+                .with(tok::ACCENT_HOVER, rgb(ui::PRIMARY_HOVER))
+                .with(tok::ACCENT_TEXT, rgb(ui::ON_PRIMARY))
+                .with(tok::DANGER, rgb(ui::DANGER))
+                .with(tok::SELECTION, ui::fade(ui::PRIMARY, 0.35))
+                .with(tok::FOCUS_RING, ui::fade(ui::PRIMARY, 0.7)),
+        );
+    }
+    apply_theme(themes, Theme::Dark);
 }
 
 fn data_folder() -> Option<PathBuf> {
