@@ -173,7 +173,9 @@ fn serve(stream: TcpStream, handler: &Handler) {
 
 pub fn options() -> HttpOptions {
     HttpOptions {
-        connect_timeout: Duration::from_secs(1),
+        // Shorter than an answer's: Windows insists on a refused port, and the
+        // two limits must not end together.
+        connect_timeout: Duration::from_millis(500),
         answer_timeout: Duration::from_secs(1),
         listing_timeout: Duration::from_secs(20),
         ..Default::default()
