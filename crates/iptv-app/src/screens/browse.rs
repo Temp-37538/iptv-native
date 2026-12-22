@@ -102,13 +102,13 @@ pub fn screen(app: &App, kind: Kind, cx: &mut Context) -> View {
     column()
         .w_full()
         .h_full()
-        .px(40.)
         .pt(24.)
         .gap(16.)
         .items_stretch()
         .child(
             div()
                 .w_full()
+                .px(40.)
                 .gap(16.)
                 .reactive_style(header)
                 .child(page_header(kind_name(kind), text_signal(about)).flex_grow(1.).flex_basis(0.).min_w(0.))
@@ -182,13 +182,16 @@ fn index(app: &App, kind: Kind, lines: Signal<Vec<Line>>, offset: Signal<f32>, o
         6,
         with!([lines] move || lines.with(Vec::len)),
         move |at| lines.with(|lines| lines[at].clone()),
-        move |_, line, _| match line {
-            Line::Shown(categories) => shown_line(&app, kind, categories),
-            Line::HiddenTitle(count) => hidden_title(count, &open),
-            Line::Hidden(category) => hidden_line(&app, kind, category),
+        move |_, line, _| {
+            match line {
+                Line::Shown(categories) => shown_line(&app, kind, categories),
+                Line::HiddenTitle(count) => hidden_title(count, &open),
+                Line::Hidden(category) => hidden_line(&app, kind, category),
+            }
+            .px(40.)
         },
     )
-    .scrollbar_style(thin_bar())
+    .scrollbar_style(edge_bar())
     .w_full()
     .flex_grow(1.)
     .flex_basis(0.)
@@ -385,14 +388,14 @@ pub fn category(app: &App, kind: Kind, id: String, name: String, cx: &mut Contex
     column()
         .w_full()
         .h_full()
-        .px(40.)
         .pt(24.)
         .gap(24.)
         .items_stretch()
-        .child(page_header(name, text_signal(about)))
+        .child(page_header(name, text_signal(about)).px(40.))
         .child(
             row()
                 .w_full()
+                .px(40.)
                 .gap(16.)
                 .items_center()
                 .justify_between()
@@ -435,7 +438,7 @@ fn matches(app: &App, kind: Kind, found: Signal<Load<Vec<Item>>>, cx: &mut Conte
             tile_rows(&app, kind, found.iter().cloned().map(|item| (Rc::new(item), true)).collect())
         }),
     );
-    scroll(cx.state(0.)).scrollbar_style(thin_bar()).w_full().flex_grow(1.).flex_basis(0.).child(results)
+    scroll(cx.state(0.)).scrollbar_style(edge_bar()).w_full().flex_grow(1.).flex_basis(0.).child(results.px(40.))
 }
 
 fn titles(app: &App, shelf: &Shelf) -> View {

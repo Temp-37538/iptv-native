@@ -65,6 +65,7 @@ pub const MUTED: Shade = shade(0xad9e94, 0x6e5c57);
 pub const PRIMARY: Shade = shade(0xfd9057, 0xe67339);
 pub const ON_PRIMARY: Shade = shade(0x0e0706, 0xfff9f4);
 pub const DANGER: Shade = shade(0xe15247, 0xd73f36);
+pub const SCROLLBAR: Shade = BORDER;
 pub const GOLD: Shade = shade(0xe7b551, 0xe9ab2b);
 
 pub const OVERLAY: Shade = shade(0x180f0d, 0xfff9f1);
@@ -102,6 +103,7 @@ icons! {
     Pencil = "pencil", Pin = "pin", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
     Audio = "audio-lines", Captions = "captions", Maximize = "maximize", Minimize = "minimize", Pause = "pause",
     Replay = "rotate-ccw", Volume = "volume-2", VolumeOff = "volume-x",
+    Moon = "moon", Sun = "sun",
     Series = "library", Settings = "settings", Star = "star", Trash = "trash", Tv = "tv", X = "x",
 }
 
@@ -191,14 +193,18 @@ pub fn focused(field: View, cx: &mut Context) -> View {
     })
 }
 
-/// The same thin bar everywhere, over the content.
-pub fn thin_bar() -> ScrollbarStyle {
+/// The site's scrollbar: always there, along the edge of what scrolls. What
+/// scrolls keeps its margins inside, for the bar to lie in them.
+pub fn edge_bar() -> ScrollbarStyle {
     ScrollbarStyle {
         platform: Some(false),
-        thickness: Some(5.),
-        active_thickness: Some(8.),
-        track_fill: Some(false),
-        always_overlay: Some(true),
+        thickness: Some(6.),
+        strip: Some(10.),
+        side: Some(2.),
+        ends: Some(0.),
+        track_fill: Some(true),
+        active_color: Some(true),
+        hint: Some(Rc::new(|| true)),
         ..Default::default()
     }
 }
@@ -395,7 +401,7 @@ pub fn list_buttons(app: &App, key: Key) -> View {
 /// A page that scrolls as a whole.
 pub fn page(offset: Signal<f32>, content: View) -> View {
     scroll(offset)
-        .scrollbar_style(thin_bar())
+        .scrollbar_style(edge_bar())
         .w_full()
         .flex_grow(1.)
         .flex_basis(0.)

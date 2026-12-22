@@ -5,6 +5,7 @@ mod app;
 mod bridge;
 mod clock;
 mod media;
+mod motion;
 mod playback;
 mod screens;
 mod ui;
@@ -56,6 +57,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             height: 820.,
             min_size: Some((940., 600.)),
             titlebar: Titlebar::Inset,
+            // As tall as the header they are in.
+            caption_height: Some(screens::HEADER_HEIGHT.into()),
             frame_autosave: Some("principale".into()),
             ..Default::default()
         })
@@ -155,6 +158,9 @@ fn register_themes(themes: &Themes) {
                 .with(tok::ACCENT_HOVER, rgb(ui::PRIMARY_HOVER))
                 .with(tok::ACCENT_TEXT, rgb(ui::ON_PRIMARY))
                 .with(tok::DANGER, rgb(ui::DANGER))
+                .with(tok::SCROLLBAR_THUMB, ui::fade(ui::SCROLLBAR, 0.5))
+                .with(tok::SCROLLBAR_THUMB_ACTIVE, rgb(ui::SCROLLBAR))
+                .with(tok::SCROLLBAR_TRACK, ui::fade(ui::SCROLLBAR, 0.2))
                 .with(tok::SELECTION, ui::fade(ui::PRIMARY, 0.35))
                 .with(tok::FOCUS_RING, ui::fade(ui::PRIMARY, 0.7)),
         );

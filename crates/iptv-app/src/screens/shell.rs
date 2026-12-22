@@ -13,6 +13,9 @@ use zgx::{
 pub const SIDEBAR_WIDTH: f32 = 256.;
 /// Folded to its icons.
 pub const SIDEBAR_FOLDED: f32 = 48.;
+/// The buttons on the side of a mouse, as zgx numbers them everywhere.
+const MOUSE_BACK: PointerButton = PointerButton::Other(4);
+const MOUSE_FORWARD: PointerButton = PointerButton::Other(5);
 /// A screen's margins, left and right.
 pub const MARGINS: f32 = 80.;
 
@@ -26,8 +29,14 @@ pub fn shell(app: &App) -> View {
     let watching = with!([app] move || app.playback.playing.with(Option::is_some));
     // Heard by the document: a key counts even with nothing focused.
     let keys = with!([app] move |event: &InputEvent| {
+        if app.editing.with_untracked(Option::is_some) || app.deleting.with_untracked(Option::is_some) {
+            return;
+        }
         // The player covers the screens and has its own shortcuts.
-        if app.editing.with_untracked(Option::is_some) || app.playback.playing.with_untracked(Option::is_some) {
+        if app.playback.playing.with_untracked(Option::is_some) {
+            if matches!(event, InputEvent::PointerDown { button: MOUSE_BACK, .. }) {
+                app.close_player();
+            }
             return;
         }
         match event {
@@ -39,8 +48,9 @@ pub fn shell(app: &App) -> View {
                 }
             }
             InputEvent::KeyDown { key: Key::ArrowLeft, modifiers, repeat: false } if modifiers.alt => app.back(),
-            // The mouse's back button.
-            InputEvent::PointerDown { button: PointerButton::Other(3 | 8), .. } => app.back(),
+            InputEvent::KeyDown { key: Key::ArrowRight, modifiers, repeat: false } if modifiers.alt => app.forward(),
+            InputEvent::PointerDown { button: MOUSE_BACK, .. } => app.back(),
+            InputEvent::PointerDown { button: MOUSE_FORWARD, .. } => app.forward(),
             _ => {}
         }
     });
@@ -57,6 +67,7 @@ pub fn shell(app: &App) -> View {
             false => Styles::new().visible(),
         }))
         .child(form::edit_source(app))
+        .child(form::delete_source(app))
         .child(player::player(app))
         .child(zgx_components::toast_host())
 }

@@ -71,18 +71,9 @@ fn source_card(app: &App, source: Source, cx: &mut Context) -> View {
         crate::app::Load::Wait => "Vérification du compte".into(),
         crate::app::Load::Failed(error) => error,
     });
-    // Asked twice: the favourites and the progress go too.
-    let sure = cx.state(false);
-    let remove = switch(
-        with!([sure] move || sure.get()),
-        with!([app, sure] move |asked, _| match asked {
-            false => icon_button(Icon::Trash, "Supprimer").on_click(with!([sure] move || { sure.set(true); })),
-            true => row()
-                .gap(8.)
-                .child(secondary(None, "Garder").h(34.).on_click(with!([sure] move || { sure.set(false); })))
-                .child(danger("Supprimer, favoris compris").h(34.).on_click(with!([app] move || app.remove_source(id)))),
-        }),
-    );
+    let remove = icon_button(Icon::Trash, "Supprimer").on_click(with!([app, source] move || {
+        app.deleting.set(Some(source.clone()));
+    }));
     column().w_full().items_stretch().child(divider()).child(
         row()
             .w_full()

@@ -63,7 +63,7 @@ pub fn header(app: &App) -> View {
         with!([app] move || app.can_go_back.get()),
         with!([app] move |can, _| {
             can.then(|| {
-                ghost(Icon::ChevronLeft, "Retour")
+                ghost(Icon::ArrowLeft, "Retour")
                     .on_click(with!([app] move || app.back()))
                     .tooltip("Retour (Alt + ←)")
             })
@@ -74,29 +74,35 @@ pub fn header(app: &App) -> View {
         .w_full()
         .h(HEIGHT)
         .shrink_0()
-        .pl(40.)
-        .gap(8.)
+        .pl(4.)
+        .gap(4.)
         .items_center()
         .border_edges(Insets { bottom: 1., ..Default::default() })
         .border_color(rgb(BORDER))
         // Clear of the window's own buttons.
         .reactive_style(with!([app] move || {
-            let buttons = app.controls.get().map_or(0., |buttons| buttons.width + 8.);
+            let buttons = app.controls.get().map_or(0., |buttons| buttons.width + 24.);
             Styles::new().pr(buttons.max(40.))
         }))
         .window_drag()
+        // In the margin: the way back never moves the crumbs.
+        .child(row().size(32., 32.).shrink_0().child(back))
         .child(
             switch(trail, with!([app] move |(crumbs, narrow), _| breadcrumb(&app, crumbs, narrow)))
                 .flex_grow(1.)
                 .flex_basis(0.)
                 .min_w(0.),
         )
-        .child(back)
         .child(home)
 }
 
 /// A square button with an icon, as the site's in its header and sidebar.
 pub fn ghost(symbol: Icon, label: &str) -> View {
+    ghost_frame(label).child(icon_plain(symbol, 16.))
+}
+
+/// The same without its icon.
+pub fn ghost_frame(label: &str) -> View {
     plain(label)
         .size(32., 32.)
         .shrink_0()
@@ -105,7 +111,6 @@ pub fn ghost(symbol: Icon, label: &str) -> View {
         .justify_center()
         .hover(|s| s.bg(fade(RAISED, 0.5)))
         .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Inside))
-        .child(icon_plain(symbol, 16.))
 }
 
 fn breadcrumb(app: &App, crumbs: Vec<Crumb>, narrow: bool) -> View {

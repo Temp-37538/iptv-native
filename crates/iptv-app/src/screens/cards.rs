@@ -265,7 +265,7 @@ pub fn grid(
             let tiles = items.with_untracked(|items| {
                 items.iter().skip(at * grid.columns).take(count).map(|item| grid.tile(&app, item, true)).collect()
             });
-            grid.row(&app, tiles).h(grid.row_height())
+            grid.row(&app, tiles).px(40.).h(grid.row_height())
         });
         virtual_list(
             offset.clone(),
@@ -279,7 +279,7 @@ pub fn grid(
             build,
         )
         .on_end(1500., more.clone())
-        .scrollbar_style(thin_bar())
+        .scrollbar_style(edge_bar())
         .w_full()
         .h_full()
     })

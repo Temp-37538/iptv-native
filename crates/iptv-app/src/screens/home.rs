@@ -321,18 +321,8 @@ fn playlist(app: &App, id: i64, name: &str, m3u: bool, cx: &mut Context) -> View
             app.go(Route::Browse(kind));
         }))
     };
-    // Asked twice: the favourites and the progress go too.
-    let sure = cx.state(false);
     let parts = [Kind::Live, Kind::Movie, Kind::Series].map(part);
-    let actions = row().gap(4.).items_center().children(parts).child(more_menu(app, id, sure.clone(), cx));
-    let confirm = row()
-        .gap(8.)
-        .items_center()
-        .child(secondary(None, "Garder").h(32.).on_click(with!([sure] move || { sure.set(false); })))
-        .child(danger("Supprimer, favoris compris").h(32.).on_click(with!([app] move || app.remove_source(id))));
-    // Both stay built: the menu closes in the one it hides.
-    let shown_when =
-        |wanted: bool| with!([sure] move || if sure.get() == wanted { Styles::new() } else { Styles::new().hidden() });
+    let actions = row().gap(4.).items_center().children(parts).child(more_menu(app, id, cx));
     row()
         .w_full()
         .py(16.)
@@ -356,11 +346,10 @@ fn playlist(app: &App, id: i64, name: &str, m3u: bool, cx: &mut Context) -> View
                     app.go(Route::Browse(Kind::Live));
                 })),
         )
-        .child(actions.reactive_style(shown_when(false)))
-        .child(confirm.reactive_style(shown_when(true)))
+        .child(actions)
 }
 
-fn more_menu(app: &App, id: i64, sure: Signal<bool>, cx: &mut Context) -> View {
+fn more_menu(app: &App, id: i64, cx: &mut Context) -> View {
     let entry = |label: &'static str, color: Shade| {
         menu_item(label)
             .h(32.)
@@ -370,10 +359,9 @@ fn more_menu(app: &App, id: i64, sure: Signal<bool>, cx: &mut Context) -> View {
             .hover(|s| s.bg(rgb(RAISED)))
             .child(text(label).text_size(14.).text_color(rgb(color)))
     };
-    let edit = with!([app] move || {
-        let source = app.sources.with_untracked(|all| all.iter().find(|source| source.id == id).cloned());
-        app.editing.set(source);
-    });
+    let source =
+        with!([app] move || app.sources.with_untracked(|all| all.iter().find(|source| source.id == id).cloned()));
+    let edit = with!([app, source] move || { app.editing.set(source()); });
     menu("Plus d'actions", cx.state(false), ghost_icon(Icon::Ellipsis, 32., "Plus d'actions"))
         .w(200.)
         .p(4.)
@@ -384,9 +372,7 @@ fn more_menu(app: &App, id: i64, sure: Signal<bool>, cx: &mut Context) -> View {
         .child(entry("Modifier", TEXT).on_click(edit))
         .child(entry("Mettre à jour le catalogue", TEXT).on_click(with!([app] move || app.sync(id))))
         .child(div().w_full().h(1.).my(4.).bg(rgb(BORDER)))
-        .child(entry("Supprimer", DANGER).on_click(move || {
-            sure.set(true);
-        }))
+        .child(entry("Supprimer", DANGER).on_click(with!([app] move || { app.deleting.set(source()); })))
 }
 
 pub fn subscription(account: &iptv_core::Account) -> String {

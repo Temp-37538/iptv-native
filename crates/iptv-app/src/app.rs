@@ -112,6 +112,8 @@ pub struct Shared {
 
     pub route: Signal<Route>,
     history: RefCell<Vec<Route>>,
+    /// The screens left by going back.
+    ahead: RefCell<Vec<Route>>,
     pub can_go_back: Signal<bool>,
 
     pub sources: Signal<Vec<Source>>,
@@ -120,6 +122,10 @@ pub struct Shared {
     pub syncing: Signal<Option<(i64, String)>>,
     /// The source whose name or account is being changed.
     pub editing: Signal<Option<Source>>,
+    /// The source asked to be deleted, until it is confirmed.
+    pub deleting: Signal<Option<Source>>,
+    /// The theme was just changed by its button, which turns once redrawn.
+    pub theme_turns: Cell<bool>,
     pub settings: Signal<Settings>,
     pub sidebar_folded: Signal<bool>,
     /// The parts whose links are unfolded in the sidebar.
@@ -180,11 +186,14 @@ impl App {
             pool: BackgroundPool::new(4, 256).map_err(|error| error.to_string())?,
             route: r.signal(Route::Home),
             history: RefCell::default(),
+            ahead: RefCell::default(),
             can_go_back: r.signal(false),
             source: r.signal(sources.first().map(|source| source.id)),
             sources: r.signal(sources),
             syncing: r.signal(None),
             editing: r.signal(None),
+            deleting: r.signal(None),
+            theme_turns: Cell::new(false),
             sidebar_folded: r.signal(settings.sidebar_folded),
             sidebar_parts: r.signal(settings.sidebar_parts.clone()),
             settings: r.signal(settings),
@@ -305,6 +314,7 @@ impl App {
         if current == route {
             return;
         }
+        self.ahead.borrow_mut().clear();
         self.history.borrow_mut().push(current);
         self.can_go_back.set(true);
         self.route.set(route);
@@ -314,7 +324,18 @@ impl App {
         let previous = self.history.borrow_mut().pop();
         if let Some(previous) = previous {
             self.can_go_back.set(!self.history.borrow().is_empty());
+            self.ahead.borrow_mut().push(self.route.get_untracked());
             self.route.set(previous);
+        }
+    }
+
+    /// Back to the screen the last `back` left.
+    pub fn forward(&self) {
+        let next = self.ahead.borrow_mut().pop();
+        if let Some(next) = next {
+            self.history.borrow_mut().push(self.route.get_untracked());
+            self.can_go_back.set(true);
+            self.route.set(next);
         }
     }
 
@@ -354,6 +375,7 @@ impl App {
 
     fn use_source(&self, id: Option<i64>) {
         self.history.borrow_mut().clear();
+        self.ahead.borrow_mut().clear();
         self.can_go_back.set(false);
         for shelf in &self.shelves {
             shelf.category.set(None);

@@ -180,3 +180,56 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
                 })),
         )
 }
+
+/// Asks before a source goes, with all that was kept about it.
+pub fn delete_source(app: &App) -> View {
+    let app = app.clone();
+    component(move |cx| {
+        let open = cx.state(false);
+        let effect = app.runtime.effect(with!([app, open] move || {
+            open.set(app.deleting.with(Option::is_some));
+        }));
+        cx.retain(effect);
+        let close = with!([app] move || { app.deleting.set(None); });
+        modal("Supprimer la source", open)
+            .on_dismiss(close.clone())
+            .w(462.)
+            .p(0.)
+            .bg(rgb(OVERLAY))
+            .rounded(12.)
+            .border_1()
+            .border_color(rgb(BORDER))
+            .child(switch_or_none(
+                with!([app] move || app.deleting.get()),
+                with!([app] move |source, _| {
+                    let Source { id, name, .. } = source?;
+                    let about = format!(
+                        "« {name} » sera supprimée, avec ses favoris, sa liste à regarder plus tard et sa progression. C'est définitif."
+                    );
+                    let delete = with!([app] move || {
+                        app.deleting.set(None);
+                        app.remove_source(id);
+                    });
+                    let buttons = row()
+                        .pt(4.)
+                        .gap(10.)
+                        .justify_end()
+                        .child(secondary(None, "Annuler").on_click(close.clone()))
+                        .child(danger("Supprimer").on_click(delete));
+                    Some(
+                        column()
+                            .w(460.)
+                            .p(28.)
+                            .gap(18.)
+                            .items_stretch()
+                            .text_color(rgb(TEXT))
+                            .font_family(SANS)
+                            .text_size(14.)
+                            .child(serif("Supprimer la source ?", 32.).heading(2))
+                            .child(muted(about, 14.).line_height(20.).text_wrap(true))
+                            .child(buttons),
+                    )
+                }),
+            ))
+    })
+}
