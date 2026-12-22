@@ -12,7 +12,7 @@ pub fn view(app: &App) -> View {
     let view = zgx_desktop::viewport::view(Video { app: app.clone(), gpu: None });
     // Each refresh looks for a new picture: mpv's own clock paces them.
     view.animate(true);
-    gpu_view("Vidéo", &view)
+    gpu_view("Video", &view)
 }
 
 struct Gpu {

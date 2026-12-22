@@ -303,8 +303,7 @@ impl Engine {
     }
 
     fn secret(&self, row: &SourceRow) -> Result<Secret> {
-        let missing =
-            || Error::Vault("les identifiants de cette source n'y sont plus, il faut les saisir à nouveau".into());
+        let missing = || Error::Vault("the credentials of this playlist are gone, enter them again".into());
         let bytes = self.vault.get(&row.secret)?.ok_or_else(missing)?;
         serde_json::from_slice(&bytes).map_err(|_| missing())
     }
@@ -879,7 +878,7 @@ fn access_label(access: &Access) -> String {
 
 fn random<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0; N];
-    SystemRandom::new().fill(&mut bytes).map_err(|_| Error::Vault("pas de hasard disponible".into()))?;
+    SystemRandom::new().fill(&mut bytes).map_err(|_| Error::Vault("no randomness available".into()))?;
     Ok(bytes)
 }
 
@@ -888,7 +887,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn cipher(key: &str) -> Result<LessSafeKey> {
-    let bad = || Error::Vault("clé illisible".into());
+    let bad = || Error::Vault("unreadable key".into());
     let key = BASE64.decode(key).map_err(|_| bad())?;
     Ok(LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, &key).map_err(|_| bad())?))
 }

@@ -245,7 +245,7 @@ impl App {
                 playback.audio.set(audio);
                 playback.subtitles.set(subtitles);
             }
-            Ok(Notice::NotSaved(error)) => self.warn("Position non enregistrée", error),
+            Ok(Notice::NotSaved(error)) => self.warn("Progress not saved", error),
             Err(error) => {
                 playback.stage.set(Stage::Failed(error));
             }

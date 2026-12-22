@@ -300,9 +300,9 @@ fn message(app: &App) -> View {
         with!([app] move || app.playback.stage.get()),
         with!([app] move |stage, _| match stage {
             Stage::Playing => None,
-            Stage::Loading => Some(full().pointer_events(false).bg(rgb(BLACK)).child(note("Chargement"))),
+            Stage::Loading => Some(full().pointer_events(false).bg(rgb(BLACK)).child(note("Loading"))),
             Stage::Retrying => {
-                Some(full().pointer_events(false).child(note("La chaîne a coupé, nouvel essai")))
+                Some(full().pointer_events(false).child(note("The channel dropped, trying again")))
             }
             Stage::Failed(error) => Some(
                 full()
@@ -310,7 +310,7 @@ fn message(app: &App) -> View {
                     .gap(12.)
                     .p(24.)
                     .child(icon(Icon::Alert, 24., WHITE))
-                    .child(text("Ce flux ne peut pas être lu.").text_size(14.))
+                    .child(text("This stream can't be played.").text_size(14.))
                     .child(
                         text(error)
                             .text_size(14.)
@@ -322,20 +322,20 @@ fn message(app: &App) -> View {
                     .child(
                         row()
                             .gap(8.)
-                            .child(labelled("Réessayer").on_click(again()))
-                            .child(labelled("Fermer").on_click(close())),
+                            .child(labelled("Try again").on_click(again()))
+                            .child(labelled("Close").on_click(close())),
                     ),
             ),
             Stage::Ended => {
                 let live = app.playback.playing.with_untracked(|p| p.as_ref().is_some_and(Playing::live));
                 let (over, restart) =
-                    if live { ("La diffusion est terminée.", "Reconnecter") } else { ("Terminé.", "Revoir") };
+                    if live { ("The stream has ended.", "Reconnect") } else { ("Ended.", "Watch again") };
                 Some(
                     full().bg(rgb(BLACK)).gap(12.).child(text(over).text_size(14.)).child(
                         row()
                             .gap(8.)
                             .child(labelled(restart).on_click(again()))
-                            .child(labelled("Fermer").on_click(close())),
+                            .child(labelled("Close").on_click(close())),
                     ),
                 )
             }
@@ -398,7 +398,7 @@ fn title_bar(app: &App, bars: &Bars) -> View {
         .bg_gradient(DOWN, shade(0.8, 0.))
         .child(text_signal(name).text_size(14.).font_weight(500).truncate().flex_grow(1.).flex_basis(0.).min_w(0.))
         .child(episodes(app))
-        .child(round(Icon::X, "Fermer").w(32.).on_click(with!([app] move || app.leave_player())).tooltip("Fermer"));
+        .child(round(Icon::X, "Close").w(32.).on_click(with!([app] move || app.leave_player())).tooltip("Close"));
     bars.strip(bar, || true)
 }
 
@@ -424,11 +424,11 @@ fn episodes(app: &App) -> View {
             .tooltip(label)
     };
     let (previous, next) = (
-        step(Icon::ChevronLeft, "Épisode précédent", |around| &around.previous),
-        step(Icon::ChevronRight, "Épisode suivant", |around| &around.next),
+        step(Icon::ChevronLeft, "Previous episode", |around| &around.previous),
+        step(Icon::ChevronRight, "Next episode", |around| &around.next),
     );
     let auto = with!([app] move || app.settings.with(|settings| settings.auto_next));
-    let follow = plain("Enchaîner les épisodes")
+    let follow = plain("Auto next")
         .h(32.)
         .px(4.)
         .gap(8.)
@@ -444,7 +444,7 @@ fn episodes(app: &App) -> View {
                 .bg(if on { rgb(WHITE) } else { rgba(0) })
                 .when(on, |view| view.child(icon(Icon::Check, 11., BLACK)))
         }))
-        .child(text("Enchaîner").text_size(12.).text_color(fade(WHITE, 0.8)))
+        .child(text("Auto next").text_size(12.).text_color(fade(WHITE, 0.8)))
         .on_click(with!([app] move || app.change_settings(|settings| settings.auto_next = !settings.auto_next, false)));
     row().gap(8.).items_center().child(previous).child(next).child(follow).reactive_style(move || match is_episode() {
         true => Styles::new().flex(),
@@ -488,8 +488,8 @@ fn controls(app: &App, bars: &Bars) -> View {
     let is_live = with!([app] move || app.playback.playing.with(|p| p.as_ref().is_some_and(Playing::live)));
     let play = switch(
         with!([app] move || match app.playback.stage.get() {
-            Stage::Ended | Stage::Failed(_) => (Icon::Replay, "Revoir"),
-            _ if app.playback.paused.get() => (Icon::Play, "Lire"),
+            Stage::Ended | Stage::Failed(_) => (Icon::Replay, "Watch again"),
+            _ if app.playback.paused.get() => (Icon::Play, "Play"),
             _ => (Icon::Pause, "Pause"),
         }),
         with!([app] move |(symbol, label), _| {
@@ -513,7 +513,7 @@ fn controls(app: &App, bars: &Bars) -> View {
             false => Styles::new().flex(),
         }))
     };
-    let live = text("Direct").px(4.).text_size(14.).font_weight(500).text_color(fade(WHITE, 0.8));
+    let live = text("Live").px(4.).text_size(14.).font_weight(500).text_color(fade(WHITE, 0.8));
     let live = live.reactive_style(with!([is_live] move || match is_live() {
         true => Styles::new().flex(),
         false => Styles::new().hidden(),
@@ -522,7 +522,7 @@ fn controls(app: &App, bars: &Bars) -> View {
         with!([app] move || app.playback.fullscreen.get()),
         with!([app] move |on, _| {
             let (symbol, label) =
-                if on { (Icon::Minimize, "Quitter le plein écran") } else { (Icon::Maximize, "Plein écran") };
+                if on { (Icon::Minimize, "Exit full screen") } else { (Icon::Maximize, "Full screen") };
             round(symbol, label).on_click(with!([app] move || app.playback.set_fullscreen(!on))).tooltip(label)
         }),
     );
@@ -613,7 +613,7 @@ fn volume(app: &App) -> View {
             with!([app] move || app.playback.muted.get()),
             with!([app] move |muted, _| {
                 let (symbol, label) =
-                    if muted { (Icon::VolumeOff, "Remettre le son") } else { (Icon::Volume, "Couper le son") };
+                    if muted { (Icon::VolumeOff, "Unmute") } else { (Icon::Volume, "Mute") };
                 plain(label)
                     .size(24., 32.)
                     .items_center()
@@ -638,7 +638,7 @@ fn audio_menu(app: &App, open: Signal<bool>) -> View {
             app.select_audio(id);
         }
     });
-    track_menu("Langue", Icon::Audio, open, choices, choose)
+    track_menu("Audio", Icon::Audio, open, choices, choose)
 }
 
 fn subtitle_menu(app: &App, open: Signal<bool>) -> View {
@@ -647,12 +647,12 @@ fn subtitle_menu(app: &App, open: Signal<bool>) -> View {
             if tracks.is_empty() {
                 return Vec::new();
             }
-            let off = (None, "Désactivés".to_owned(), tracks.iter().all(|track| !track.selected));
+            let off = (None, "Off".to_owned(), tracks.iter().all(|track| !track.selected));
             let tracks = tracks.iter().map(|track| (Some(track.id), track_label(track), track.selected));
             std::iter::once(off).chain(tracks).collect()
         })
     });
-    track_menu("Sous-titres", Icon::Captions, open, choices, with!([app] move |id| app.select_subtitle(id)))
+    track_menu("Subtitles", Icon::Captions, open, choices, with!([app] move |id| app.select_subtitle(id)))
 }
 
 /// A track, its label, and whether it is the one.
@@ -718,27 +718,27 @@ fn track_label(track: &Track) -> String {
         (Some(language), Some(title)) => format!("{language}, {title}"),
         (Some(language), None) => language,
         (None, Some(title)) => title.to_owned(),
-        (None, None) => format!("Piste {}", track.id),
+        (None, None) => format!("Track {}", track.id),
     }
 }
 
 fn language_name(code: &str) -> String {
     let code = language(code);
     let name = match code.as_str() {
-        "fra" => "Français",
-        "eng" => "Anglais",
-        "ara" => "Arabe",
-        "spa" => "Espagnol",
-        "deu" => "Allemand",
-        "ita" => "Italien",
-        "por" => "Portugais",
-        "nld" => "Néerlandais",
-        "tur" => "Turc",
-        "rus" => "Russe",
-        "pol" => "Polonais",
-        "jpn" => "Japonais",
-        "kor" => "Coréen",
-        "zho" => "Chinois",
+        "fra" => "French",
+        "eng" => "English",
+        "ara" => "Arabic",
+        "spa" => "Spanish",
+        "deu" => "German",
+        "ita" => "Italian",
+        "por" => "Portuguese",
+        "nld" => "Dutch",
+        "tur" => "Turkish",
+        "rus" => "Russian",
+        "pol" => "Polish",
+        "jpn" => "Japanese",
+        "kor" => "Korean",
+        "zho" => "Chinese",
         "und" => "",
         other => return other.to_uppercase(),
     };
@@ -778,9 +778,9 @@ mod tests {
             width: None,
             height: None,
         };
-        assert_eq!(track_label(&track(Some("fre"), None)), "Français");
-        assert_eq!(track_label(&track(Some("en"), Some("SDH"))), "Anglais, SDH");
-        assert_eq!(track_label(&track(Some("und"), Some(" "))), "Piste 3");
+        assert_eq!(track_label(&track(Some("fre"), None)), "French");
+        assert_eq!(track_label(&track(Some("en"), Some("SDH"))), "English, SDH");
+        assert_eq!(track_label(&track(Some("und"), Some(" "))), "Track 3");
         assert_eq!(track_label(&track(Some("swe"), None)), "SWE");
     }
 }

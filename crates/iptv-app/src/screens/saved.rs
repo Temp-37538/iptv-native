@@ -25,8 +25,8 @@ pub enum List {
 impl List {
     pub fn title(self) -> &'static str {
         match self {
-            List::Favorites => "Favoris",
-            List::WatchLater => "À regarder plus tard",
+            List::Favorites => "Favorites",
+            List::WatchLater => "Watch Later",
         }
     }
 
@@ -62,7 +62,7 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
         }),
     );
     let about = with!([answer] move || match answer.get() {
-        Load::Ready(entries) => counted(entries.len() as u64, "élément", "éléments"),
+        Load::Ready(entries) => counted(entries.len() as u64, "item", "items"),
         _ => String::new(),
     });
     let nothing = switch_or_none(
@@ -93,12 +93,12 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
 /// Said in the middle of the whole page, its title aside.
 fn nothing(list: List) -> View {
     let message = match list {
-        List::Favorites => {
-            empty(Icon::Heart, "Aucun favori", "Le cœur d'un film, d'une série ou d'une chaîne l'ajoute ici.")
-        }
-        List::WatchLater => {
-            empty(Icon::Clock, "Rien de prévu", "L'horloge d'une chaîne, d'un film ou d'une série l'ajoute ici.")
-        }
+        List::Favorites => empty(Icon::Heart, "No favorites yet", "Add favorites from channel, movie or series pages"),
+        List::WatchLater => empty(
+            Icon::Clock,
+            "No items in Watch Later",
+            "Add items to watch later from channel, movie or series pages",
+        ),
     };
     column().w_full().h_full().justify_center().child(message)
 }
@@ -128,24 +128,24 @@ pub fn line(app: &App, list: List, entry: &Listed) -> View {
     let item = Rc::new(entry.item.clone());
     let available = entry.available;
     let kind = match item.kind {
-        Kind::Live => "Chaîne",
-        Kind::Movie => "Film",
-        Kind::Series => "Série",
+        Kind::Live => "Channel",
+        Kind::Movie => "Movie",
+        Kind::Series => "Series",
     };
-    let added = clock::date(entry.saved_at).map(|day| format!("Ajouté le {day}"));
+    let added = clock::date(entry.saved_at).map(|day| format!("Added {day}"));
     // Only worth saying when there are several.
     let source = app.sources.with_untracked(|all| {
         let source = all.iter().find(|source| source.id == item.source_id);
         source.filter(|_| all.len() > 1).map(|source| source.name.clone())
     });
-    let gone = (!available).then(|| "Retiré par le fournisseur".to_owned());
+    let gone = (!available).then(|| "Removed by the provider".to_owned());
     let about = [Some(kind.to_owned()), added, source, gone].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let remove = with!([app, item] move || {
         list.toggle(&app, &item);
         let undo = with!([app, item] move || list.toggle(&app, &item));
-        let toast = Toast::new(format!("{} retiré de la liste", item.name))
+        let toast = Toast::new(format!("Removed {} from the list", item.name))
             .duration(Duration::from_secs(6))
-            .action("Annuler", undo);
+            .action("Cancel", undo);
         Toaster::of(&app.runtime).show(toast);
     });
     row()
@@ -180,5 +180,5 @@ pub fn line(app: &App, list: List, entry: &Listed) -> View {
                         .child(muted(about, 12.).truncate()),
                 ),
         )
-        .child(ghost_icon(Icon::Trash, 32., "Retirer").on_click(remove))
+        .child(ghost_icon(Icon::Trash, 32., "Remove").on_click(remove))
 }

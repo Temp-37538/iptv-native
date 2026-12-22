@@ -18,17 +18,16 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
     .flex_col()
     .w_full()
     .items_stretch();
-    let add =
-        primary(Some(Icon::Plus), "Ajouter une source").on_click(with!([app] move || app.go(Route::AddSource(None))));
+    let add = primary(Some(Icon::Plus), "Add playlist").on_click(with!([app] move || app.go(Route::AddSource(None))));
     let content = column()
         .max_w(820.)
         .gap(40.)
         .items_stretch()
-        .child(page_title("Réglages"))
-        .child(part("Apparence", appearance(app)))
-        .child(part("Sources", column().w_full().gap(16.).items_stretch().child(sources).child(row().child(add))))
-        .child(part("Lecture", playback(app, cx)))
-        .child(part("Contenu", hidden(app, cx)));
+        .child(page_title("Settings"))
+        .child(part("Appearance", appearance(app)))
+        .child(part("Playlists", column().w_full().gap(16.).items_stretch().child(sources).child(row().child(add))))
+        .child(part("Playback", playback(app, cx)))
+        .child(part("Content", hidden(app, cx)));
     page(cx.state(0.), content)
 }
 
@@ -52,26 +51,26 @@ fn block() -> View {
 fn source_card(app: &App, source: Source, cx: &mut Context) -> View {
     let id = source.id;
     let account = app.watch(cx, move || move |engine: &iptv_core::Engine| engine.account(id));
-    let kind = if source.source_type == SourceType::Xtream { "Compte Xtream" } else { "Playlist M3U" };
+    let kind = if source.source_type == SourceType::Xtream { "Xtream account" } else { "M3U playlist" };
     let synced = match source.synced_at.and_then(clock::date) {
-        Some(day) => format!("catalogue du {day} à {}", clock::hour(source.synced_at.unwrap_or_default())),
-        None => "catalogue pas encore téléchargé".into(),
+        Some(day) => format!("catalog from {day} at {}", clock::hour(source.synced_at.unwrap_or_default())),
+        None => "catalog not downloaded yet".into(),
     };
     let status = text_signal(move || match account.get() {
         crate::app::Load::Ready(account) => match account.as_ref() {
             Some(account) => {
                 let limit = account.max_connections.map(|most| match most {
-                    1 => " · 1 écran à la fois".to_owned(),
-                    _ => format!(" · {most} écrans à la fois"),
+                    1 => " · 1 screen at a time".to_owned(),
+                    _ => format!(" · {most} screens at a time"),
                 });
                 format!("{}{}", subscription(account), limit.unwrap_or_default())
             }
             None => String::new(),
         },
-        crate::app::Load::Wait => "Vérification du compte".into(),
+        crate::app::Load::Wait => "Checking the account".into(),
         crate::app::Load::Failed(error) => error,
     });
-    let remove = icon_button(Icon::Trash, "Supprimer").on_click(with!([app, source] move || {
+    let remove = icon_button(Icon::Trash, "Delete").on_click(with!([app, source] move || {
         app.deleting.set(Some(source.clone()));
     }));
     column().w_full().items_stretch().child(divider()).child(
@@ -96,11 +95,8 @@ fn source_card(app: &App, source: Source, cx: &mut Context) -> View {
                     .gap(2.)
                     .items_center()
                     .shrink_0()
-                    .child(
-                        icon_button(Icon::Refresh, "Mettre à jour le catalogue")
-                            .on_click(with!([app] move || app.sync(id))),
-                    )
-                    .child(icon_button(Icon::Pencil, "Modifier").on_click(with!([app, source] move || {
+                    .child(icon_button(Icon::Refresh, "Refresh catalog").on_click(with!([app] move || app.sync(id))))
+                    .child(icon_button(Icon::Pencil, "Edit").on_click(with!([app, source] move || {
                         app.editing.set(Some(source.clone()));
                     })))
                     .child(remove),
@@ -143,9 +139,9 @@ fn appearance(app: &App) -> View {
             .w_full()
             .gap(8.)
             .items_center()
-            .child(text("Thème").font_weight(500).flex_grow(1.).flex_basis(0.))
-            .child(choice("Sombre", Theme::Dark))
-            .child(choice("Clair", Theme::Light)),
+            .child(text("Theme").font_weight(500).flex_grow(1.).flex_basis(0.))
+            .child(choice("Dark", Theme::Dark))
+            .child(choice("Light", Theme::Light)),
     )
 }
 
@@ -173,11 +169,11 @@ fn playback(app: &App, cx: &mut Context) -> View {
                 .w_full()
                 .gap(24.)
                 .items_center()
-                .child(text("Volume au démarrage").font_weight(500).flex_grow(1.).flex_basis(0.))
+                .child(text("Starting volume").font_weight(500).flex_grow(1.).flex_basis(0.))
                 .child(slider("Volume", volume.clone(), 0. ..=100.).w(220.))
-                .child(text_signal(move || format!("{:.0} %", volume.get())).text_color(rgb(MUTED)).w(48.)),
+                .child(text_signal(move || format!("{:.0}%", volume.get())).text_color(rgb(MUTED)).w(48.)),
         )
-        .child(toggle("Enchaîner les épisodes", "L'épisode suivant démarre à la fin du précédent.", auto_next))
+        .child(toggle("Auto next", "The next episode starts when the previous one ends.", auto_next))
 }
 
 fn hidden(app: &App, cx: &mut Context) -> View {
@@ -206,7 +202,7 @@ fn hidden(app: &App, cx: &mut Context) -> View {
         list,
         with!([app] move |list: Rc<Vec<(Kind, Category)>>, _| {
             if list.is_empty() {
-                return muted("Aucune catégorie masquée.", 13.);
+                return muted("No hidden categories.", 13.);
             }
             column().w_full().gap(4.).items_stretch().children(
                 list.iter()
@@ -223,15 +219,15 @@ fn hidden(app: &App, cx: &mut Context) -> View {
                             .items_center()
                             .child(text(category.name.clone()).truncate().flex_grow(1.).flex_basis(0.))
                             .child(muted(kind_name(kind), 12.))
-                            .child(secondary(None, "Réafficher").h(32.).on_click(show))
+                            .child(secondary(None, "Show").h(32.).on_click(show))
                     })
                     .collect::<Vec<_>>(),
             )
         }),
     );
     block()
-        .child(toggle("Verrou adulte", "Retire les catégories pour adultes de partout, recherche comprise.", lock))
+        .child(toggle("Adult lock", "Removes adult categories everywhere, search included.", lock))
         .child(divider())
-        .child(text("Catégories masquées").font_weight(500))
+        .child(text("Hidden categories").font_weight(500))
         .child(lines)
 }

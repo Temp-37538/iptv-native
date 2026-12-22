@@ -107,8 +107,8 @@ pub fn picture(
             let wanted = address.clone();
             let request = images.cache.load(address, move || async move {
                 let job = pool.spawn(move || read(&engine, &folder, &wanted));
-                let job = job.map_err(|_| ImageLoadError::from("file pleine"))?;
-                job.await.map_err(|_| ImageLoadError::from("abandonné"))?.map_err(ImageLoadError::from)
+                let job = job.map_err(|_| ImageLoadError::from("queue full"))?;
+                job.await.map_err(|_| ImageLoadError::from("dropped"))?.map_err(ImageLoadError::from)
             });
             let shown = shown.clone();
             cx.tasks().spawn(async move {

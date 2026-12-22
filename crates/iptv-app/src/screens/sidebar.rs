@@ -36,22 +36,22 @@ pub fn sidebar(app: &App) -> View {
         // 0 folded, 1 unfolded.
         let open = glide(&app, cx, with!([app] move || if app.sidebar_folded.get() { 0. } else { 1. }));
         let parts = [
-            (Kind::Live, Icon::Tv, "TV", ["Parcourir les chaînes", "Rechercher une chaîne"]),
-            (Kind::Movie, Icon::Film, "Films", ["Parcourir les catégories", "Rechercher un film"]),
-            (Kind::Series, Icon::Movies, "Séries", ["Parcourir les catégories", "Rechercher une série"]),
+            (Kind::Live, Icon::Tv, "TV", ["Browse channels", "Search channels"]),
+            (Kind::Movie, Icon::Film, "Movies", ["Browse categories", "Search movies"]),
+            (Kind::Series, Icon::Movies, "Series", ["Browse categories", "Search series"]),
         ];
-        let browse = group("Parcourir", &open)
+        let browse = group("Browse", &open)
             .children(parts.map(|(kind, symbol, label, links)| part(&app, kind, symbol, label, links)));
-        let search = link(&app, Icon::Search, "Recherche", Some("Ctrl K"), Route::Search)
+        let search = link(&app, Icon::Search, "Search", Some("Ctrl K"), Route::Search)
             .on_click(with!([app] move || app.search_in(None)));
         let list = |symbol, label, route: Route| {
             let go = with!([app, route] move || app.go(route.clone()));
             hint(&app, link(&app, symbol, label, None, route).on_click(go), label)
         };
-        let library = group("Bibliothèque", &open)
-            .child(hint(&app, search, "Recherche (Ctrl K)"))
-            .child(list(Icon::History, "À regarder plus tard", Route::WatchLater))
-            .child(list(Icon::Heart, "Favoris", Route::Favorites));
+        let library = group("Library", &open)
+            .child(hint(&app, search, "Search (Ctrl K)"))
+            .child(list(Icon::History, "Watch Later", Route::WatchLater))
+            .child(list(Icon::Heart, "Favorites", Route::Favorites));
         column()
             .h_full()
             .shrink_0()
@@ -81,12 +81,12 @@ fn top(app: &App) -> View {
         with!([app] move || app.sidebar_folded.get()),
         with!([app] move |folded, _| {
             if folded {
-                let unfold = plain("Déplier la barre latérale").rounded(8.).child(tile()).on_click(with!([app] move || app.fold_sidebar(false)));
-                return hint(&app, unfold, "Déplier (Ctrl B)");
+                let unfold = plain("Expand sidebar").rounded(8.).child(tile()).on_click(with!([app] move || app.fold_sidebar(false)));
+                return hint(&app, unfold, "Expand (Ctrl B)");
             }
-            let fold = ghost(Icon::Panel, "Replier la barre latérale")
+            let fold = ghost(Icon::Panel, "Collapse sidebar")
                 .on_click(with!([app] move || app.fold_sidebar(true)))
-                .tooltip("Replier (Ctrl B)");
+                .tooltip("Collapse (Ctrl B)");
             row()
                 .w_full()
                 .gap(4.)
@@ -265,10 +265,10 @@ fn foot(app: &App, open: &Signal<f32>) -> View {
         }))
     };
     let current = with!([app] move || app.route.get() == Route::Settings);
-    let settings = round(ghost(Icon::Settings, "Réglages"))
+    let settings = round(ghost(Icon::Settings, "Settings"))
         .reactive_style(move || lit(current()))
         .on_click(with!([app] move || app.go(Route::Settings)))
-        .tooltip("Réglages");
+        .tooltip("Settings");
     div()
         .relative()
         .w_full()
@@ -304,7 +304,7 @@ fn theme_button(app: &App) -> View {
                 Styles::new().scale(size).opacity(size).rotate((size - 1.) * FRAC_PI_2)
             }))
         };
-        let (label, to) = if dark { ("Thème clair", Theme::Light) } else { ("Thème sombre", Theme::Dark) };
+        let (label, to) = if dark { ("Light theme", Theme::Light) } else { ("Dark theme", Theme::Dark) };
         let whole = with!([time] move || {
             Styles::new().rotate(Ease::Out.at((time.get() / TURN).min(1.)) * TAU)
         });
@@ -327,8 +327,8 @@ fn theme_button(app: &App) -> View {
 
 fn source_type(source: &Source) -> &'static str {
     match source.source_type {
-        SourceType::Xtream => "Compte Xtream",
-        SourceType::M3u => "Playlist M3U",
+        SourceType::Xtream => "Xtream account",
+        SourceType::M3u => "M3U playlist",
     }
 }
 
@@ -352,9 +352,9 @@ fn source_menu(app: &App) -> View {
             let id = app.source.get();
             app.sources.with(|all| all.iter().find(|source| Some(source.id) == id).cloned())
         });
-        let title = with!([current] move || current().map_or("Aucune source".into(), |source| source.name));
+        let title = with!([current] move || current().map_or("No playlist".into(), |source| source.name));
         let about = move || current().as_ref().map(source_type).unwrap_or_default().to_owned();
-        let trigger = menu_button("Changer de source", 48.)
+        let trigger = menu_button("Switch playlist", 48.)
             .reactive_style(with!([open] move || lit(open.get())))
             .child(tile())
             .child(two_lines(title, about))
@@ -363,17 +363,17 @@ fn source_menu(app: &App) -> View {
             with!([app] move || app.sources.with(|all| all.iter().map(|s| (s.id, s.name.clone())).collect())),
             with!([app, open] move |(id, _): (i64, String), _| source_line(&app, id, &open)),
         );
-        let add = menu_item("Ajouter une source")
+        let add = menu_item("Add playlist")
             .p(8.)
             .gap(8.)
             .items_center()
             .rounded(6.)
             .hover(|s| s.bg(rgb(PRIMARY)).text_color(rgb(ON_PRIMARY)))
             .child(icon_plain(Icon::Plus, 16.))
-            .child(text("Ajouter une source").font_weight(500))
+            .child(text("Add playlist").font_weight(500))
             .on_click(with!([app] move || app.go(Route::AddSource(None))));
         let style = opening(cx, &open);
-        menu("Sources", open, trigger)
+        menu("Playlists", open, trigger)
             .reactive_style(style)
             .placement(Placement { side: PlacementSide::Right, align: PlacementEdge::Start, offset: 4. })
             .w(320.)
@@ -382,7 +382,7 @@ fn source_menu(app: &App) -> View {
             .bg(rgb(OVERLAY))
             .border_1()
             .border_color(rgb(BORDER))
-            .child(muted("Mes sources", 12.).px(8.).py(6.))
+            .child(muted("My Playlists", 12.).px(8.).py(6.))
             .child(entries.flex_col().w_full().items_stretch())
             .child(div().w_full().h(1.).my(4.).bg(rgb(BORDER)))
             .child(add)
@@ -424,15 +424,15 @@ fn source_line(app: &App, id: i64, open: &Signal<bool>) -> View {
         .hover(|s| s.bg(rgb(RAISED)))
         .child(two_lines(move || title.clone(), move || about.to_owned()))
         .on_click(with!([app] move || app.select_source(id)));
-    let edit = action(Icon::Pencil, "Modifier").on_click(with!([app, open] move || {
+    let edit = action(Icon::Pencil, "Edit").on_click(with!([app, open] move || {
         open.set(false);
         app.editing.set(Some(source.clone()));
     }));
-    let refresh = action(Icon::Refresh, "Mettre à jour le catalogue").on_click(with!([app, open] move || {
+    let refresh = action(Icon::Refresh, "Refresh catalog").on_click(with!([app, open] move || {
         open.set(false);
         app.sync(id);
     }));
-    let delete = action(Icon::Trash, "Supprimer").on_click(with!([app, open] move || {
+    let delete = action(Icon::Trash, "Delete").on_click(with!([app, open] move || {
         open.set(false);
         app.deleting.set(Some(deleted.clone()));
     }));

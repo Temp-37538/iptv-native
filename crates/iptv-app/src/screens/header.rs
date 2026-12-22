@@ -24,27 +24,27 @@ fn crumbs(route: &Route, source: Option<String>) -> Vec<Crumb> {
     let crumb = |label: &str, route: &Route| Crumb { label: label.to_owned(), route: route.clone() };
     let part = |kind: Kind| {
         let label = match kind {
-            Kind::Live => "Chaînes",
-            Kind::Movie => "Films",
-            Kind::Series => "Séries",
+            Kind::Live => "Channels",
+            Kind::Movie => "Movies",
+            Kind::Series => "Series",
         };
         (label, Route::Browse(kind))
     };
-    let home = crumb("Accueil", &Route::Home);
+    let home = crumb("Home", &Route::Home);
     let ((label, section), of_source, title) = match route {
         Route::Home => return vec![home],
         Route::Source => return [home].into_iter().chain(source.map(|name| crumb(&name, route))).collect(),
         Route::Browse(kind) => (part(*kind), true, None),
         Route::Category { kind, name, .. } => (part(*kind), true, Some(crumb(name, route))),
         Route::Title(item) | Route::Channel { item, .. } => (part(item.kind), true, Some(crumb(&item.name, route))),
-        Route::Search => (("Recherche", Route::Search), true, None),
+        Route::Search => (("Search", Route::Search), true, None),
         // These two list every source.
-        Route::Favorites => (("Favoris", Route::Favorites), false, None),
-        Route::WatchLater => (("À regarder plus tard", Route::WatchLater), false, None),
-        Route::Settings => (("Réglages", Route::Settings), false, None),
+        Route::Favorites => (("Favorites", Route::Favorites), false, None),
+        Route::WatchLater => (("Watch Later", Route::WatchLater), false, None),
+        Route::Settings => (("Settings", Route::Settings), false, None),
         Route::AddSource(kind) => {
             let form = kind.map(|kind| crumb(add_source::title(kind), route));
-            (("Ajouter une source", Route::AddSource(None)), false, form)
+            (("Add playlist", Route::AddSource(None)), false, form)
         }
     };
     let source = source.filter(|_| of_source).map(|name| crumb(&name, &section));
@@ -74,13 +74,13 @@ pub fn header(app: &App) -> View {
         with!([app] move || app.can_go_back.get()),
         with!([app] move |can, _| {
             can.then(|| {
-                ghost(Icon::ArrowLeft, "Retour")
+                ghost(Icon::ArrowLeft, "Back")
                     .on_click(with!([app] move || app.back()))
-                    .tooltip("Retour (Alt + ←)")
+                    .tooltip("Back (Alt + ←)")
             })
         }),
     );
-    let home = ghost(Icon::Home, "Accueil").on_click(with!([app] move || app.go(Route::Home))).tooltip("Accueil");
+    let home = ghost(Icon::Home, "Home").on_click(with!([app] move || app.go(Route::Home))).tooltip("Home");
     row()
         .w_full()
         .h(HEIGHT)
@@ -163,7 +163,7 @@ fn separator() -> View {
 fn hidden_crumbs(app: &App, crumbs: Vec<Crumb>) -> View {
     let app = app.clone();
     component(move |cx| {
-        let trigger = plain("Afficher le chemin complet")
+        let trigger = plain("Show the hidden breadcrumbs")
             .size(20., 20.)
             .shrink_0()
             .items_center()
@@ -182,7 +182,7 @@ fn hidden_crumbs(app: &App, crumbs: Vec<Crumb>) -> View {
         });
         let open = cx.state(false);
         let style = opening(cx, &open);
-        menu("Chemin", open, trigger)
+        menu("Breadcrumbs", open, trigger)
             .reactive_style(style)
             .max_w(288.)
             .p(4.)
@@ -201,7 +201,7 @@ mod tests {
     use std::rc::Rc;
 
     fn labels(route: Route) -> Vec<String> {
-        crumbs(&route, Some("Ma TV".into())).into_iter().map(|crumb| crumb.label).collect()
+        crumbs(&route, Some("My TV".into())).into_iter().map(|crumb| crumb.label).collect()
     }
 
     fn item(kind: Kind, name: &str) -> Item {
@@ -220,33 +220,33 @@ mod tests {
 
     #[test]
     fn the_crumbs_lead_from_home_to_the_screen() {
-        assert_eq!(labels(Route::Home), ["Accueil"]);
-        assert_eq!(labels(Route::Source), ["Accueil", "Ma TV"]);
-        assert_eq!(labels(Route::Browse(Kind::Live)), ["Accueil", "Chaînes", "Ma TV"]);
-        assert_eq!(labels(Route::Search), ["Accueil", "Recherche", "Ma TV"]);
-        assert_eq!(labels(Route::Favorites), ["Accueil", "Favoris"]);
-        assert_eq!(labels(Route::Settings), ["Accueil", "Réglages"]);
-        assert_eq!(labels(Route::AddSource(None)), ["Accueil", "Ajouter une source"]);
-        assert_eq!(labels(Route::AddSource(Some(SourceType::M3u))), ["Accueil", "Ajouter une source", "Adresse M3U"]);
+        assert_eq!(labels(Route::Home), ["Home"]);
+        assert_eq!(labels(Route::Source), ["Home", "My TV"]);
+        assert_eq!(labels(Route::Browse(Kind::Live)), ["Home", "Channels", "My TV"]);
+        assert_eq!(labels(Route::Search), ["Home", "Search", "My TV"]);
+        assert_eq!(labels(Route::Favorites), ["Home", "Favorites"]);
+        assert_eq!(labels(Route::Settings), ["Home", "Settings"]);
+        assert_eq!(labels(Route::AddSource(None)), ["Home", "Add playlist"]);
+        assert_eq!(labels(Route::AddSource(Some(SourceType::M3u))), ["Home", "Add playlist", "M3U URL"]);
     }
 
     #[test]
     fn a_category_comes_after_its_part() {
-        let route = Route::Category { kind: Kind::Series, id: "4".into(), name: "Drames".into() };
-        assert_eq!(labels(route), ["Accueil", "Séries", "Ma TV", "Drames"]);
+        let route = Route::Category { kind: Kind::Series, id: "4".into(), name: "Dramas".into() };
+        assert_eq!(labels(route), ["Home", "Series", "My TV", "Dramas"]);
     }
 
     #[test]
     fn a_title_comes_after_its_part() {
-        let crumbs = crumbs(&Route::Title(Rc::new(item(Kind::Movie, "Heat"))), Some("Ma TV".into()));
-        assert_eq!(crumbs.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Accueil", "Films", "Ma TV", "Heat"]);
+        let crumbs = crumbs(&Route::Title(Rc::new(item(Kind::Movie, "Heat"))), Some("My TV".into()));
+        assert_eq!(crumbs.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Home", "Movies", "My TV", "Heat"]);
         assert_eq!(crumbs[2].route, Route::Browse(Kind::Movie));
     }
 
     #[test]
     fn a_channel_comes_after_its_category() {
-        let category = Some(("4".to_owned(), "Sport".to_owned()));
-        let route = Route::Channel { item: Rc::new(item(Kind::Live, "Une")), category };
-        assert_eq!(labels(route), ["Accueil", "Chaînes", "Ma TV", "Sport", "Une"]);
+        let category = Some(("4".to_owned(), "Sports".to_owned()));
+        let route = Route::Channel { item: Rc::new(item(Kind::Live, "One")), category };
+        assert_eq!(labels(route), ["Home", "Channels", "My TV", "Sports", "One"]);
     }
 }

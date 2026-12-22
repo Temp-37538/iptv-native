@@ -30,7 +30,7 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
     let about = text_signal(move || match account.get() {
         Load::Ready(account) => account.as_ref().as_ref().map(subscription).unwrap_or_default(),
         Load::Wait => String::new(),
-        Load::Failed(_) => "Statut indisponible".into(),
+        Load::Failed(_) => "Status unavailable".into(),
     });
     let header = switch(name, |name, _| page_title(name.unwrap_or_default()));
     let header = column()
@@ -47,13 +47,13 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
     let parts = row()
         .w_full()
         .gap(32.)
-        .child(part(Icon::Tv, "TV", "Chaînes en direct", browse(Kind::Live)))
-        .child(part(Icon::Film, "Films", "Par catégorie", browse(Kind::Movie)))
-        .child(part(Icon::Movies, "Séries", "Saisons et épisodes", browse(Kind::Series)))
+        .child(part(Icon::Tv, "Live TV", "Channels and streams", browse(Kind::Live)))
+        .child(part(Icon::Film, "Movies", "Films", browse(Kind::Movie)))
+        .child(part(Icon::Movies, "Series", "Episodic TV", browse(Kind::Series)))
         .child(part(
             Icon::Search,
-            "Recherche",
-            "Dans toute la source",
+            "Search",
+            "Find anything in this playlist",
             Box::new(with!([app] move || app.search_in(None))),
         ));
 
@@ -64,8 +64,8 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
     let lists = div()
         .w_full()
         .reactive_style(lists)
-        .child(preview(app, saved::List::WatchLater, "Rien de prévu pour l'instant.", cx))
-        .child(preview(app, saved::List::Favorites, "Aucun favori pour l'instant.", cx));
+        .child(preview(app, saved::List::WatchLater, "Nothing saved to Watch Later yet.", cx))
+        .child(preview(app, saved::List::Favorites, "No favorites saved yet.", cx));
     narrow_page(cx.state(0.), column().gap(40.).items_stretch().child(header).child(parts).child(lists))
 }
 
@@ -131,10 +131,10 @@ fn preview(app: &App, list: saved::List, nothing: &'static str, cx: &mut Context
         Load::Ready(all) => format!("({})", all.len()),
         _ => String::new(),
     });
-    let all = plain(format!("Tout voir : {}", list.title()))
+    let all = plain(format!("See all: {}", list.title()))
         .text_color(rgb(MUTED))
         .hover(|s| s.text_color(rgb(TEXT)))
-        .child(text("Tout voir").text_size(14.))
+        .child(text("See all").text_size(14.))
         .on_click(with!([app] move || app.go(list.route())));
     let title = row()
         .w_full()

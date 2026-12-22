@@ -148,23 +148,27 @@ pub fn fade(color: Shade, alpha: f32) -> Color {
     rgba((color.hex() << 8) | (alpha * 255.).round() as u32)
 }
 
-/// `200 000`
+/// `200,000`
 pub fn thousands(count: u64) -> String {
     let digits = count.to_string();
     let mut out = String::new();
     for (at, digit) in digits.chars().enumerate() {
         if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            out.push('\u{a0}');
+            out.push(',');
         }
         out.push(digit);
     }
     out
 }
 
-/// `1 h 52` or `48 min`
+/// `1 h 52 min`, `2 h` or `48 min`
 pub fn duration(seconds: i64) -> String {
     let minutes = (seconds + 30) / 60;
-    if minutes < 60 { format!("{} min", minutes.max(1)) } else { format!("{} h {:02}", minutes / 60, minutes % 60) }
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{} min", minutes.max(1)),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
 }
 
 /// The site only has the italic of this face.
@@ -336,7 +340,7 @@ pub fn search_field(label: &str, value: Signal<String>, height: f32) -> View {
         )
         .child(switch_or_none(with!([value] move || !value.with(String::is_empty)), move |typed, _| {
             let clear = with!([value] move || { value.set(String::new()); });
-            typed.then(|| icon_button(Icon::X, "Effacer").size(24., 24.).on_click(clear))
+            typed.then(|| icon_button(Icon::X, "Clear").size(24., 24.).on_click(clear))
         }))
 }
 
@@ -389,7 +393,7 @@ pub fn waiting() -> View {
             .child(block(40., 40., 6.))
             .child(column().gap(8.).child(block(width, 14., 4.)).child(block(width * 0.6, 12., 4.)))
     };
-    let lines = column().w_full().gap(20.).accessible_label("Chargement").children([240., 320., 200., 280.].map(line));
+    let lines = column().w_full().gap(20.).accessible_label("Loading").children([240., 320., 200., 280.].map(line));
     pulsing(lines)
 }
 
@@ -409,7 +413,7 @@ pub fn loaded_or<T: 'static>(
         move |state, cx| match state {
             Load::Wait => wait(),
             Load::Ready(value) => show(value, cx),
-            Load::Failed(error) => empty(Icon::Alert, "Ça n'a pas marché", &error),
+            Load::Failed(error) => empty(Icon::Alert, "Something went wrong", &error),
         },
     )
     .w_full()
@@ -437,10 +441,12 @@ pub fn list_buttons(app: &App, key: Key) -> View {
             },
         )
     };
-    row()
-        .gap(8.)
-        .child(toggle(Icon::Clock, "Retirer de À regarder plus tard", "À regarder plus tard", false))
-        .child(toggle(Icon::Heart, "Retirer des favoris", "Ajouter aux favoris", true))
+    row().gap(8.).child(toggle(Icon::Clock, "Remove from Watch Later", "Watch Later", false)).child(toggle(
+        Icon::Heart,
+        "Remove from Favorites",
+        "Add to Favorites",
+        true,
+    ))
 }
 
 /// A page that scrolls as a whole.
@@ -467,9 +473,10 @@ mod tests {
     #[test]
     fn numbers_and_durations_read_in_french() {
         assert_eq!(thousands(7), "7");
-        assert_eq!(thousands(1_234_567), "1\u{a0}234\u{a0}567");
+        assert_eq!(thousands(1_234_567), "1,234,567");
         assert_eq!(duration(20), "1 min");
         assert_eq!(duration(2_880), "48 min");
-        assert_eq!(duration(6_720), "1 h 52");
+        assert_eq!(duration(6_720), "1 h 52 min");
+        assert_eq!(duration(7_200), "2 h");
     }
 }

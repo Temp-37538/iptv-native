@@ -41,7 +41,7 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let folder = data_folder().ok_or("Dossier de données introuvable")?;
+    let folder = data_folder().ok_or("Data folder not found")?;
     std::fs::create_dir_all(&folder)?;
     let engine = Engine::open(folder.join("iptv.db"), vault(), HttpOptions::default());
     let engine = engine.map(Arc::new).map_err(app::say);
@@ -96,7 +96,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 .text_color(rgb(ui::TEXT))
                                 .font_family(ui::SANS)
                                 .justify_center()
-                                .child(ui::empty(ui::Icon::Alert, "Impossible d'ouvrir vos données", &error)),
+                                .child(ui::empty(ui::Icon::Alert, "Unable to open your data", &error)),
                         );
                     }
                 }

@@ -246,8 +246,8 @@ impl App {
         let engine = self.engine.clone();
         let job = self.pool.spawn(move || work(&engine));
         async move {
-            let job = job.map_err(|_| "Trop de demandes en même temps, réessayez.".to_owned())?;
-            job.await.map_err(|_| "Erreur inattendue du moteur.".to_owned())?.map_err(say)
+            let job = job.map_err(|_| "Too many requests at once. Try again.".to_owned())?;
+            job.await.map_err(|_| "Unexpected error.".to_owned())?.map_err(say)
         }
     }
 
@@ -290,7 +290,7 @@ impl App {
         self.tasks.spawn(async move {
             match job.await {
                 Ok(value) => then(&app, value),
-                Err(error) => app.warn("Action impossible", error),
+                Err(error) => app.warn("Something went wrong", error),
             }
         });
     }
@@ -454,7 +454,7 @@ impl App {
             Ok(sources) => {
                 self.sources.set(sources);
             }
-            Err(error) => self.warn("Sources illisibles", say(error)),
+            Err(error) => self.warn("Unable to read your playlists", say(error)),
         }
     }
 
@@ -484,17 +484,17 @@ impl App {
 
     pub fn sync(&self, id: i64) {
         if self.syncing.with_untracked(Option::is_some) {
-            self.tell("Une mise à jour est déjà en cours.");
+            self.tell("A refresh is already running.");
             return;
         }
-        self.syncing.set(Some((id, "Connexion au fournisseur".into())));
+        self.syncing.set(Some((id, "Connecting to the provider".into())));
         let (sender, receiver) = bridge::channel();
         let job = self.run(move |engine| {
             engine.sync(id, |kind| {
                 sender.send(match kind {
-                    Kind::Live => "Téléchargement des chaînes",
-                    Kind::Movie => "Téléchargement des films",
-                    Kind::Series => "Téléchargement des séries",
+                    Kind::Live => "Downloading channels",
+                    Kind::Movie => "Downloading movies",
+                    Kind::Series => "Downloading series",
                 })
             })
         });
@@ -509,10 +509,10 @@ impl App {
             match result {
                 Ok(report) => {
                     let count = report.live + report.movies + report.series;
-                    app.tell(format!("Catalogue à jour : {} titres", crate::ui::thousands(count as u64)));
+                    app.tell(format!("Catalog refreshed: {} titles", crate::ui::thousands(count as u64)));
                     app.reload();
                 }
-                Err(error) => app.warn("Catalogue non mis à jour", error),
+                Err(error) => app.warn("Unable to refresh the catalog", error),
             }
         });
     }

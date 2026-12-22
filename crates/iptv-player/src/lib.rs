@@ -71,7 +71,7 @@ pub fn play(
     stop: &AtomicBool,
     tell: &dyn Fn(Notice),
 ) -> Result<(), String> {
-    let library = Library::open_default().map_err(|_| "libmpv-2.dll est introuvable à côté du programme.")?;
+    let library = Library::open_default().map_err(|_| "libmpv-2.dll is missing next to the program.")?;
     let own_window = [
         ("force-window", "yes"),
         ("autofit-larger", "90%x90%"),
@@ -211,9 +211,9 @@ impl Playback<'_> {
                     let http = self.player.last_http_status().map(|code| format!(" (HTTP {code})")).unwrap_or_default();
                     let error = error.filter(|_| reason == EndReason::Error);
                     return Err(match error.as_deref() {
-                        None => format!("Le flux s'est interrompu{http}"),
-                        Some("loading failed") => format!("Le flux ne s'ouvre pas{http}"),
-                        Some(error) => format!("Le lecteur a rendu une erreur : {error}{http}"),
+                        None => format!("The stream stopped{http}"),
+                        Some("loading failed") => format!("The stream does not open{http}"),
+                        Some(error) => format!("The player reported an error: {error}{http}"),
                     });
                 }
                 _ => {}

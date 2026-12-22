@@ -4,43 +4,43 @@ use thiserror::Error;
 /// credential: an error can be shown and logged as it is.
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("Adresse invalide : il faut une adresse http ou https")]
+    #[error("Invalid address: it must start with http or https")]
     InvalidAddress,
-    #[error("L'identifiant et le mot de passe sont obligatoires")]
+    #[error("Username and password are required")]
     MissingCredentials,
-    #[error("Le fournisseur est injoignable")]
+    #[error("Playlist server is unreachable")]
     Unreachable,
-    #[error("Le fournisseur ne répond pas assez vite")]
+    #[error("The playlist server timed out")]
     Timeout,
-    #[error("Le fournisseur a répondu par une erreur (HTTP {0})")]
+    #[error("The playlist server answered with an error (HTTP {0})")]
     Http(u16),
-    #[error("Le fournisseur a refusé l'identifiant ou le mot de passe")]
+    #[error("The playlist server refused the username or password")]
     Rejected,
-    #[error("Réponse illisible du fournisseur")]
+    #[error("Unreadable answer from the playlist server")]
     InvalidResponse,
-    #[error("Réponse trop volumineuse du fournisseur")]
+    #[error("The playlist server's answer is too large")]
     TooLarge,
-    #[error("Cette adresse ne contient pas de playlist M3U utilisable")]
+    #[error("This address holds no usable M3U playlist")]
     InvalidPlaylist,
-    #[error("Le fournisseur refuse le téléchargement de la playlist (HTTP 884)")]
+    #[error("The playlist server refused the M3U download (HTTP 884)")]
     PlaylistRefused,
-    #[error("Le fournisseur a renvoyé un catalogue vide")]
+    #[error("The playlist server sent an empty catalog")]
     EmptyCatalog,
-    #[error("Cette source est déjà enregistrée")]
+    #[error("You have already added this playlist")]
     AlreadyAdded,
-    #[error("La source a été modifiée pendant la synchronisation")]
+    #[error("The playlist changed while it was refreshing")]
     SourceChanged,
-    #[error("Une synchronisation est déjà en cours pour cette source")]
+    #[error("This playlist is already refreshing")]
     Busy,
-    #[error("Introuvable")]
+    #[error("Not found")]
     NotFound,
-    #[error("Contenu bloqué par le verrou adulte ou dans une catégorie masquée")]
+    #[error("Blocked by the adult lock, or in a hidden category")]
     Blocked,
-    #[error("Coffre du système : {0}")]
+    #[error("Credential Manager: {0}")]
     Vault(String),
-    #[error("Base de données : {0}")]
+    #[error("Database: {0}")]
     Database(#[from] rusqlite::Error),
-    #[error("Cette base a été créée par une version plus récente de l'application")]
+    #[error("This database was made by a newer version of the app")]
     NewerDatabase,
 }
 

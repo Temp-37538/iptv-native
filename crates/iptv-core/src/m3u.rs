@@ -16,7 +16,7 @@ const MAX_BYTES: usize = 128 * 1024 * 1024;
 const MAX_ENTRIES: usize = 400_000;
 const MAX_LINE: usize = 100_000;
 const MAX_ADDRESS: usize = 4096;
-const DEFAULT_GROUP: &str = "Sans catégorie";
+const DEFAULT_GROUP: &str = "Uncategorized";
 
 const FILM_EXTENSIONS: [&str; 10] = ["mp4", "mkv", "avi", "mov", "m4v", "webm", "wmv", "flv", "mpg", "mpeg"];
 const FILM_WORDS: [&str; 6] = ["movie", "movies", "vod", "film", "films", "cinema"];
@@ -129,7 +129,7 @@ pub fn parse(text: &str, source: &Url) -> Result<Catalog> {
         let group = entry.attribute("group-title").or(group_line.as_deref()).unwrap_or(DEFAULT_GROUP);
         let group = collapse_spaces(group);
         let title =
-            if entry.title.is_empty() { entry.attribute("tvg-name").unwrap_or("Sans titre") } else { &entry.title };
+            if entry.title.is_empty() { entry.attribute("tvg-name").unwrap_or("Untitled") } else { &entry.title };
         let class = classify(title, &group, &address, entry.attribute("tvg-type").or(entry.attribute("type")));
         let kind = class.kind();
         let category = category_ids
@@ -193,7 +193,7 @@ pub fn parse(text: &str, source: &Url) -> Result<Catalog> {
                 episodes.push(Episode {
                     id: id.clone(),
                     number,
-                    title: if title.is_empty() { format!("Épisode {number}") } else { title },
+                    title: if title.is_empty() { format!("Episode {number}") } else { title },
                     image,
                     extension: extension(&address),
                     ..Default::default()
@@ -519,7 +519,7 @@ not a url
 
         let office = &catalog.shows[0];
         let order: Vec<_> = office.episodes().map(|(s, e)| (s.number, e.number, e.title.as_str())).collect();
-        assert_eq!(order, [(1, 1, "Pilot"), (1, 2, "Épisode 2"), (2, 1, "Épisode 1")]);
+        assert_eq!(order, [(1, 1, "Pilot"), (1, 2, "Episode 2"), (2, 1, "Episode 1")]);
         assert_eq!(catalog.shows[1].seasons[0].episodes[0].number, 2);
         assert_eq!(catalog.episode_addresses.len(), 4);
         assert!(catalog.live.rows.iter().all(|row| row.address.as_deref().unwrap().starts_with("http")));

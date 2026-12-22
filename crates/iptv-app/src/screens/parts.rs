@@ -69,9 +69,9 @@ pub fn page_search(label: &str, value: Signal<String>, height: f32) -> View {
     search_field(label, value, height).rounded(6.).px(10.).gap(8.).bg(fade(RAISED, 0.3)).border_color(rgb(RAISED))
 }
 
-/// `1 titre`, `2 titres`
+/// `1 title`, `2 titles`
 pub fn counted(count: u64, one: &str, many: &str) -> String {
-    format!("{} {}", thousands(count), if count < 2 { one } else { many })
+    format!("{} {}", thousands(count), if count == 1 { one } else { many })
 }
 
 #[cfg(test)]
@@ -80,8 +80,8 @@ mod tests {
 
     #[test]
     fn a_count_agrees_with_its_word() {
-        assert_eq!(counted(0, "titre", "titres"), "0 titre");
-        assert_eq!(counted(1, "titre", "titres"), "1 titre");
-        assert_eq!(counted(1200, "titre", "titres"), "1\u{a0}200 titres");
+        assert_eq!(counted(0, "title", "titles"), "0 titles");
+        assert_eq!(counted(1, "title", "titles"), "1 title");
+        assert_eq!(counted(1200, "title", "titles"), "1,200 titles");
     }
 }

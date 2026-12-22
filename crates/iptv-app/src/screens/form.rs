@@ -138,18 +138,18 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
     let fields = if is_xtream {
         fields
             .child(labelled(
-                "Adresse du serveur",
-                icon_field(Icon::Globe, "Serveur", "http://exemple.com:8080", server, |f| f),
+                "Server URL",
+                icon_field(Icon::Globe, "Server URL", "http://example.com:8080", server, |f| f),
             ))
-            .child(labelled("Identifiant", icon_field(Icon::User, "Identifiant", "Votre identifiant", username, |f| f)))
+            .child(labelled("Username", icon_field(Icon::User, "Username", "Enter your username", username, |f| f)))
             .child(labelled(
-                "Mot de passe",
-                icon_field(Icon::Lock, "Mot de passe", "Votre mot de passe", password, |f| f.secure(true)),
+                "Password",
+                icon_field(Icon::Lock, "Password", "Enter your password", password, |f| f.secure(true)),
             ))
     } else {
         fields.child(labelled(
-            "Adresse M3U",
-            icon_field(Icon::Link, "Adresse", "http://exemple.com/playlist.m3u", address, |f| f),
+            "M3U URL",
+            icon_field(Icon::Link, "M3U URL", "http://example.com/playlist.m3u", address, |f| f),
         ))
     };
     let on_key = on_enter(submit.clone());
@@ -162,12 +162,12 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
         .font_family(SANS)
         .text_size(14.)
         .on_event(on_key)
-        .child(serif("Modifier la source", 32.).heading(2))
+        .child(serif("Edit playlist", 32.).heading(2))
         .child(
-            muted("Laissez le compte vide pour ne changer que le nom. Les favoris et la progression restent.", 14.)
+            muted("Leave the account blank to change only the name. Favorites, watch later, and viewing progress stay attached to this playlist.", 14.)
                 .text_wrap(true),
         )
-        .child(labelled("Nom", icon_field(Icon::List, "Nom", "Ma playlist", name, |f| focused(f, cx))))
+        .child(labelled("Playlist name", icon_field(Icon::List, "Playlist name", "My Playlist", name, |f| focused(f, cx))))
         .child(fields)
         .child(message(error))
         .child(
@@ -175,9 +175,9 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
                 .pt(4.)
                 .gap(10.)
                 .justify_end()
-                .child(secondary(None, "Annuler").on_click(with!([app] move || { app.editing.set(None); })))
+                .child(secondary(None, "Cancel").on_click(with!([app] move || { app.editing.set(None); })))
                 .child(switch(with!([busy] move || busy.get()), move |busy, _| {
-                    primary(None, if busy { "Vérification..." } else { "Enregistrer" })
+                    primary(None, if busy { "Checking..." } else { "Save changes" })
                         .disabled(busy)
                         .on_click(submit.clone())
                 })),
@@ -195,7 +195,7 @@ pub fn delete_source(app: &App) -> View {
         cx.retain(effect);
         let close = with!([app] move || { app.deleting.set(None); });
         let style = opening(cx, &open);
-        modal("Supprimer la source", open)
+        modal("Delete playlist", open)
             .reactive_style(style)
             .on_dismiss(close.clone())
             .w(462.)
@@ -209,7 +209,7 @@ pub fn delete_source(app: &App) -> View {
                 with!([app] move |source, _| {
                     let Source { id, name, .. } = source?;
                     let about = format!(
-                        "« {name} » sera supprimée, avec ses favoris, sa liste à regarder plus tard et sa progression. C'est définitif."
+                        "Permanently deletes \"{name}\" along with its favorites, watch later, and viewing progress. Cannot be undone."
                     );
                     let delete = with!([app] move || {
                         app.deleting.set(None);
@@ -219,8 +219,8 @@ pub fn delete_source(app: &App) -> View {
                         .pt(4.)
                         .gap(10.)
                         .justify_end()
-                        .child(secondary(None, "Annuler").on_click(close.clone()))
-                        .child(danger("Supprimer").on_click(delete));
+                        .child(secondary(None, "Cancel").on_click(close.clone()))
+                        .child(danger("Delete").on_click(delete));
                     Some(
                         column()
                             .w(460.)
@@ -230,7 +230,7 @@ pub fn delete_source(app: &App) -> View {
                             .text_color(rgb(TEXT))
                             .font_family(SANS)
                             .text_size(14.)
-                            .child(serif("Supprimer la source ?", 32.).heading(2))
+                            .child(serif("Delete playlist?", 32.).heading(2))
                             .child(muted(about, 14.).line_height(20.).text_wrap(true))
                             .child(buttons),
                     )

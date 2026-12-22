@@ -45,6 +45,8 @@ Fait pour tous les écrans : barre latérale, accueil, page d'une source, catég
 
 Une chaîne a sa page (`screens/channel.rs`) : lecteur et sélecteur virtualisé des chaînes de la catégorie.
 
+L'application est en anglais, à la demande du propriétaire, avec les mots du site quand il en a. Les erreurs du moteur aussi, puisqu'elles s'y affichent ; seul l'outil en ligne de commande reste en français.
+
 Le site a encore, et l'appli non : la bande-annonce et, pour un film ou un épisode, copier l'adresse du flux ou l'ouvrir dans un autre lecteur (fait pour une chaîne).
 
 Les couleurs de `ui.rs` ont deux valeurs, une par thème, prises dans `index.css`. Changer de thème redessine toute la fenêtre.

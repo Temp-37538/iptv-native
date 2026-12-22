@@ -168,12 +168,12 @@ fn waiting_title() -> View {
         .child(block(600., 14., 4.))
         .child(block(420., 14., 4.));
     pulsing(
-        row().gap(GAP).items_start().accessible_label("Chargement").child(block(POSTER, POSTER * 1.5, 16.)).child(text),
+        row().gap(GAP).items_start().accessible_label("Loading").child(block(POSTER, POSTER * 1.5, 16.)).child(text),
     )
 }
 
 fn people(details: &Details) -> View {
-    let parts = [("Réalisation", &details.directors), ("Distribution", &details.cast)];
+    let parts = [("Director", &details.directors), ("Cast", &details.cast)];
     let parts: Vec<View> = parts
         .into_iter()
         .filter(|(_, names)| !names.is_empty())
@@ -221,8 +221,8 @@ fn film_page(app: &App, item: &Rc<Item>, film: &Film) -> View {
         .w_full()
         .items_center()
         .justify_between()
-        .child(section_title("Regarder"))
-        .when(started.is_some(), |view| view.child(ghost("Depuis le début").on_click(restart)));
+        .child(section_title("Watch"))
+        .when(started.is_some(), |view| view.child(ghost("Start over").on_click(restart)));
     let rest = column()
         .pt(40.)
         .gap(12.)
@@ -243,9 +243,9 @@ fn screen_frame(
 ) -> View {
     let started = resume.filter(|resume| !resume.completed && resume.position > 0);
     let label = match (started, resume) {
-        (Some(resume), _) => format!("Reprendre à {}", timestamp(resume.position)),
-        (None, Some(resume)) if resume.completed => "Revoir".into(),
-        _ => "Lire".into(),
+        (Some(resume), _) => format!("Resume at {}", timestamp(resume.position)),
+        (None, Some(resume)) if resume.completed => "Watch again".into(),
+        _ => "Play".into(),
     };
     let left = started
         .map(|resume| (resume.position as f32 / resume.duration.max(1) as f32, resume.duration - resume.position));
@@ -298,7 +298,7 @@ fn screen_frame(
                     .child(text(label.clone()).text_size(14.).font_weight(500).text_color(rgb(white))),
             )
             .when_some(left, |view, (ratio, left)| {
-                let left = text(format!("{} restantes", duration(left.max(0)))).text_size(12.).text_color(rgb(white));
+                let left = text(format!("{} left", duration(left.max(0)))).text_size(12.).text_color(rgb(white));
                 view.child(
                     column().absolute().left(16.).bottom(14.).gap(8.).child(left).child(bar(ratio, size.0 - 32.)),
                 )
@@ -312,16 +312,16 @@ fn series_page(app: &App, item: &Rc<Item>, show: &Rc<Show>, offset: &Signal<f32>
     let mut facts: Vec<String> = details.release_date.get(..4).map(str::to_owned).into_iter().collect();
     let seasons = show.series.seasons.iter().filter(|season| season.number > 0).count();
     if seasons > 0 {
-        facts.push(counted(seasons as u64, "saison", "saisons"));
+        facts.push(counted(seasons as u64, "season", "seasons"));
     }
     let name: Rc<str> = non_empty(&details.name, &item.name).into();
     let next = show.next.as_ref().and_then(|(id, kind)| {
         let (season, episode) = show.series.episodes().find(|(_, episode)| episode.id == *id)?;
         let what = match kind {
-            NextKind::Resume => "Reprendre",
-            NextKind::Next => "Lire la suite",
-            NextKind::Start => "Lire",
-            NextKind::Rewatch => "Revoir",
+            NextKind::Resume => "Resume",
+            NextKind::Next => "Next episode",
+            NextKind::Start => "Play",
+            NextKind::Rewatch => "Watch again",
         };
         let place = format!("{} - E{:02}", season_name(season), episode.number);
         let target = Target::Episode { series_id: item.id.clone(), id: id.clone() };
@@ -336,7 +336,7 @@ fn series_page(app: &App, item: &Rc<Item>, show: &Rc<Show>, offset: &Signal<f32>
         .items_stretch()
         .child(people(details))
         .child(column().pt(48.).gap(48.).items_stretch().children(list))
-        .when(none, |view| view.child(muted("Le fournisseur ne donne aucun épisode pour cette série.", 14.)));
+        .when(none, |view| view.child(muted("No seasons available.", 14.)));
     layout(app, item, details, facts, next, rest)
 }
 
@@ -375,7 +375,7 @@ fn resume_button(what: &str, place: &str, resume: Option<Resume>) -> View {
 }
 
 fn season_name(season: &Season) -> String {
-    if season.number == 0 { "Hors saison".into() } else { format!("Saison {}", season.number) }
+    if season.number == 0 { "Specials".into() } else { format!("Season {}", season.number) }
 }
 
 /// A season: its title, then its episodes on two columns, only those in sight
@@ -392,7 +392,7 @@ fn season_part(
     let seen = |episode: &Episode| show.progress.get(&episode.id).is_some_and(|resume| resume.completed);
     let all = !season.episodes.is_empty() && season.episodes.iter().all(seen);
     let ids = season.episodes.iter().map(|episode| episode.id.clone()).collect();
-    let label = if all { "Marquer comme non vu" } else { "Marquer comme vu" };
+    let label = if all { "Mark as unwatched" } else { "Mark as watched" };
     let title = row()
         .w_full()
         .pb(12.)
@@ -405,13 +405,16 @@ fn season_part(
             row()
                 .gap(12.)
                 .items_center()
-                .child(muted(counted(season.episodes.len() as u64, "épisode", "épisodes"), 12.).font_weight(500))
+                .child(muted(counted(season.episodes.len() as u64, "episode", "episodes"), 12.).font_weight(500))
                 .when(!season.episodes.is_empty(), |view| {
                     view.child(ghost(label).h(24.).px(8.).on_click(mark(app, item, ids, !all)))
                 }),
         );
     if season.episodes.is_empty() {
-        return column().items_stretch().child(title).child(muted("Aucun épisode dans cette saison.", 14.).py(24.));
+        return column()
+            .items_stretch()
+            .child(title)
+            .child(muted("No episodes available for this season.", 14.).py(24.));
     }
     // Every line of a season is as tall as its fullest.
     let any = |test: &dyn Fn(&Episode) -> bool| season.episodes.iter().any(test);
@@ -464,16 +467,16 @@ fn episode_cell(app: &App, item: &Rc<Item>, show: &Show, season: &Season, episod
     let target = Target::Episode { series_id: item.id.clone(), id: episode.id.clone() };
     let play = with!([app, item] move || app.play(item.source_id, &title, target.clone()));
     let heading = match episode.title.trim() {
-        "" => format!("Épisode {}", episode.number),
+        "" => format!("Episode {}", episode.number),
         title => title.to_owned(),
     };
     let times = [
         (episode.duration > 0).then(|| duration(episode.duration)),
-        started.map(|resume| format!("arrêté à {}", timestamp(resume.position))),
+        started.map(|resume| format!("stopped at {}", timestamp(resume.position))),
     ];
     let times = times.into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let ratio = started.filter(|r| r.duration > 0).map(|r| r.position as f32 / r.duration as f32);
-    let label = if watched { "Marquer comme non vu" } else { "Marquer comme vu" };
+    let label = if watched { "Mark as unwatched" } else { "Mark as watched" };
     let check = icon_plain(Icon::Check, 16.).text_color(if watched { rgb(PRIMARY) } else { fade(MUTED, 0.4) });
     let check = plain(label).size(32., 32.).shrink_0().rounded(6.).items_center().justify_center().child(check);
     let check = tinted(check, fade(RAISED, 0.), fade(RAISED, 0.5))
@@ -507,7 +510,7 @@ fn episode_cell(app: &App, item: &Rc<Item>, show: &Show, season: &Season, episod
         .items_start()
         .cursor(Cursor::Pointer)
         .role(zgx::semantics::Role::Button)
-        .accessible_label(format!("Lire {heading}"))
+        .accessible_label(format!("Play {heading}"))
         .child(number.letter_spacing(0.6).text_color(fade(MUTED, 0.7)))
         .child(words)
         .child(check);

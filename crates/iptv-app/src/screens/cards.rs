@@ -17,9 +17,9 @@ pub const ZOOM: Duration = Duration::from_millis(300);
 
 pub fn kind_name(kind: Kind) -> &'static str {
     match kind {
-        Kind::Live => "Direct",
-        Kind::Movie => "Films",
-        Kind::Series => "Séries",
+        Kind::Live => "Channels",
+        Kind::Movie => "Movies",
+        Kind::Series => "Series",
     }
 }
 
@@ -204,7 +204,7 @@ fn channel_tile(app: &App, item: &Rc<Item>, width: f32) -> View {
         let heart = switch_or_none(
             with!([over] move || (over.get(), favorite())),
             with!([app] move |(over, on), _| {
-                let label = if on { "Retirer des favoris" } else { "Ajouter aux favoris" };
+                let label = if on { "Remove from Favorites" } else { "Add to Favorites" };
                 let symbol = if on { icon_filled(Icon::Heart, 14., PRIMARY) } else { icon(Icon::Heart, 14., MUTED) };
                 (over || on).then(|| {
                     plain(label)
@@ -328,7 +328,7 @@ pub fn waiting_grid(app: &App, kind: Kind) -> View {
             .child(block(grid.tile * 0.7, 14., 4.))
     };
     let rows = (0..3).map(|_| grid.row(app, (0..grid.columns).map(|_| tile()).collect()).px(40.));
-    pulsing(column().w_full().accessible_label("Chargement").children(rows.collect::<Vec<_>>()))
+    pulsing(column().w_full().accessible_label("Loading").children(rows.collect::<Vec<_>>()))
 }
 
 /// A few tiles laid out in the page, which scrolls.

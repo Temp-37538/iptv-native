@@ -21,7 +21,7 @@ use zgx::{
 pub fn title(kind: SourceType) -> &'static str {
     match kind {
         SourceType::Xtream => "Xtream Codes",
-        SourceType::M3u => "Adresse M3U",
+        SourceType::M3u => "M3U URL",
     }
 }
 
@@ -42,14 +42,19 @@ fn choice(app: &App, cx: &mut Context) -> View {
             app,
             SourceType::Xtream,
             Icon::RadioTower,
-            "Avec l'adresse du serveur, l'identifiant et le mot de passe donnés par votre fournisseur.",
+            "Connect using Xtream Codes API credentials with server URL, username and password",
         ))
-        .child(card(app, SourceType::M3u, Icon::File, "Avec le lien d'une playlist M3U donné par votre fournisseur."));
+        .child(card(
+            app,
+            SourceType::M3u,
+            Icon::File,
+            "Import your playlist from an M3U URL link provided by your IPTV service",
+        ));
     let content = column()
         .items_center()
-        .child(page_title("Ajouter une source").text_align(TextAlign::Center))
+        .child(page_title("Add playlist").text_align(TextAlign::Center))
         .child(
-            muted("Choisissez comment ajouter votre abonnement IPTV.", 16.)
+            muted("Choose how you want to add your IPTV playlist to get started", 16.)
                 .text_align(TextAlign::Center)
                 .pt(8.)
                 .pb(32.),
@@ -145,8 +150,8 @@ fn form(app: &App, kind: SourceType, cx: &mut Context) -> View {
         };
         if missing {
             error.set(Some(match kind {
-                SourceType::Xtream => "Remplissez l'identifiant, le mot de passe et l'adresse du serveur.".into(),
-                SourceType::M3u => "Remplissez l'adresse de la playlist.".into(),
+                SourceType::Xtream => "Fill in the username, the password and the server URL.".into(),
+                SourceType::M3u => "M3U URL is required.".into(),
             }));
             return;
         }
@@ -171,49 +176,44 @@ fn form(app: &App, kind: SourceType, cx: &mut Context) -> View {
 
     let about = match kind {
         SourceType::Xtream => {
-            "Connectez-vous avec l'adresse du serveur, l'identifiant et le mot de passe donnés par votre fournisseur. Ils sont gardés dans le coffre de Windows."
+            "Connect with the server URL, username and password from your IPTV provider. They are kept in the Windows Credential Manager."
         }
         SourceType::M3u => {
-            "Chaînes, films et séries d'un lien M3U, sans identifiant ni mot de passe. L'adresse est gardée dans le coffre de Windows."
+            "Import live TV, movies, and series from an M3U link. Xtream username and password are not required. The URL is kept in the Windows Credential Manager."
         }
     };
     let fields = column().w_full().gap(20.).items_stretch();
     let fields = match kind {
         SourceType::Xtream => {
             let username =
-                icon_field(Icon::User, "Identifiant", "Votre identifiant", typed.username, |f| focused(f, cx));
+                icon_field(Icon::User, "Username", "Enter your username", typed.username, |f| focused(f, cx));
             fields
-                .child(labelled("Identifiant", username))
+                .child(labelled("Username", username))
+                .child(labelled("Password", icon_field(Icon::Lock, "Password", "", typed.password, |f| f.secure(true))))
                 .child(labelled(
-                    "Mot de passe",
-                    icon_field(Icon::Lock, "Mot de passe", "", typed.password, |f| f.secure(true)),
-                ))
-                .child(labelled(
-                    "Adresse du serveur",
-                    icon_field(Icon::Globe, "Adresse du serveur", "http://exemple.com:8080", typed.server, |f| f),
+                    "Server URL",
+                    icon_field(Icon::Globe, "Server URL", "http://example.com:8080", typed.server, |f| f),
                 ))
         }
         SourceType::M3u => {
             let address =
-                icon_field(Icon::Link, "Adresse M3U", "http://exemple.com/playlist.m3u", typed.address, |f| {
-                    focused(f, cx)
-                });
-            fields.child(labelled("Adresse M3U", address))
+                icon_field(Icon::Link, "M3U URL", "http://example.com/playlist.m3u", typed.address, |f| focused(f, cx));
+            fields.child(labelled("M3U URL", address))
         }
     };
-    let name = labelled("Nom", icon_field(Icon::List, "Nom", "Ma playlist", typed.name, |f| f))
-        .child(muted("Facultatif. Sans nom, celui du serveur est utilisé.", 14.).text_wrap(true));
-    let back = plain("Ajouter une source")
+    let name = labelled("Playlist name", icon_field(Icon::List, "Playlist name", "My Playlist", typed.name, |f| f))
+        .child(muted("Optional. If you leave it blank, the host name is used.", 14.).text_wrap(true));
+    let back = plain("Add playlist")
         .gap(6.)
         .items_center()
         .text_color(rgb(MUTED))
         .hover(|s| s.text_color(rgb(TEXT)))
         .child(icon_plain(Icon::ArrowLeft, 14.))
-        .child(text("Ajouter une source").text_size(14.).font_weight(500))
+        .child(text("Add playlist").text_size(14.).font_weight(500))
         .on_click(with!([app] move || app.go(Route::AddSource(None))));
     let on_key = on_enter(submit.clone());
     let send = switch(with!([busy] move || busy.get()), move |busy, _| {
-        primary(None, if busy { "Vérification..." } else { "Ajouter la source" })
+        primary(None, if busy { "Checking..." } else { "Add playlist" })
             .w_full()
             .h(48.)
             .rounded(6.)

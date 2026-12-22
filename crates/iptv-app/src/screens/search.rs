@@ -57,7 +57,7 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
     let about = with!([app] move || {
         let id = app.source.get();
         let name = app.sources.with(|all| all.iter().find(|s| Some(s.id) == id).map(|s| s.name.clone()));
-        name.map_or_else(String::new, |name| format!("Chaînes, films et séries de {name}."))
+        name.map_or_else(String::new, |name| format!("Search channels, movies, and series from {name}."))
     });
     let choice = |kind: Option<Kind>, label: &'static str| {
         pill(label, with!([app] move || app.query_kind.get() == kind)).on_click(with!([app] move || {
@@ -77,15 +77,15 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
                 .pb(24.)
                 .gap(24.)
                 .items_stretch()
-                .child(page_header("Recherche", text_signal(about)))
+                .child(page_header("Search", text_signal(about)))
                 .child(field_with_focus(app, cx))
                 .child(
                     row()
                         .gap(8.)
-                        .child(choice(None, "Tout"))
-                        .child(choice(Some(Kind::Live), "Chaînes"))
-                        .child(choice(Some(Kind::Movie), "Films"))
-                        .child(choice(Some(Kind::Series), "Séries")),
+                        .child(choice(None, "All"))
+                        .child(choice(Some(Kind::Live), "Channels"))
+                        .child(choice(Some(Kind::Movie), "Movies"))
+                        .child(choice(Some(Kind::Series), "Series")),
                 ),
         )
         .child(page(app.search_offset.clone(), results))
@@ -105,8 +105,8 @@ fn field_with_focus(app: &App, cx: &mut Context) -> View {
         .border_color(rgb(BORDER))
         .child(icon(Icon::Search, 16., MUTED))
         .child(
-            text_input("Recherche", app.query.clone())
-                .placeholder("Chercher dans toute la source")
+            text_input("Search", app.query.clone())
+                .placeholder("Search the entire playlist...")
                 .placeholder_color(fade(MUTED, 0.7))
                 .select_on_focus(true)
                 .apply(bare_field)
@@ -117,17 +117,17 @@ fn field_with_focus(app: &App, cx: &mut Context) -> View {
 
 fn results(app: &App, found: &[Vec<Item>], wanted: &str) -> View {
     if wanted.trim().is_empty() {
-        return empty(Icon::Search, "Que cherchez-vous ?", "Un titre, même incomplet ou sans accents.");
+        return empty(Icon::Search, "Start typing to search", "Part of a title is enough, with or without accents.");
     }
     if found.iter().all(Vec::is_empty) {
-        return empty(Icon::Search, "Aucun résultat", "Essayez avec moins de mots, ou un autre type de contenu.");
+        return empty(Icon::Search, "No results", "Try another search term or content type.");
     }
     let parts = KINDS.iter().zip(found).filter(|(_, items)| !items.is_empty()).map(|(kind, items)| {
         let more = if items.len() as u64 == LIMIT { "+" } else { "" };
         let title = row()
             .gap(8.)
             .items_center()
-            .child(text(plural(*kind)).text_size(18.).font_weight(600).letter_spacing(-0.45).heading(2))
+            .child(text(kind_name(*kind)).text_size(18.).font_weight(600).letter_spacing(-0.45).heading(2))
             .child(muted(format!("({}{more})", items.len()), 14.));
         let items: Vec<Rc<Item>> = items.iter().cloned().map(Rc::new).collect();
         let lines = items.chunks(2).map(|pair| {
@@ -142,10 +142,6 @@ fn results(app: &App, found: &[Vec<Item>], wanted: &str) -> View {
         column().w_full().gap(12.).items_stretch().child(title).child(lines)
     });
     column().w_full().gap(32.).items_stretch().children(parts.collect::<Vec<_>>())
-}
-
-fn plural(kind: Kind) -> &'static str {
-    if kind == Kind::Live { "Chaînes" } else { kind_name(kind) }
 }
 
 /// A title found: its image and its name.

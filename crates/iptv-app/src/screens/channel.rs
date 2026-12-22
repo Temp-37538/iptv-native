@@ -104,7 +104,7 @@ fn share_buttons(app: &App, (source, _, id): &Key, cx: &mut Context) -> View {
     let copied = cx.state(false);
     let copy = link(Rc::new(with!([platform, copied] move |app: &App, link: &str| {
         if !platform.0.set_clipboard_text(link.to_owned()) {
-            return app.warn("Action impossible", "Le lien n'a pas pu être copié.".into());
+            return app.warn("Something went wrong", "Could not copy the stream link.".into());
         }
         copied.set(true);
         app.tasks.spawn(with!([copied] async move {
@@ -114,20 +114,20 @@ fn share_buttons(app: &App, (source, _, id): &Key, cx: &mut Context) -> View {
     })));
     let open = link(Rc::new(move |app: &App, link: &str| {
         if !platform.0.open_url(link) {
-            app.warn("Action impossible", "Aucun programme n'a pu ouvrir cette chaîne.".into());
+            app.warn("Something went wrong", "No program could open this channel.".into());
         }
     }));
     let copy = switch(
         move || copied.get(),
         move |copied, _| {
             let (symbol, label) = match copied {
-                true => (Icon::ClipboardCheck, "Copié"),
-                false => (Icon::Clipboard, "Copier le lien pour un autre lecteur"),
+                true => (Icon::ClipboardCheck, "Copied"),
+                false => (Icon::Clipboard, "Copy link to read in another player"),
             };
             small(label).child(icon_plain(symbol, 16.)).on_click(copy.clone()).tooltip(label)
         },
     );
-    let label = "Ouvrir dans un autre lecteur";
+    let label = "Read the content in another player";
     row()
         .gap(8.)
         .child(copy)
@@ -152,7 +152,7 @@ fn title(app: &App, item: &Rc<Item>) -> View {
     let logo = picture(app, item.image.as_deref(), ObjectFit::Contain, (56., 56.), 0., || {
         row().items_center().justify_center().child(icon(Icon::Radio, 24., FAINT))
     });
-    let number = item.number.filter(|number| *number > 0).map(|number| format!("Chaîne {number}"));
+    let number = item.number.filter(|number| *number > 0).map(|number| format!("Channel {number}"));
     row().w_full().gap(16.).items_center().child(logo).child(
         column()
             .flex_grow(1.)
@@ -192,8 +192,8 @@ fn zap(app: &App, channels: &Channels, way: Way) {
 fn switcher(app: &App, channels: &Channels, cx: &mut Context) -> View {
     let step = |way: Way| {
         let (label, hint) = match way {
-            Way::Previous => ("Précédente", "Chaîne précédente (P)"),
-            Way::Next => ("Suivante", "Chaîne suivante (N)"),
+            Way::Previous => ("Previous", "Previous channel (P)"),
+            Way::Next => ("Next", "Next channel (N)"),
         };
         let arrow = |symbol: Icon| icon_plain(symbol, 16.);
         let button = plain(hint)
@@ -215,7 +215,7 @@ fn switcher(app: &App, channels: &Channels, cx: &mut Context) -> View {
     };
     let count = text_signal(with!([app, channels] move || {
         channels.with(|channels| {
-            place(&app, channels).map_or(String::new(), |at| format!("{} sur {}", at + 1, channels.len()))
+            place(&app, channels).map_or(String::new(), |at| format!("{} of {}", at + 1, channels.len()))
         })
     }));
     let count = count.text_size(12.).text_color(rgb(MUTED)).font_features(FontFeatures::new([(*b"tnum", 1)]));
@@ -282,7 +282,7 @@ fn line(app: &App, item: Rc<Item>) -> View {
         let name = text(item.name.clone()).text_size(14.).line_height(18.).truncate();
         let names = column().flex_grow(1.).flex_basis(0.).min_w(0.).items_stretch();
         let names = match playing {
-            true => names.child(name.font_weight(600)).child(muted("En lecture", 12.).line_height(15.)),
+            true => names.child(name.font_weight(600)).child(muted("Now playing", 12.).line_height(15.)),
             false => names.child(name),
         };
         plain(item.name.clone())

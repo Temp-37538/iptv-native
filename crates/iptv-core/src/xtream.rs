@@ -379,7 +379,7 @@ fn parse_episode(episode: &Value, secrets: &[&str]) -> Option<Episode> {
     Some(Episode {
         id,
         number,
-        title: if title.is_empty() { format!("Épisode {number}") } else { title },
+        title: if title.is_empty() { format!("Episode {number}") } else { title },
         plot: first_text(info, &["plot", "overview"]),
         image: safe_image(&first_text(info, &["movie_image", "cover_big"]), secrets),
         duration: duration(info),
@@ -433,7 +433,7 @@ fn parse_series(answer: &Value, id: &str, secrets: &[&str]) -> Option<Series> {
 }
 
 pub(crate) fn season_name(number: i64) -> String {
-    if number == 0 { "Épisodes spéciaux".into() } else { format!("Saison {number}") }
+    if number == 0 { "Specials".into() } else { format!("Season {number}") }
 }
 
 fn parse_guide(answer: &Value) -> Vec<Programme> {
@@ -559,10 +559,10 @@ mod tests {
         )
         .unwrap();
         let seasons: Vec<_> = series.seasons.iter().map(|s| (s.number, s.name.as_str(), s.episodes.len())).collect();
-        assert_eq!(seasons, [(1, "One", 2), (2, "Saison 2", 1), (0, "Épisodes spéciaux", 1)]);
+        assert_eq!(seasons, [(1, "One", 2), (2, "Season 2", 1), (0, "Specials", 1)]);
         let order: Vec<_> = series.episodes().map(|(_, episode)| episode.id.as_str()).collect();
         assert_eq!(order, ["11", "12", "21", "1"]);
-        assert_eq!(series.seasons[0].episodes[0].title, "Épisode 1");
+        assert_eq!(series.seasons[0].episodes[0].title, "Episode 1");
     }
 
     #[test]
