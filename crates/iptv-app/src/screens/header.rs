@@ -32,6 +32,7 @@ fn crumbs(route: &Route, source: Option<String>) -> Vec<Crumb> {
     let ((label, section), of_source, title) = match route {
         Route::Home => return vec![home],
         Route::Browse(kind) => (part(*kind), true, None),
+        Route::Category { kind, name, .. } => (part(*kind), true, Some(crumb(name, route))),
         Route::Title(item) => (part(item.kind), true, Some(crumb(&item.name, route))),
         Route::Search => (("Recherche", Route::Search), true, None),
         // These two list every source.
@@ -186,6 +187,12 @@ mod tests {
         assert_eq!(labels(Route::Search), ["Accueil", "Recherche", "Ma TV"]);
         assert_eq!(labels(Route::Favorites), ["Accueil", "Favoris"]);
         assert_eq!(labels(Route::Settings), ["Accueil", "Réglages"]);
+    }
+
+    #[test]
+    fn a_category_comes_after_its_part() {
+        let route = Route::Category { kind: Kind::Series, id: "4".into(), name: "Drames".into() };
+        assert_eq!(labels(route), ["Accueil", "Séries", "Ma TV", "Drames"]);
     }
 
     #[test]

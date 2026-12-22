@@ -43,11 +43,12 @@ macro_rules! icons {
 }
 
 icons! {
-    Alert = "circle-alert", Bookmark = "bookmark", ChevronLeft = "chevron-left", ChevronRight = "chevron-right",
-    ChevronsUpDown = "chevrons-up-down", Done = "circle-check", Ellipsis = "ellipsis", EyeOff = "eye-off", Film = "film",
-    Heart = "heart", History = "history", Home = "house", List = "list-video", Movies = "clapperboard",
-    Panel = "panel-left", Pencil = "pencil", Pin = "pin", Play = "play", Plus = "plus", Refresh = "refresh-cw",
-    Search = "search", Series = "library", Settings = "settings", Star = "star", Trash = "trash", Tv = "tv", X = "x",
+    Alert = "circle-alert", Bookmark = "bookmark", Check = "check", ChevronDown = "chevron-down",
+    ChevronLeft = "chevron-left", ChevronRight = "chevron-right", ChevronsUpDown = "chevrons-up-down",
+    Done = "circle-check", Ellipsis = "ellipsis", EyeOff = "eye-off", Film = "film", Heart = "heart",
+    History = "history", Home = "house", List = "list-video", Movies = "clapperboard", Panel = "panel-left",
+    Pencil = "pencil", Pin = "pin", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
+    Series = "library", Settings = "settings", Star = "star", Trash = "trash", Tv = "tv", X = "x",
 }
 
 fn drawing(icon: Icon, filled: bool) -> Arc<SvgData> {

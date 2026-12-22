@@ -1,5 +1,5 @@
 //! One field for the whole catalogue.
-use super::cards::{channel, kind_name, open, poster_rows};
+use super::cards::{channel, kind_name, open, tile_rows};
 use crate::{
     app::{App, Peek},
     ui::*,
@@ -122,13 +122,13 @@ fn results(app: &App, found: &[Vec<Item>], wanted: &str) -> View {
         let items: Vec<Rc<Item>> = items.iter().cloned().map(Rc::new).collect();
         column().w_full().gap(16.).items_stretch().child(title).child(match kind {
             Kind::Live => channels(app, &items),
-            _ => poster_rows(app, items.into_iter().map(|item| (item, true)).collect::<Vec<_>>()),
+            _ => tile_rows(app, *kind, items.into_iter().map(|item| (item, true)).collect::<Vec<_>>()),
         })
     });
     column().w_full().gap(32.).items_stretch().children(parts.collect::<Vec<_>>())
 }
 
-pub fn channels(app: &App, items: &[Rc<Item>]) -> View {
+fn channels(app: &App, items: &[Rc<Item>]) -> View {
     column().w_full().items_stretch().children(
         items
             .iter()

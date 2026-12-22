@@ -38,7 +38,14 @@ pub type Key = (i64, Kind, String);
 #[derive(Debug, Clone, PartialEq)]
 pub enum Route {
     Home,
+    /// The categories of a part of the catalogue.
     Browse(Kind),
+    /// The titles of one category.
+    Category {
+        kind: Kind,
+        id: String,
+        name: String,
+    },
     Title(Rc<Item>),
     Search,
     Favorites,
@@ -79,13 +86,15 @@ impl<T> PartialEq for Load<T> {
 #[derive(Clone)]
 pub struct Shelf {
     pub kind: Kind,
-    /// `None` for the whole part.
+    /// The one its titles are from, `None` until one is opened.
     pub category: Signal<Option<String>>,
     pub sort: Signal<Sort>,
     pub items: Signal<Vec<Rc<Item>>>,
     pub offset: Signal<f32>,
     pub categories_offset: Signal<f32>,
+    /// Typed above the categories, and above the titles of one.
     pub filter: Signal<String>,
+    pub search: Signal<String>,
     pub loaded: Signal<bool>,
     pub error: Signal<Option<String>>,
     complete: Rc<Cell<bool>>,
@@ -136,7 +145,6 @@ pub struct Shared {
     pub version: Signal<u64>,
 
     shelves: [Shelf; 3],
-    pub channel: Signal<Option<Rc<Item>>>,
     pub query: Signal<String>,
     pub query_kind: Signal<Option<Kind>>,
     pub search_offset: Signal<f32>,
@@ -176,6 +184,7 @@ impl App {
             offset: r.signal(0.),
             categories_offset: r.signal(0.),
             filter: r.signal(String::new()),
+            search: r.signal(String::new()),
             loaded: r.signal(false),
             error: r.signal(None),
             complete: Rc::default(),
@@ -198,7 +207,6 @@ impl App {
             watch_later: r.signal(HashSet::new()),
             version: r.signal(0),
             shelves: [shelf(Kind::Live), shelf(Kind::Movie), shelf(Kind::Series)],
-            channel: r.signal(None),
             query: r.signal(String::new()),
             query_kind: r.signal(None),
             search_offset: r.signal(0.),
@@ -364,13 +372,18 @@ impl App {
     fn use_source(&self, id: Option<i64>) {
         self.history.borrow_mut().clear();
         self.can_go_back.set(false);
-        self.channel.set(None);
         for shelf in &self.shelves {
             shelf.category.set(None);
             shelf.categories_offset.set(0.);
         }
-        if matches!(self.route.get_untracked(), Route::Title(_)) {
-            self.route.set(Route::Home);
+        match self.route.get_untracked() {
+            Route::Title(_) => {
+                self.route.set(Route::Home);
+            }
+            Route::Category { kind, .. } => {
+                self.route.set(Route::Browse(kind));
+            }
+            _ => {}
         }
         self.source.set(id);
         self.reload();
@@ -455,8 +468,9 @@ impl App {
 
     // ------------------------------------------------------------- shelves --
 
-    pub fn choose_category(&self, shelf: &Shelf, category: Option<String>) {
-        if shelf.category.set(category) {
+    pub fn choose_category(&self, shelf: &Shelf, id: &str) {
+        if shelf.category.set(Some(id.to_owned())) {
+            shelf.search.set(String::new());
             self.reload_shelf(shelf);
         }
     }
@@ -476,7 +490,7 @@ impl App {
         shelf.items.set(Vec::new());
         shelf.offset.set(0.);
         // Read when it is shown, and now if it is.
-        if self.route.get_untracked() == Route::Browse(shelf.kind) {
+        if matches!(self.route.get_untracked(), Route::Category { kind, .. } if kind == shelf.kind) {
             self.more(shelf);
         }
     }
