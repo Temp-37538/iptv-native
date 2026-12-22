@@ -61,7 +61,7 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
 fn rail(app: &App, list: Rc<Vec<Continue>>, offset: Signal<f32>) -> View {
     let step = with!([offset] move |by: f32| with!([offset] move || { offset.update(|at| *at = (*at + by).max(0.)); }));
     let wide = list.len() as f32 * (CARD_SIZE.0 + 16.);
-    let arrows = with!([app] move || app.viewport.get().0 - super::shell::SIDEBAR_WIDTH < wide);
+    let arrows = with!([app] move || super::shell::main_width(&app) < wide);
     let cards: Vec<View> = list.iter().map(|entry| card(app, entry)).collect();
     column()
         .gap(16.)

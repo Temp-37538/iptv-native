@@ -62,7 +62,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 theme(cx.ui.theme());
                 let app = engine.clone().and_then(|engine| {
                     let images = media::Images::new(folder.join("images")).map_err(|error| error.to_string())?;
-                    App::new(engine, images, cx.ui.runtime.clone(), cx.tasks.clone(), cx.viewport.clone())
+                    let (viewport, controls) = (cx.viewport.clone(), cx.window_info.controls.clone());
+                    App::new(engine, images, cx.ui.runtime.clone(), cx.tasks.clone(), viewport, controls)
                 });
                 match app {
                     Ok(app) => {

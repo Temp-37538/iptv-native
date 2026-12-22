@@ -42,6 +42,7 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
         .w_full()
         .h_full()
         .px(24.)
+        .pt(24.)
         .gap(28.)
         .items_stretch()
         // A narrow window keeps the channels rather than the categories.

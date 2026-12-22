@@ -1,7 +1,7 @@
 //! Films and series: the categories on the left, the posters on the right.
 use super::{
     cards::{kind_icon, kind_name, poster_grid},
-    shell::{MARGINS, SIDEBAR_WIDTH},
+    shell::{MARGINS, main_width},
 };
 use crate::{
     app::{App, Peek, Shelf},
@@ -22,7 +22,7 @@ const CATEGORY_ROW: f32 = 38.;
 pub fn screen(app: &App, kind: Kind, cx: &mut Context) -> View {
     let shelf = app.shelf(kind);
     app.more(&shelf);
-    let width = with!([app] move || app.viewport.get().0 - SIDEBAR_WIDTH - CATEGORIES_WIDTH - MARGINS - 28.);
+    let width = with!([app] move || main_width(&app) - CATEGORIES_WIDTH - MARGINS - 28.);
     let grid = switch(
         with!([shelf] move || (shelf.loaded.get(), shelf.error.get(), shelf.items.with(Vec::is_empty))),
         with!([app, shelf] move |(loaded, error, none), _| match (loaded, error, none) {
@@ -40,7 +40,7 @@ pub fn screen(app: &App, kind: Kind, cx: &mut Context) -> View {
     .w_full()
     .flex_grow(1.)
     .flex_basis(0.);
-    row().w_full().h_full().pl(24.).pr(24.).gap(28.).items_stretch().child(categories(app, &shelf, cx)).child(
+    row().w_full().h_full().px(24.).pt(24.).gap(28.).items_stretch().child(categories(app, &shelf, cx)).child(
         column()
             .flex_grow(1.)
             .flex_basis(0.)

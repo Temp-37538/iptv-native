@@ -63,8 +63,8 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
         .items_stretch()
         .child(
             column()
-                .px(36.)
-                .pt(8.)
+                .px(40.)
+                .pt(24.)
                 .pb(20.)
                 .gap(16.)
                 .items_stretch()

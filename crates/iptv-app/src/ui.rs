@@ -13,6 +13,9 @@ use zgx::{
 
 pub const BACKGROUND: u32 = 0x070303;
 pub const SIDEBAR: u32 = 0x0d0705;
+/// The link of the page shown, in the sidebar.
+pub const SIDEBAR_ACCENT: u32 = 0xda8757;
+pub const ON_SIDEBAR_ACCENT: u32 = 0x0e0706;
 pub const CARD: u32 = 0x140c0b;
 pub const RAISED: u32 = 0x201715;
 pub const RAISED_MORE: u32 = 0x2b201d;
@@ -40,11 +43,11 @@ macro_rules! icons {
 }
 
 icons! {
-    Alert = "circle-alert", Bookmark = "bookmark", Check = "check", ChevronLeft = "chevron-left",
-    ChevronDown = "chevron-down", ChevronRight = "chevron-right", Done = "circle-check", EyeOff = "eye-off",
-    Film = "film", Heart = "heart", Home = "house", List = "list-video", Movies = "clapperboard",
-    Pencil = "pencil", Pin = "pin", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
-    Series = "library", Settings = "settings", Star = "star", Trash = "trash", Tv = "tv", X = "x",
+    Alert = "circle-alert", Bookmark = "bookmark", ChevronLeft = "chevron-left", ChevronRight = "chevron-right",
+    ChevronsUpDown = "chevrons-up-down", Done = "circle-check", Ellipsis = "ellipsis", EyeOff = "eye-off", Film = "film",
+    Heart = "heart", History = "history", Home = "house", List = "list-video", Movies = "clapperboard",
+    Panel = "panel-left", Pencil = "pencil", Pin = "pin", Play = "play", Plus = "plus", Refresh = "refresh-cw",
+    Search = "search", Series = "library", Settings = "settings", Star = "star", Trash = "trash", Tv = "tv", X = "x",
 }
 
 fn drawing(icon: Icon, filled: bool) -> Arc<SvgData> {
@@ -63,6 +66,11 @@ fn drawing(icon: Icon, filled: bool) -> Arc<SvgData> {
 
 pub fn icon(icon: Icon, size: f32, color: u32) -> View {
     svg("", drawing(icon, false)).size(size, size).shrink_0().text_color(rgb(color))
+}
+
+/// An icon in the colour of the text around it.
+pub fn icon_plain(icon: Icon, size: f32) -> View {
+    svg("", drawing(icon, false)).size(size, size).shrink_0()
 }
 
 pub fn icon_filled(icon: Icon, size: f32, color: u32) -> View {
@@ -354,7 +362,7 @@ pub fn page(offset: Signal<f32>, content: View) -> View {
         .w_full()
         .flex_grow(1.)
         .flex_basis(0.)
-        .child(content.w_full().px(36.).pt(8.).pb(48.))
+        .child(content.w_full().px(40.).pt(24.).pb(48.))
 }
 
 #[cfg(test)]

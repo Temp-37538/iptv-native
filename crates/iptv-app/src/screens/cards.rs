@@ -1,5 +1,5 @@
 //! Posters, channels, and the grids they fill.
-use super::shell::{MARGINS, SIDEBAR_WIDTH};
+use super::shell::{MARGINS, main_width};
 use crate::{
     app::{App, Peek, Route, key},
     media::picture,
@@ -188,7 +188,7 @@ pub fn poster_grid(
 /// A few posters laid out in the page, which scrolls.
 pub fn poster_rows(app: &App, items: Vec<(Rc<Item>, bool)>) -> View {
     let app = app.clone();
-    let width = with!([app] move || app.viewport.get().0 - SIDEBAR_WIDTH - MARGINS);
+    let width = with!([app] move || main_width(&app) - MARGINS);
     switch(with!([width] move || columns(width())), move |columns, _| {
         let row_of = |items: &[(Rc<Item>, bool)]| {
             row()
