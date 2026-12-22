@@ -477,6 +477,17 @@ impl Store {
         Ok(query.query_row(params![source_id, kind.code(), id], |row| Ok((read_item(row)?, row.get(9)?))).optional()?)
     }
 
+    /// Its categories, in the provider's order.
+    pub fn categories_of(&self, source_id: i64, kind: Kind, id: &str) -> Result<Vec<String>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT c.id FROM item_categories l
+             JOIN categories c ON c.source_id = l.source_id AND c.kind = l.kind AND c.id = l.category_id
+             WHERE l.source_id = ?1 AND l.kind = ?2 AND l.item_id = ?3 ORDER BY c.position",
+        )?;
+        let rows = query.query_map(params![source_id, kind.code(), id], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn is_visible(&self, source_id: i64, kind: Kind, id: &str, veil: &Veil) -> Result<bool> {
         let sql = format!(
             "SELECT 1 FROM items i WHERE i.source_id = :source AND i.kind = :kind AND i.id = :id AND {}",

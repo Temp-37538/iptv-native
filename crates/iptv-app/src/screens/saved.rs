@@ -96,7 +96,9 @@ fn nothing(list: List) -> View {
         List::Favorites => {
             empty(Icon::Heart, "Aucun favori", "Le cœur d'un film, d'une série ou d'une chaîne l'ajoute ici.")
         }
-        List::WatchLater => empty(Icon::Clock, "Rien de prévu", "L'horloge d'un film ou d'une série l'ajoute ici."),
+        List::WatchLater => {
+            empty(Icon::Clock, "Rien de prévu", "L'horloge d'une chaîne, d'un film ou d'une série l'ajoute ici.")
+        }
     };
     column().w_full().h_full().justify_center().child(message)
 }

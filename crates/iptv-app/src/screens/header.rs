@@ -36,7 +36,7 @@ fn crumbs(route: &Route, source: Option<String>) -> Vec<Crumb> {
         Route::Source => return [home].into_iter().chain(source.map(|name| crumb(&name, route))).collect(),
         Route::Browse(kind) => (part(*kind), true, None),
         Route::Category { kind, name, .. } => (part(*kind), true, Some(crumb(name, route))),
-        Route::Title(item) => (part(item.kind), true, Some(crumb(&item.name, route))),
+        Route::Title(item) | Route::Channel { item, .. } => (part(item.kind), true, Some(crumb(&item.name, route))),
         Route::Search => (("Recherche", Route::Search), true, None),
         // These two list every source.
         Route::Favorites => (("Favoris", Route::Favorites), false, None),
@@ -48,14 +48,23 @@ fn crumbs(route: &Route, source: Option<String>) -> Vec<Crumb> {
         }
     };
     let source = source.filter(|_| of_source).map(|name| crumb(&name, &section));
-    [home, crumb(label, &section)].into_iter().chain(source).chain(title).collect()
+    let category = match route {
+        Route::Channel { category: Some((id, name)), .. } => {
+            Some(crumb(name, &Route::Category { kind: Kind::Live, id: id.clone(), name: name.clone() }))
+        }
+        _ => None,
+    };
+    [home, crumb(label, &section)].into_iter().chain(source).chain(category).chain(title).collect()
 }
 
 pub fn header(app: &App) -> View {
     let trail = with!([app] move || {
-        let route = app.route.get();
+        let mut route = app.route.get();
+        if let (Route::Channel { item, .. }, Some(now)) = (&mut route, app.channel.get()) {
+            *item = now;
+        }
         let id = match &route {
-            Route::Title(item) => Some(item.source_id),
+            Route::Title(item) | Route::Channel { item, .. } => Some(item.source_id),
             _ => app.source.get(),
         };
         let source = app.sources.with(|all| all.iter().find(|s| Some(s.id) == id).map(|s| s.name.clone()));
@@ -195,6 +204,20 @@ mod tests {
         crumbs(&route, Some("Ma TV".into())).into_iter().map(|crumb| crumb.label).collect()
     }
 
+    fn item(kind: Kind, name: &str) -> Item {
+        Item {
+            source_id: 1,
+            kind,
+            id: "1".into(),
+            name: name.into(),
+            image: None,
+            number: None,
+            added: None,
+            rating: None,
+            archive_days: 0,
+        }
+    }
+
     #[test]
     fn the_crumbs_lead_from_home_to_the_screen() {
         assert_eq!(labels(Route::Home), ["Accueil"]);
@@ -215,19 +238,15 @@ mod tests {
 
     #[test]
     fn a_title_comes_after_its_part() {
-        let item = Item {
-            source_id: 1,
-            kind: Kind::Movie,
-            id: "1".into(),
-            name: "Heat".into(),
-            image: None,
-            number: None,
-            added: None,
-            rating: None,
-            archive_days: 0,
-        };
-        let crumbs = crumbs(&Route::Title(Rc::new(item)), Some("Ma TV".into()));
+        let crumbs = crumbs(&Route::Title(Rc::new(item(Kind::Movie, "Heat"))), Some("Ma TV".into()));
         assert_eq!(crumbs.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Accueil", "Films", "Ma TV", "Heat"]);
         assert_eq!(crumbs[2].route, Route::Browse(Kind::Movie));
+    }
+
+    #[test]
+    fn a_channel_comes_after_its_category() {
+        let category = Some(("4".to_owned(), "Sport".to_owned()));
+        let route = Route::Channel { item: Rc::new(item(Kind::Live, "Une")), category };
+        assert_eq!(labels(route), ["Accueil", "Chaînes", "Ma TV", "Sport", "Une"]);
     }
 }

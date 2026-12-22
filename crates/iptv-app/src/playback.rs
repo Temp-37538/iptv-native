@@ -2,9 +2,12 @@
 //! player to show.
 use crate::{
     app::{App, Peek},
-    bridge,
+    bridge, native,
 };
-use iptv_core::{Target, playback::remember_subtitle};
+use iptv_core::{
+    Target,
+    playback::{TrackChoice, remember_track},
+};
 use iptv_player::{Entry, Notice, Output, Remote, Track};
 use std::{
     cell::{Cell, RefCell},
@@ -66,6 +69,8 @@ pub struct Playback {
     pub muted: Signal<bool>,
     pub fullscreen: Signal<bool>,
     window: WindowHandle,
+    /// Before the full screen, for the window to come back to it.
+    was_maximized: Cell<bool>,
     remote: RefCell<Arc<Remote>>,
     thread: RefCell<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
     /// What an earlier playback still says is dropped.
@@ -88,6 +93,7 @@ impl Playback {
             muted: r.signal(false),
             fullscreen: r.signal(false),
             window,
+            was_maximized: Cell::new(false),
             remote: RefCell::default(),
             thread: RefCell::default(),
             turn: Cell::new(0),
@@ -100,8 +106,19 @@ impl Playback {
     }
 
     pub fn set_fullscreen(&self, on: bool) {
-        if self.fullscreen.set(on) {
-            self.window.set_fullscreen(on);
+        if !self.fullscreen.set(on) {
+            return;
+        }
+        // A window left maximized keeps the taskbar's room in full screen.
+        if on {
+            self.was_maximized.set(native::is_maximized());
+            if self.was_maximized.get() {
+                self.window.set_maximized(false);
+            }
+        }
+        self.window.set_fullscreen(on);
+        if !on && self.was_maximized.take() {
+            self.window.set_maximized(true);
         }
     }
 
@@ -114,11 +131,6 @@ impl Playback {
         let muted = !self.muted.get_untracked();
         self.muted.set(muted);
         self.remote().set_muted(muted);
-    }
-
-    pub fn select_audio(&self, id: i64) {
-        self.remote().select_audio(id);
-        self.audio.update(|tracks| choose(tracks, Some(id)));
     }
 
     /// A new title: nothing is known of it yet.
@@ -140,10 +152,15 @@ impl Playback {
     }
 }
 
-fn choose(tracks: &mut [Track], id: Option<i64>) {
-    for track in tracks {
-        track.selected = Some(track.id) == id;
-    }
+/// Marks the track `id` as the one, and gives what to remember of it.
+fn choose(tracks: &Signal<Vec<Track>>, id: Option<i64>) -> Option<TrackChoice> {
+    tracks.update(|tracks| {
+        for track in tracks {
+            track.selected = Some(track.id) == id;
+        }
+    });
+    let chosen = tracks.with_untracked(|tracks| tracks.iter().find(|t| t.selected).map(iptv_player::language_track));
+    remember_track(chosen.as_ref())
 }
 
 impl App {
@@ -270,14 +287,15 @@ impl App {
         }
     }
 
+    pub fn select_audio(&self, id: i64) {
+        self.playback.remote().select_audio(id);
+        let choice = choose(&self.playback.audio, Some(id));
+        self.change_settings(move |settings| settings.audio = choice, false);
+    }
+
     pub fn select_subtitle(&self, id: Option<i64>) {
         self.playback.remote().select_subtitle(id);
-        self.playback.subtitles.update(|tracks| choose(tracks, id));
-        let chosen = self
-            .playback
-            .subtitles
-            .with_untracked(|tracks| tracks.iter().find(|track| track.selected).map(iptv_player::subtitle));
-        let choice = remember_subtitle(chosen.as_ref());
+        let choice = choose(&self.playback.subtitles, id);
         self.change_settings(move |settings| settings.subtitle = choice, false);
     }
 

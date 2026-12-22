@@ -1,6 +1,7 @@
 mod support;
 use iptv_core::{
     Engine, Error, Item, ItemQuery, Kind, Sort, SourceType, Target, Theme,
+    playback::TrackChoice,
     progress::NextKind,
     time::now_ms,
     vault::{MemoryVault, Vault},
@@ -200,6 +201,23 @@ fn search_stays_inside_a_category() {
 }
 
 #[test]
+fn a_channel_comes_with_those_of_its_category() {
+    let bench = bench();
+    let channel = |id: i64, categories: &[i64]| json!({"stream_id": id, "name": "C", "category_ids": categories});
+    let list = json!([channel(1, &[2]), channel(2, &[1, 2]), channel(3, &[1])]);
+    bench.provider.json("get_live_streams", list);
+    let (id, engine) = (bench.source(), &bench.engine);
+    let beside = |channel: &str, category| engine.channels_beside(id, channel, category).unwrap();
+    assert_eq!(ids(&beside("2", Some("2"))), ["1", "2"]);
+    assert_eq!(ids(&beside("2", None)), ["2", "3"], "its first category");
+    assert_eq!(ids(&beside("3", Some("2"))), ["2", "3"], "not in that one");
+    assert!(beside("9", None).is_empty());
+    engine.hide_category(id, Kind::Live, "1", true).unwrap();
+    assert_eq!(ids(&beside("2", None)), ["1", "2"]);
+    assert!(beside("3", None).is_empty());
+}
+
+#[test]
 fn a_saved_title_keeps_its_date() {
     let bench = bench();
     let (id, engine) = (bench.source(), &bench.engine);
@@ -249,6 +267,8 @@ fn addresses_are_built_for_the_player() {
     let address = |target: Target| bench.engine.address(id, &target).unwrap().reveal().to_owned();
     let base = &bench.provider.address;
     assert_eq!(address(Target::Live { id: "101".into() }), format!("{base}/live/alice/s3cret-pass/101.ts"));
+    let link = bench.engine.channel_link(id, "101").unwrap();
+    assert_eq!(link.reveal(), format!("{base}/live/alice/s3cret-pass/101.m3u8"));
     assert_eq!(address(Target::Movie { id: "201".into() }), format!("{base}/movie/alice/s3cret-pass/201.mkv"));
     // The list did not give this film's container: its page does.
     assert_eq!(address(Target::Movie { id: "203".into() }), format!("{base}/movie/alice/s3cret-pass/203.avi"));
@@ -358,9 +378,12 @@ fn settings_are_kept_between_runs() {
     assert_eq!(bench.engine.settings().unwrap().theme, Theme::Dark);
     bench.engine.update_settings(|settings| (settings.volume, settings.auto_next) = (250., false)).unwrap();
     bench.engine.update_settings(|settings| settings.theme = Theme::Light).unwrap();
+    let french = Some(TrackChoice { language: "fra".into(), title: None });
+    bench.engine.update_settings(|settings| settings.audio = french.clone()).unwrap();
     let again = Engine::open(&path, bench.vault.clone(), options()).unwrap();
     let settings = again.settings().unwrap();
     assert_eq!((settings.volume, settings.auto_next, settings.theme), (100., false, Theme::Light));
+    assert_eq!((settings.audio, settings.subtitle), (french, None));
 }
 
 #[test]

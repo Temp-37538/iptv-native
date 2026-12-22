@@ -36,10 +36,14 @@ pub fn placeholder(symbol: Icon, size: f32) -> impl Fn() -> View {
     move || row().bg(rgb(RAISED)).items_center().justify_center().child(icon(symbol, size, FAINT))
 }
 
-/// Opens a title's page, or plays a channel.
+/// Opens a title's page, or a channel's, which plays.
 pub fn open(app: &App, item: &Rc<Item>) {
     if item.kind == Kind::Live {
-        app.play(item.source_id, &item.name, iptv_core::Target::Live { id: item.id.clone() });
+        let category = app.route.with_untracked(|route| match route {
+            Route::Category { kind: Kind::Live, id, name } => Some((id.clone(), name.clone())),
+            _ => None,
+        });
+        app.go(Route::Channel { item: item.clone(), category });
     } else {
         app.go(Route::Title(item.clone()));
     }

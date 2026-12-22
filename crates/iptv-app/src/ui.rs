@@ -101,10 +101,11 @@ icons! {
     Alert = "circle-alert", ArrowLeft = "arrow-left", File = "file-text", Globe = "globe", Link = "link-2",
     Lock = "lock", RadioTower = "radio-tower", User = "user",
     Check = "check", ChevronDown = "chevron-down",
-    ChevronLeft = "chevron-left", Clock = "clock", ChevronRight = "chevron-right", ChevronsUpDown = "chevrons-up-down",
+    ChevronLeft = "chevron-left", ChevronRight = "chevron-right", ChevronsUpDown = "chevrons-up-down",
     Ellipsis = "ellipsis", EyeOff = "eye-off", Film = "film", Heart = "heart",
     History = "history", Home = "house", List = "list-video", Movies = "clapperboard", Panel = "panel-left",
-    Pencil = "pencil", Pin = "pin", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
+    Pencil = "pencil", Pin = "pin", Radio = "radio", Clipboard = "clipboard",
+    ClipboardCheck = "clipboard-check", Clock = "clock", ExternalLink = "external-link", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
     Audio = "audio-lines", Captions = "captions", Maximize = "maximize", Minimize = "minimize", Pause = "pause",
     Replay = "rotate-ccw", Volume = "volume-2", VolumeOff = "volume-x",
     Moon = "moon", Sun = "sun",
@@ -281,6 +282,11 @@ pub fn switch_mark(on: impl Fn() -> bool + 'static, width: f32, knob: f32, margi
             .reactive_style(move || Styles::new().bg(mix(rgb(off), rgb(PRIMARY), part.get())))
             .child(div().size(knob, knob).rounded(knob / 2.).bg(rgb(KNOB)).reactive_style(slide))
     })
+}
+
+/// The site's small square button, for what goes along a content.
+pub fn small(label: &str) -> View {
+    base(label).size(32., 32.).rounded(6.).hover(|s| s.bg(rgb(RAISED))).active(|s| s.bg(rgb(RAISED_MORE)))
 }
 
 /// A choice among a few, lit when it is the one.

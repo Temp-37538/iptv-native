@@ -1,6 +1,7 @@
 pub mod add_source;
 pub mod browse;
 pub mod cards;
+mod channel;
 pub mod form;
 pub mod header;
 pub mod home;

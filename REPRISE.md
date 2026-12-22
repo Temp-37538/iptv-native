@@ -43,7 +43,9 @@ Fait pour tous les écrans : barre latérale, accueil, page d'une source, catég
 
 Écarts voulus par le propriétaire : les réglages n'ont pas de cartes, le message d'une liste vide est au milieu de toute la page, et le guide (EPG) n'est plus affiché ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
 
-Le site a encore, et l'appli non : la bande-annonce, copier l'adresse d'un flux, ouvrir dans un autre lecteur.
+Une chaîne a sa page (`screens/channel.rs`) : lecteur et sélecteur virtualisé des chaînes de la catégorie.
+
+Le site a encore, et l'appli non : la bande-annonce et, pour un film ou un épisode, copier l'adresse du flux ou l'ouvrir dans un autre lecteur (fait pour une chaîne).
 
 Les couleurs de `ui.rs` ont deux valeurs, une par thème, prises dans `index.css`. Changer de thème redessine toute la fenêtre.
 
@@ -57,7 +59,7 @@ Les animations passent par `motion.rs` : zgx n'a pas de transitions en Rust. Tro
 
 Fait, d'après `desktop-player.tsx` et `shortcuts.ts` du site. À essayer sous Windows : fluidité, plein écran, écran qui reste allumé pendant la lecture.
 
-Différences avec le site : les boutons disparaissent sans fondu, et le curseur de la souris reste visible (zgx ne sait pas le cacher).
+Le curseur se cache avec les boutons sous Windows seulement (`native.rs`) : zgx ne sait pas le faire.
 
 ### 3. Nettoyer
 

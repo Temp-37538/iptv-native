@@ -1,6 +1,7 @@
 //! The window around the screens: what it holds and its keys.
 use super::{
-    add_source, browse, form, header::header, home, player, saved, search, settings, sidebar::sidebar, source, title,
+    add_source, browse, channel, form, header::header, home, player, saved, search, settings, sidebar::sidebar, source,
+    title,
 };
 use crate::{
     app::{App, Peek, Route},
@@ -28,16 +29,16 @@ pub fn main_width(app: &App) -> f32 {
 }
 
 pub fn shell(app: &App) -> View {
-    let watching = with!([app] move || app.playback.playing.with(Option::is_some));
+    let watching = with!([app] move || app.player_covers());
     // Heard by the document: a key counts even with nothing focused.
     let keys = with!([app] move |event: &InputEvent| {
         if app.editing.with_untracked(Option::is_some) || app.deleting.with_untracked(Option::is_some) {
             return;
         }
         // The player covers the screens and has its own shortcuts.
-        if app.playback.playing.with_untracked(Option::is_some) {
+        if app.runtime.untracked(|| app.player_covers()) {
             if matches!(event, InputEvent::PointerDown { button: MOUSE_BACK, .. }) {
-                app.close_player();
+                app.leave_player();
             }
             return;
         }
@@ -84,6 +85,7 @@ fn inside(app: &App) -> View {
                 Route::Browse(kind) => browse::screen(&app, kind, cx),
                 Route::Category { kind, id, name } => browse::category(&app, kind, id, name, cx),
                 Route::Title(item) => title::screen(&app, item, cx),
+                Route::Channel { item, category } => channel::screen(&app, item, category.map(|(id, _)| id), cx),
                 Route::Search => search::screen(&app, cx),
                 Route::Favorites => saved::screen(&app, true, cx),
                 Route::WatchLater => saved::screen(&app, false, cx),

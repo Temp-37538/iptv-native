@@ -26,16 +26,16 @@ pub fn neighbors<T>(channels: &[T], is_current: impl Fn(&T) -> bool) -> Option<(
     (count > 1).then(|| (&channels[(at + count - 1) % count], &channels[(at + 1) % count]))
 }
 
-/// The subtitles last chosen. Kept as `None` for "off".
+/// The audio or the subtitles last chosen, looked for in the next titles.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SubtitleChoice {
+pub struct TrackChoice {
     /// As `language` gives it.
     pub language: String,
     pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SubtitleTrack {
+pub struct LanguageTrack {
     pub id: i64,
     pub language: Option<String>,
     pub title: Option<String>,
@@ -79,15 +79,15 @@ pub fn language(code: &str) -> String {
 }
 
 /// What to remember of a chosen track. One without a language is not kept.
-pub fn remember_subtitle(track: Option<&SubtitleTrack>) -> Option<SubtitleChoice> {
+pub fn remember_track(track: Option<&LanguageTrack>) -> Option<TrackChoice> {
     let track = track?;
     let language = language(track.language.as_deref()?);
-    (!language.is_empty()).then(|| SubtitleChoice { language, title: track.title.clone() })
+    (!language.is_empty()).then(|| TrackChoice { language, title: track.title.clone() })
 }
 
 /// The track for a new title: the same language as last time, and the same
 /// name when there are several.
-pub fn choose_subtitle(tracks: &[SubtitleTrack], choice: Option<&SubtitleChoice>) -> Option<i64> {
+pub fn choose_track(tracks: &[LanguageTrack], choice: Option<&TrackChoice>) -> Option<i64> {
     let choice = choice?;
     let title = |title: Option<&str>| title.unwrap_or_default().trim().to_lowercase();
     let wanted = title(choice.title.as_deref());
@@ -144,21 +144,21 @@ mod tests {
 
     #[test]
     fn subtitles_follow_the_language_then_the_title() {
-        let track = |id, language: &str, title: &str| SubtitleTrack {
+        let track = |id, language: &str, title: &str| LanguageTrack {
             id,
             language: Some(language.into()),
             title: Some(title.into()),
         };
         let tracks = [track(1, "eng", "Full"), track(2, "fre", "Forced"), track(3, "fr-FR", "Full")];
         let choice = |language: &str, title: Option<&str>| {
-            Some(SubtitleChoice { language: language.into(), title: title.map(Into::into) })
+            Some(TrackChoice { language: language.into(), title: title.map(Into::into) })
         };
-        assert_eq!(choose_subtitle(&tracks, None), None);
-        assert_eq!(choose_subtitle(&tracks, choice("fra", Some(" full")).as_ref()), Some(3));
-        assert_eq!(choose_subtitle(&tracks, choice("fra", Some("SDH")).as_ref()), Some(2));
-        assert_eq!(choose_subtitle(&tracks, choice("spa", None).as_ref()), None);
-        assert_eq!(remember_subtitle(Some(&tracks[1])), choice("fra", Some("Forced")));
-        assert_eq!(remember_subtitle(Some(&SubtitleTrack { id: 4, language: None, title: None })), None);
+        assert_eq!(choose_track(&tracks, None), None);
+        assert_eq!(choose_track(&tracks, choice("fra", Some(" full")).as_ref()), Some(3));
+        assert_eq!(choose_track(&tracks, choice("fra", Some("SDH")).as_ref()), Some(2));
+        assert_eq!(choose_track(&tracks, choice("spa", None).as_ref()), None);
+        assert_eq!(remember_track(Some(&tracks[1])), choice("fra", Some("Forced")));
+        assert_eq!(remember_track(Some(&LanguageTrack { id: 4, language: None, title: None })), None);
     }
 
     #[test]
