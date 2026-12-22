@@ -1,0 +1,63 @@
+name: Tests video
+
+# Construit les deux tests video pour Windows, prets a lancer.
+on:
+  push:
+    paths: ["crates/**", "spikes/**", "Cargo.*", ".github/workflows/tests-video.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-video-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: test-1-zgx
+            folder: .
+            build: cargo build --release --locked -p test-video
+            program: target/release/test-video.exe
+          - name: test-1bis-gpui
+            folder: spikes/video-gpui
+            build: cargo build --release --locked
+            program: spikes/video-gpui/target/release/test-video-gpui.exe
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Runtime C statique : rien d'autre a installer.
+      RUSTFLAGS: -C target-feature=+crt-static
+      LIBMPV_URL: https://github.com/Temp-37538/moderniptvplayer/releases/download/libmpv-2026-11-03-46787be250/mpv-dev-lgpl-x86_64-20261103-git-46787be250.7z
+      LIBMPV_SHA256: ce2563d352aac81c2e6e9b2b63e846ec847f4bdabdec74fb14c5b29049c161d7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ matrix.folder }}
+      - name: Build
+        working-directory: ${{ matrix.folder }}
+        run: ${{ matrix.build }}
+      - name: Fetch libmpv and gather the files
+        run: |
+          set -euo pipefail
+          curl -fsSL -o mpv.7z "$LIBMPV_URL"
+          echo "$LIBMPV_SHA256  mpv.7z" | sha256sum -c -
+          mkdir -p out
+          7z e mpv.7z libmpv-2.dll -r -oout -y > /dev/null
+          cp "${{ matrix.program }}" spikes/media/test.mp4 out/
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14

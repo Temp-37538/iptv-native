@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["crates/mpv-engine", "spikes/commun", "spikes/video"]
+# GPUI a ses propres versions de wgpu et winit : les correctifs de zgx plus bas
+# ne doivent pas s'y appliquer.
+exclude = ["spikes/video-gpui"]
+
+[workspace.dependencies]
+zgx = { git = "https://github.com/zeronsh/zgx", rev = "09144063fa556483ee681b65a718fa723e00abaa" }
+zgx-desktop = { git = "https://github.com/zeronsh/zgx", rev = "09144063fa556483ee681b65a718fa723e00abaa" }
+
+# Correctifs de zgx sur ses propres dépendances (un [patch] ne se transmet pas
+# à l'appli qui l'utilise). Même révision que zgx.
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/zeronsh/zgx", rev = "09144063fa556483ee681b65a718fa723e00abaa" }
+winit = { git = "https://github.com/zeronsh/zgx", rev = "09144063fa556483ee681b65a718fa723e00abaa" }
+accesskit_macos = { git = "https://github.com/zeronsh/zgx", rev = "09144063fa556483ee681b65a718fa723e00abaa" }
+accesskit_windows = { git = "https://github.com/zeronsh/zgx", rev = "09144063fa556483ee681b65a718fa723e00abaa" }
+accesskit_unix = { git = "https://github.com/zeronsh/zgx", rev = "09144063fa556483ee681b65a718fa723e00abaa" }
+accesskit_atspi_common = { git = "https://github.com/zeronsh/zgx", rev = "09144063fa556483ee681b65a718fa723e00abaa" }
+accesskit_consumer = { git = "https://github.com/zeronsh/zgx", rev = "09144063fa556483ee681b65a718fa723e00abaa" }
+
+[profile.release]
+strip = "debuginfo"
