@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/iptv-cli", "crates/iptv-core", "crates/mpv-engine", "spikes/commun", "spikes/video"]
+members = ["crates/iptv-app", "crates/iptv-cli", "crates/iptv-core", "crates/iptv-player", "crates/mpv-engine", "spikes/commun", "spikes/video"]
 # GPUI a ses propres versions de wgpu et winit : les correctifs de zgx plus bas
 # ne doivent pas s'y appliquer.
 exclude = ["spikes/video-gpui"]

@@ -1,0 +1,10 @@
+[package]
+name = "iptv-player"
+version = "0.1.0"
+edition = "2024"
+description = "La lecture d'un titre dans la fenêtre de mpv : reprise, épisode suivant, chaîne qui coupe"
+publish = false
+
+[dependencies]
+iptv-core = { path = "../iptv-core" }
+mpv-engine = { path = "../mpv-engine" }

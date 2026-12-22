@@ -1,0 +1,317 @@
+//! What plays in the window: the thread that runs it, and its state for the
+//! player to show.
+use crate::{
+    app::{App, Peek},
+    bridge,
+};
+use iptv_core::{Target, playback::remember_subtitle};
+use iptv_player::{Entry, Notice, Output, Remote, Track};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+use zgx::reactive::{Runtime, Signal};
+use zgx_desktop::WindowHandle;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Playing {
+    pub source_id: i64,
+    pub name: String,
+    pub target: Target,
+}
+
+impl Playing {
+    pub fn live(&self) -> bool {
+        matches!(self.target, Target::Live { .. })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stage {
+    Loading,
+    Playing,
+    /// The channel dropped and is tried again.
+    Retrying,
+    Ended,
+    Failed(String),
+}
+
+/// The titles before and after the one that plays.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Around {
+    pub previous: Option<Entry>,
+    pub next: Option<Entry>,
+}
+
+pub struct Playback {
+    /// `None` while the player is closed.
+    pub playing: Signal<Option<Playing>>,
+    pub stage: Signal<Stage>,
+    pub paused: Signal<bool>,
+    /// Seconds.
+    pub position: Signal<f32>,
+    /// Seconds, 0 when unknown.
+    pub duration: Signal<f32>,
+    pub audio: Signal<Vec<Track>>,
+    pub subtitles: Signal<Vec<Track>>,
+    pub around: Signal<Around>,
+    /// 0 to 100, linear in amplitude.
+    pub volume: Signal<f32>,
+    pub muted: Signal<bool>,
+    pub fullscreen: Signal<bool>,
+    window: WindowHandle,
+    remote: RefCell<Arc<Remote>>,
+    thread: RefCell<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
+    /// What an earlier playback still says is dropped.
+    turn: Cell<u64>,
+    volume_turn: Rc<Cell<u64>>,
+}
+
+impl Playback {
+    pub fn new(r: &Runtime, window: WindowHandle, volume: f32) -> Self {
+        Self {
+            playing: r.signal(None),
+            stage: r.signal(Stage::Loading),
+            paused: r.signal(false),
+            position: r.signal(0.),
+            duration: r.signal(0.),
+            audio: r.signal(Vec::new()),
+            subtitles: r.signal(Vec::new()),
+            around: r.signal(Around::default()),
+            volume: r.signal(volume),
+            muted: r.signal(false),
+            fullscreen: r.signal(false),
+            window,
+            remote: RefCell::default(),
+            thread: RefCell::default(),
+            turn: Cell::new(0),
+            volume_turn: Rc::default(),
+        }
+    }
+
+    pub fn remote(&self) -> Arc<Remote> {
+        self.remote.borrow().clone()
+    }
+
+    pub fn set_fullscreen(&self, on: bool) {
+        if self.fullscreen.set(on) {
+            self.window.set_fullscreen(on);
+        }
+    }
+
+    pub fn seek_to(&self, seconds: f32) {
+        self.position.set(seconds);
+        self.remote().seek_to(seconds.into());
+    }
+
+    pub fn toggle_mute(&self) {
+        let muted = !self.muted.get_untracked();
+        self.muted.set(muted);
+        self.remote().set_muted(muted);
+    }
+
+    pub fn select_audio(&self, id: i64) {
+        self.remote().select_audio(id);
+        self.audio.update(|tracks| choose(tracks, Some(id)));
+    }
+
+    /// A new title: nothing is known of it yet.
+    fn reset(&self, playing: Playing) {
+        self.playing.set(Some(playing));
+        self.stage.set(Stage::Loading);
+        self.paused.set(false);
+        self.position.set(0.);
+        self.duration.set(0.);
+        self.audio.set(Vec::new());
+        self.subtitles.set(Vec::new());
+        self.around.set(Around::default());
+    }
+
+    fn stop(&self) {
+        if let Some((stop, _)) = &*self.thread.borrow() {
+            stop.store(true, Relaxed);
+        }
+    }
+}
+
+fn choose(tracks: &mut [Track], id: Option<i64>) {
+    for track in tracks {
+        track.selected = Some(track.id) == id;
+    }
+}
+
+impl App {
+    /// Plays in the window. What was playing stops and saves first.
+    pub fn play(&self, source_id: i64, name: &str, target: Target) {
+        let playback = &self.playback;
+        playback.stop();
+        let before = playback.thread.take();
+        let turn = playback.turn.get() + 1;
+        playback.turn.set(turn);
+        playback.reset(Playing { source_id, name: name.into(), target: target.clone() });
+
+        let remote = Arc::new(Remote::default());
+        playback.remote.replace(remote.clone());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (sender, receiver) = bridge::channel::<Result<Notice, String>>();
+        let (engine, name) = (self.engine.clone(), name.to_owned());
+        let thread = std::thread::Builder::new().name("lecture".into()).spawn({
+            let stop = stop.clone();
+            move || {
+                if let Some((_, thread)) = before {
+                    let _ = thread.join();
+                }
+                if stop.load(Relaxed) {
+                    return;
+                }
+                let tell = |notice| sender.send(Ok(notice));
+                let output = Output::Embedded(&remote);
+                if let Err(error) = iptv_player::play(&engine, source_id, &name, target, output, &stop, &tell) {
+                    sender.send(Err(error));
+                }
+            }
+        });
+        match thread {
+            Ok(thread) => *playback.thread.borrow_mut() = Some((stop, thread)),
+            Err(error) => {
+                playback.stage.set(Stage::Failed(error.to_string()));
+                return;
+            }
+        }
+
+        let app = self.clone();
+        self.tasks.spawn(async move {
+            while let Some(message) = receiver.next().await {
+                if app.playback.turn.get() == turn {
+                    app.heard(source_id, message);
+                }
+            }
+            let failed = app.playback.stage.with_untracked(|stage| matches!(stage, Stage::Failed(_)));
+            if app.playback.turn.get() == turn && !failed {
+                app.playback.stage.set(Stage::Ended);
+            }
+            app.progress_changed();
+        });
+    }
+
+    fn heard(&self, source_id: i64, message: Result<Notice, String>) {
+        let playback = &self.playback;
+        match message {
+            Ok(Notice::Started { name, target, from }) => {
+                playback.reset(Playing { source_id, name: name.clone(), target: target.clone() });
+                playback.position.set(from.unwrap_or_default() as f32);
+                let remote = playback.remote();
+                remote.set_volume(playback.volume.get_untracked().into());
+                remote.set_muted(playback.muted.get_untracked());
+                self.look_around(source_id, name, target);
+            }
+            Ok(Notice::Playing) => {
+                playback.stage.set(Stage::Playing);
+            }
+            Ok(Notice::Retrying) => {
+                playback.stage.set(Stage::Retrying);
+            }
+            Ok(Notice::Paused(paused)) => {
+                playback.paused.set(paused);
+            }
+            Ok(Notice::At { position, duration }) => {
+                playback.position.set(position as f32);
+                playback.duration.set(duration as f32);
+            }
+            Ok(Notice::Tracks { audio, subtitles }) => {
+                playback.audio.set(audio);
+                playback.subtitles.set(subtitles);
+            }
+            Ok(Notice::NotSaved(error)) => self.warn("Position non enregistrée", error),
+            Err(error) => {
+                playback.stage.set(Stage::Failed(error));
+            }
+        }
+    }
+
+    /// Finds the episodes on each side of the one that plays.
+    fn look_around(&self, source_id: i64, name: String, target: Target) {
+        let Target::Episode { series_id, .. } = &target else { return };
+        let (series_id, playing) = (series_id.clone(), target.clone());
+        self.attempt(
+            move |engine| {
+                let series = engine.series(source_id, &series_id)?;
+                let (previous, next) = iptv_player::neighbors(&series, &name, &target);
+                Ok(Around { previous, next })
+            },
+            move |app, around| {
+                let same = app.playback.playing.with_untracked(|now| now.as_ref().is_some_and(|n| n.target == playing));
+                // Without them the two buttons stay off: nothing to report.
+                if let (true, Ok(around)) = (same, around) {
+                    app.playback.around.set(around);
+                }
+            },
+        );
+    }
+
+    /// Pauses or goes on; starts over once the end was reached.
+    pub fn toggle_play(&self) {
+        match self.playback.stage.get_untracked() {
+            Stage::Ended | Stage::Failed(_) => self.play_again(),
+            _ => self.playback.remote().pause(!self.playback.paused.get_untracked()),
+        }
+    }
+
+    /// The same title from where it was left, or its beginning once watched.
+    pub fn play_again(&self) {
+        if let Some(Playing { source_id, name, target }) = self.playback.playing.get_untracked() {
+            self.play(source_id, &name, target);
+        }
+    }
+
+    pub fn select_subtitle(&self, id: Option<i64>) {
+        self.playback.remote().select_subtitle(id);
+        self.playback.subtitles.update(|tracks| choose(tracks, id));
+        let chosen = self
+            .playback
+            .subtitles
+            .with_untracked(|tracks| tracks.iter().find(|track| track.selected).map(iptv_player::subtitle));
+        let choice = remember_subtitle(chosen.as_ref());
+        self.change_settings(move |settings| settings.subtitle = choice, false);
+    }
+
+    /// Heard at once, kept once it settles.
+    pub fn volume_changed(&self) {
+        let playback = &self.playback;
+        let volume = f64::from(playback.volume.get_untracked());
+        playback.remote().set_volume(volume);
+        let turn = playback.volume_turn.get() + 1;
+        playback.volume_turn.set(turn);
+        let app = self.clone();
+        self.tasks.spawn(async move {
+            zgx::timer::sleep(Duration::from_millis(500)).await;
+            if app.playback.volume_turn.get() == turn {
+                app.change_settings(move |settings| settings.volume = volume, false);
+            }
+        });
+    }
+
+    /// Closes the player; the position is saved.
+    pub fn close_player(&self) {
+        self.playback.stop();
+        self.playback.turn.set(self.playback.turn.get() + 1);
+        self.playback.set_fullscreen(false);
+        self.playback.playing.set(None);
+    }
+
+    /// Before the program ends: the position of what plays is saved.
+    pub fn finish(&self) {
+        let Some((stop, thread)) = self.playback.thread.take() else { return };
+        stop.store(true, Relaxed);
+        let limit = Instant::now() + Duration::from_secs(3);
+        while !thread.is_finished() && Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}

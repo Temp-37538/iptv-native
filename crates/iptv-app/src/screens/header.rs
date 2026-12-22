@@ -1,0 +1,215 @@
+//! The header: where the user is, the way back and the way home.
+use crate::{
+    app::{App, Route},
+    ui::{rgb, *},
+    with,
+};
+use iptv_core::Kind;
+use zgx::{compose::prelude::*, scene::Insets};
+
+pub const HEIGHT: f32 = 64.;
+/// Under this window width, the crumbs in the middle go behind a menu.
+const ALL_CRUMBS: f32 = 1024.;
+
+#[derive(Debug, Clone, PartialEq)]
+struct Crumb {
+    label: String,
+    route: Route,
+}
+
+/// The way to a screen, from the home page to itself.
+fn crumbs(route: &Route, source: Option<String>) -> Vec<Crumb> {
+    let crumb = |label: &str, route: &Route| Crumb { label: label.to_owned(), route: route.clone() };
+    let part = |kind: Kind| {
+        let label = match kind {
+            Kind::Live => "Chaînes",
+            Kind::Movie => "Films",
+            Kind::Series => "Séries",
+        };
+        (label, Route::Browse(kind))
+    };
+    let home = crumb("Accueil", &Route::Home);
+    let ((label, section), of_source, title) = match route {
+        Route::Home => return vec![home],
+        Route::Browse(kind) => (part(*kind), true, None),
+        Route::Category { kind, name, .. } => (part(*kind), true, Some(crumb(name, route))),
+        Route::Title(item) => (part(item.kind), true, Some(crumb(&item.name, route))),
+        Route::Search => (("Recherche", Route::Search), true, None),
+        // These two list every source.
+        Route::Favorites => (("Favoris", Route::Favorites), false, None),
+        Route::WatchLater => (("À regarder plus tard", Route::WatchLater), false, None),
+        Route::Settings => (("Réglages", Route::Settings), false, None),
+    };
+    let source = source.filter(|_| of_source).map(|name| crumb(&name, &section));
+    [home, crumb(label, &section)].into_iter().chain(source).chain(title).collect()
+}
+
+pub fn header(app: &App) -> View {
+    let trail = with!([app] move || {
+        let route = app.route.get();
+        let id = match &route {
+            Route::Title(item) => Some(item.source_id),
+            _ => app.source.get(),
+        };
+        let source = app.sources.with(|all| all.iter().find(|s| Some(s.id) == id).map(|s| s.name.clone()));
+        (crumbs(&route, source), app.viewport.get().0 < ALL_CRUMBS)
+    });
+    let back = switch_or_none(
+        with!([app] move || app.can_go_back.get()),
+        with!([app] move |can, _| {
+            can.then(|| {
+                ghost(Icon::ChevronLeft, "Retour")
+                    .on_click(with!([app] move || app.back()))
+                    .tooltip("Retour (Alt + ←)")
+            })
+        }),
+    );
+    let home = ghost(Icon::Home, "Accueil").on_click(with!([app] move || app.go(Route::Home))).tooltip("Accueil");
+    row()
+        .w_full()
+        .h(HEIGHT)
+        .shrink_0()
+        .pl(40.)
+        .gap(8.)
+        .items_center()
+        .border_edges(Insets { bottom: 1., ..Default::default() })
+        .border_color(rgb(BORDER))
+        // Clear of the window's own buttons.
+        .reactive_style(with!([app] move || {
+            let buttons = app.controls.get().map_or(0., |buttons| buttons.width + 8.);
+            Styles::new().pr(buttons.max(40.))
+        }))
+        .window_drag()
+        .child(
+            switch(trail, with!([app] move |(crumbs, narrow), _| breadcrumb(&app, crumbs, narrow)))
+                .flex_grow(1.)
+                .flex_basis(0.)
+                .min_w(0.),
+        )
+        .child(back)
+        .child(home)
+}
+
+/// A square button with an icon, as the site's in its header and sidebar.
+pub fn ghost(symbol: Icon, label: &str) -> View {
+    plain(label)
+        .size(32., 32.)
+        .shrink_0()
+        .rounded(6.)
+        .items_center()
+        .justify_center()
+        .hover(|s| s.bg(fade(RAISED, 0.5)))
+        .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Inside))
+        .child(icon_plain(symbol, 16.))
+}
+
+fn breadcrumb(app: &App, crumbs: Vec<Crumb>, narrow: bool) -> View {
+    let last = crumbs.len() - 1;
+    // The first, the parent and the current page always show.
+    let middle = if narrow { 1..last.max(2) - 1 } else { 1..1 };
+    let mut parts = Vec::new();
+    for (at, crumb) in crumbs.iter().enumerate() {
+        if middle.contains(&at) {
+            if at == middle.start {
+                parts.push(separator());
+                parts.push(hidden_crumbs(app, crumbs[middle.clone()].to_vec()));
+            }
+            continue;
+        }
+        if at > 0 {
+            parts.push(separator());
+        }
+        let label = text(crumb.label.clone()).truncate().max_w(192.);
+        parts.push(if at == last {
+            label.text_color(rgb(TEXT)).tooltip(crumb.label.clone())
+        } else {
+            let route = crumb.route.clone();
+            plain(crumb.label.clone())
+                .min_w(0.)
+                .hover(|s| s.text_color(rgb(TEXT)))
+                .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Outside))
+                .child(label)
+                .on_click(with!([app] move || app.go(route.clone())))
+        });
+    }
+    row().w_full().min_w(0.).gap(10.).items_center().text_color(rgb(MUTED)).children(parts)
+}
+
+fn separator() -> View {
+    icon(Icon::ChevronRight, 14., MUTED)
+}
+
+fn hidden_crumbs(app: &App, crumbs: Vec<Crumb>) -> View {
+    let app = app.clone();
+    component(move |cx| {
+        let trigger = plain("Afficher le chemin complet")
+            .size(20., 20.)
+            .shrink_0()
+            .items_center()
+            .justify_center()
+            .rounded(6.)
+            .hover(|s| s.text_color(rgb(TEXT)))
+            .child(icon_plain(Icon::Ellipsis, 16.));
+        let entries = crumbs.into_iter().map(|Crumb { label, route }| {
+            menu_item(label.clone())
+                .px(8.)
+                .py(6.)
+                .rounded(6.)
+                .hover(|s| s.bg(rgb(RAISED)))
+                .child(text(label).truncate())
+                .on_click(with!([app] move || app.go(route.clone())))
+        });
+        menu("Chemin", cx.state(false), trigger)
+            .max_w(288.)
+            .p(4.)
+            .rounded(6.)
+            .bg(rgb(OVERLAY))
+            .border_1()
+            .border_color(rgb(BORDER))
+            .children(entries.collect::<Vec<_>>())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iptv_core::Item;
+    use std::rc::Rc;
+
+    fn labels(route: Route) -> Vec<String> {
+        crumbs(&route, Some("Ma TV".into())).into_iter().map(|crumb| crumb.label).collect()
+    }
+
+    #[test]
+    fn the_crumbs_lead_from_home_to_the_screen() {
+        assert_eq!(labels(Route::Home), ["Accueil"]);
+        assert_eq!(labels(Route::Browse(Kind::Live)), ["Accueil", "Chaînes", "Ma TV"]);
+        assert_eq!(labels(Route::Search), ["Accueil", "Recherche", "Ma TV"]);
+        assert_eq!(labels(Route::Favorites), ["Accueil", "Favoris"]);
+        assert_eq!(labels(Route::Settings), ["Accueil", "Réglages"]);
+    }
+
+    #[test]
+    fn a_category_comes_after_its_part() {
+        let route = Route::Category { kind: Kind::Series, id: "4".into(), name: "Drames".into() };
+        assert_eq!(labels(route), ["Accueil", "Séries", "Ma TV", "Drames"]);
+    }
+
+    #[test]
+    fn a_title_comes_after_its_part() {
+        let item = Item {
+            source_id: 1,
+            kind: Kind::Movie,
+            id: "1".into(),
+            name: "Heat".into(),
+            image: None,
+            number: None,
+            added: None,
+            rating: None,
+            archive_days: 0,
+        };
+        let crumbs = crumbs(&Route::Title(Rc::new(item)), Some("Ma TV".into()));
+        assert_eq!(crumbs.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Accueil", "Films", "Ma TV", "Heat"]);
+        assert_eq!(crumbs[2].route, Route::Browse(Kind::Movie));
+    }
+}

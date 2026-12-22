@@ -1,7 +1,8 @@
 mod support;
 use iptv_core::{
-    Engine, Error, Item, ItemQuery, Kind, Sort, SourceType, Target,
+    Engine, Error, Item, ItemQuery, Kind, Sort, SourceType, Target, Theme,
     progress::NextKind,
+    time::now_ms,
     vault::{MemoryVault, Vault},
 };
 use serde_json::{Value, json};
@@ -188,6 +189,27 @@ fn search_ranks_matches_and_ignores_accents() {
 }
 
 #[test]
+fn search_stays_inside_a_category() {
+    let bench = bench();
+    let (id, engine) = (bench.source(), &bench.engine);
+    let search = |category: &str| engine.search_category(id, Kind::Movie, category, "spider", 10);
+    assert_eq!(ids(&search("11").unwrap()), ["204"]);
+    assert_eq!(search("10").unwrap().len(), 4);
+    engine.hide_category(id, Kind::Movie, "11", true).unwrap();
+    assert!(matches!(search("11"), Err(Error::Blocked)));
+}
+
+#[test]
+fn a_saved_title_keeps_its_date() {
+    let bench = bench();
+    let (id, engine) = (bench.source(), &bench.engine);
+    let before = now_ms() / 1000;
+    engine.set_favorite(id, Kind::Movie, "203", true).unwrap();
+    let saved_at = engine.favorites().unwrap()[0].saved_at;
+    assert!((before..=now_ms() / 1000).contains(&saved_at));
+}
+
+#[test]
 fn hidden_and_adult_categories_are_left_out_everywhere() {
     let bench = bench();
     let (id, engine) = (bench.source(), &bench.engine);
@@ -333,10 +355,12 @@ fn settings_are_kept_between_runs() {
     let bench = bench();
     let path = bench.folder.path().join("iptv.db");
     assert_eq!(bench.engine.settings().unwrap().volume, 100.);
+    assert_eq!(bench.engine.settings().unwrap().theme, Theme::Dark);
     bench.engine.update_settings(|settings| (settings.volume, settings.auto_next) = (250., false)).unwrap();
+    bench.engine.update_settings(|settings| settings.theme = Theme::Light).unwrap();
     let again = Engine::open(&path, bench.vault.clone(), options()).unwrap();
     let settings = again.settings().unwrap();
-    assert_eq!((settings.volume, settings.auto_next), (100., false));
+    assert_eq!((settings.volume, settings.auto_next, settings.theme), (100., false, Theme::Light));
 }
 
 #[test]
