@@ -33,6 +33,8 @@ pub type Key = (i64, Kind, String);
 #[derive(Debug, Clone, PartialEq)]
 pub enum Route {
     Home,
+    /// The way into the source shown.
+    Source,
     /// The categories of a part of the catalogue.
     Browse(Kind),
     /// The titles of one category.
@@ -382,10 +384,10 @@ impl App {
             shelf.categories_offset.set(0.);
         }
         match self.route.get_untracked() {
-            Route::Title(_) => {
-                self.route.set(Route::Home);
+            Route::Title(_) | Route::AddSource(_) => {
+                self.route.set(if id.is_some() { Route::Source } else { Route::Home });
             }
-            Route::AddSource(_) => {
+            Route::Source if id.is_none() => {
                 self.route.set(Route::Home);
             }
             Route::Category { kind, .. } => {

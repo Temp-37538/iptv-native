@@ -1,0 +1,165 @@
+//! The way into one source: its parts, and what was kept from it.
+use super::{home::subscription, parts::*, saved};
+use crate::{
+    app::{App, Load, Route},
+    motion::{Ease, QUICK, watch_pointer, while_on},
+    ui::{rgb, *},
+    with,
+};
+use iptv_core::{Kind, Listed};
+use std::rc::Rc;
+use zgx::{compose::prelude::*, reactive::Signal, theme::mix};
+
+/// How much of each list is shown.
+const PREVIEW: usize = 5;
+/// The four parts on one line, the two lists side by side.
+const WIDE: f32 = 1024.;
+
+pub fn screen(app: &App, cx: &mut Context) -> View {
+    let name = with!([app] move || {
+        let id = app.source.get();
+        app.sources.with(|all| all.iter().find(|source| Some(source.id) == id).map(|source| source.name.clone()))
+    });
+    let account = app.watch(
+        cx,
+        with!([app] move || {
+            let id = app.source.get();
+            move |engine: &iptv_core::Engine| id.map_or(Ok(None), |id| engine.account(id))
+        }),
+    );
+    let about = text_signal(move || match account.get() {
+        Load::Ready(account) => account.as_ref().as_ref().map(subscription).unwrap_or_default(),
+        Load::Wait => String::new(),
+        Load::Failed(_) => "Statut indisponible".into(),
+    });
+    let header = switch(name, |name, _| page_title(name.unwrap_or_default()));
+    let header = column()
+        .w_full()
+        .gap(8.)
+        .items_stretch()
+        .child(header)
+        .child(about.text_size(14.).line_height(20.).text_color(rgb(MUTED)));
+
+    let part = |symbol: Icon, title: &'static str, about: &'static str, open: Box<dyn Fn()>| {
+        entry(symbol, title, about, open).flex_grow(1.).flex_basis(0.).min_w(0.)
+    };
+    let browse = |kind: Kind| -> Box<dyn Fn()> { Box::new(with!([app] move || app.go(Route::Browse(kind)))) };
+    let parts = row()
+        .w_full()
+        .gap(32.)
+        .child(part(Icon::Tv, "TV", "Chaînes en direct", browse(Kind::Live)))
+        .child(part(Icon::Film, "Films", "Par catégorie", browse(Kind::Movie)))
+        .child(part(Icon::Movies, "Séries", "Saisons et épisodes", browse(Kind::Series)))
+        .child(part(
+            Icon::Search,
+            "Recherche",
+            "Dans toute la source",
+            Box::new(with!([app] move || app.search_in(None))),
+        ));
+
+    let lists = with!([app] move || {
+        let wide = app.viewport.get().0 >= WIDE;
+        if wide { Styles::new().flex_row().gap(40.) } else { Styles::new().flex_col().gap(40.) }
+    });
+    let lists = div()
+        .w_full()
+        .reactive_style(lists)
+        .child(preview(app, saved::List::WatchLater, "Rien de prévu pour l'instant.", cx))
+        .child(preview(app, saved::List::Favorites, "Aucun favori pour l'instant.", cx));
+    narrow_page(cx.state(0.), column().gap(40.).items_stretch().child(header).child(parts).child(lists))
+}
+
+/// A part of the source: orange under the pointer, its arrow a little ahead.
+fn entry(symbol: Icon, title: &'static str, about: &'static str, open: Box<dyn Fn()>) -> View {
+    component(move |cx| {
+        let over = cx.state(false);
+        let part = while_on(cx, QUICK, Ease::Out, &over);
+        let to_orange =
+            |from: Shade| with!([part] move || Styles::new().text_color(mix(rgb(from), rgb(PRIMARY), part.get())));
+        let arrow = with!([part] move || {
+            Styles::new().translate(4. * part.get(), 0.).text_color(mix(fade(MUTED, 0.6), rgb(TEXT), part.get()))
+        });
+        plain(title)
+            .flex_col()
+            .h(128.)
+            .py(20.)
+            .items_stretch()
+            .justify_between()
+            .focus(|s| s.stroke(2., fade(PRIMARY, 0.5), StrokeAlign::Outside))
+            .on_event(watch_pointer(over))
+            .child(
+                row()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .child(icon_plain(symbol, 20.).reactive_style(to_orange(MUTED)))
+                    .child(icon_plain(Icon::ChevronRight, 16.).reactive_style(arrow)),
+            )
+            .child(
+                column()
+                    .gap(4.)
+                    .items_start()
+                    .child(
+                        text(title)
+                            .text_size(20.)
+                            .line_height(28.)
+                            .font_weight(600)
+                            .letter_spacing(-0.5)
+                            .reactive_style(to_orange(TEXT)),
+                    )
+                    .child(muted(about, 14.).line_height(20.).truncate()),
+            )
+            .on_click(open)
+    })
+}
+
+/// The last titles of a list, from this source only.
+fn preview(app: &App, list: saved::List, nothing: &'static str, cx: &mut Context) -> View {
+    let kept: Signal<Load<Vec<Listed>>> = app.watch(
+        cx,
+        with!([app] move || {
+            app.version.get();
+            let source = app.source.get();
+            move |engine: &iptv_core::Engine| {
+                let mut all = list.read(engine)?;
+                all.retain(|entry| Some(entry.item.source_id) == source);
+                Ok(all)
+            }
+        }),
+    );
+    let count = with!([kept] move || match kept.get() {
+        Load::Ready(all) => format!("({})", all.len()),
+        _ => String::new(),
+    });
+    let all = plain(format!("Tout voir : {}", list.title()))
+        .text_color(rgb(MUTED))
+        .hover(|s| s.text_color(rgb(TEXT)))
+        .child(text("Tout voir").text_size(14.))
+        .on_click(with!([app] move || app.go(list.route())));
+    let title = row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .child(
+            row()
+                .gap(6.)
+                .items_center()
+                .child(text(list.title()).text_size(18.).line_height(28.).font_weight(600).letter_spacing(-0.45))
+                .child(text_signal(count).text_size(14.).text_color(rgb(MUTED))),
+        )
+        .child(all);
+    let lines = switch_or_none(
+        move || kept.get(),
+        with!([app] move |kept: Load<Vec<Listed>>, _| match kept {
+            Load::Wait => None,
+            Load::Failed(error) => Some(muted(error, 14.).text_wrap(true)),
+            Load::Ready(all) if all.is_empty() => Some(muted(nothing, 14.)),
+            Load::Ready(all) => {
+                let lines = Rc::clone(&all);
+                let lines = lines.iter().take(PREVIEW).flat_map(|entry| [saved::line(&app, list, entry), divider()]);
+                Some(column().w_full().items_stretch().child(divider()).children(lines.collect::<Vec<_>>()))
+            }
+        }),
+    );
+    column().flex_grow(1.).flex_basis(0.).min_w(0.).gap(16.).items_stretch().child(title).child(lines.w_full())
+}

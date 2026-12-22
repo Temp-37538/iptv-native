@@ -11,6 +11,7 @@ pub mod search;
 pub mod settings;
 pub mod shell;
 pub mod sidebar;
+pub mod source;
 pub mod title;
 
 pub use header::HEIGHT as HEADER_HEIGHT;

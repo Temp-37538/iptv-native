@@ -39,11 +39,19 @@ L'ordre a été proposé au propriétaire, qui ne l'a pas encore validé : le lu
 
 ### 1. Aligner les écrans sur le site
 
-Comparer chaque écran, captures côte à côte. La barre latérale et l'en-tête sont faits (`screens/sidebar.rs`, `screens/header.rs`). Reste à vérifier que Windows prend la bonne graisse d'Inter : le texte y paraissait plus gras que demandé.
+Fait pour tous les écrans : barre latérale, accueil, page d'une source, catégories, recherche, fiches, listes, réglages, ajout d'une source. Reste à vérifier que Windows prend la bonne graisse d'Inter : le texte y paraissait plus gras que demandé.
 
-Accueil, catégories, chaînes, favoris et à regarder plus tard suivent les dispositions du site. Le guide (EPG) n'est plus affiché, à la demande du propriétaire ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
+Écarts voulus par le propriétaire : les réglages n'ont pas de cartes, le message d'une liste vide est au milieu de toute la page, et le guide (EPG) n'est plus affiché ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
 
-Deux écarts voulus par le propriétaire : les réglages n'ont pas de cartes, et le message d'une liste vide est au milieu de toute la page. À revoir face au site : les textes. Le thème clair est fait : chaque couleur de `ui.rs` a ses deux valeurs, prises dans `index.css`.
+Le site a encore, et l'appli non : la bande-annonce, copier l'adresse d'un flux, ouvrir dans un autre lecteur.
+
+Les couleurs de `ui.rs` ont deux valeurs, une par thème, prises dans `index.css`. Changer de thème redessine toute la fenêtre.
+
+Les animations passent par `motion.rs` : zgx n'a pas de transitions en Rust. Trois pièges de zgx :
+
+- un bouton sans `.hover()` reçoit au survol le fond `BUTTON_HOVER` du thème, qui efface celui posé par `reactive_style` : partir de `ui::plain` ;
+- un second `reactive_style` sur la même vue remplace le premier ; sur un `component`, les deux s'ajoutent ;
+- les boutons latéraux de la souris sont `Other(4)` et `Other(5)`.
 
 ### 2. Le lecteur dans la fenêtre
 

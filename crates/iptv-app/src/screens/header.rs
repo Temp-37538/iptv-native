@@ -33,6 +33,7 @@ fn crumbs(route: &Route, source: Option<String>) -> Vec<Crumb> {
     let home = crumb("Accueil", &Route::Home);
     let ((label, section), of_source, title) = match route {
         Route::Home => return vec![home],
+        Route::Source => return [home].into_iter().chain(source.map(|name| crumb(&name, route))).collect(),
         Route::Browse(kind) => (part(*kind), true, None),
         Route::Category { kind, name, .. } => (part(*kind), true, Some(crumb(name, route))),
         Route::Title(item) => (part(item.kind), true, Some(crumb(&item.name, route))),
@@ -197,6 +198,7 @@ mod tests {
     #[test]
     fn the_crumbs_lead_from_home_to_the_screen() {
         assert_eq!(labels(Route::Home), ["Accueil"]);
+        assert_eq!(labels(Route::Source), ["Accueil", "Ma TV"]);
         assert_eq!(labels(Route::Browse(Kind::Live)), ["Accueil", "Chaînes", "Ma TV"]);
         assert_eq!(labels(Route::Search), ["Accueil", "Recherche", "Ma TV"]);
         assert_eq!(labels(Route::Favorites), ["Accueil", "Favoris"]);

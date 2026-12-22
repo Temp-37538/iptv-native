@@ -67,9 +67,10 @@ pub const MUTED: Shade = shade(0xad9e94, 0x6e5c57);
 pub const PRIMARY: Shade = shade(0xfd9057, 0xe67339);
 pub const ON_PRIMARY: Shade = shade(0x0e0706, 0xfff9f4);
 pub const DANGER: Shade = shade(0xe15247, 0xd73f36);
+const FAVORITE: Shade = Shade::fixed(0xef4444);
+const LATER: Shade = Shade::fixed(0x3b82f6);
 pub const SHADOW: Shade = Shade::fixed(0);
 pub const SCROLLBAR: Shade = BORDER;
-pub const GOLD: Shade = shade(0xe7b551, 0xe9ab2b);
 
 pub const OVERLAY: Shade = shade(0x180f0d, 0xfff9f1);
 pub const PRIMARY_HOVER: Shade = shade(0xffa471, 0xf47f46);
@@ -99,15 +100,15 @@ macro_rules! icons {
 icons! {
     Alert = "circle-alert", ArrowLeft = "arrow-left", File = "file-text", Globe = "globe", Link = "link-2",
     Lock = "lock", RadioTower = "radio-tower", User = "user",
-    Bookmark = "bookmark", Check = "check", ChevronDown = "chevron-down",
-    ChevronLeft = "chevron-left", ChevronRight = "chevron-right", ChevronsUpDown = "chevrons-up-down",
-    Done = "circle-check", Ellipsis = "ellipsis", EyeOff = "eye-off", Film = "film", Heart = "heart",
+    Check = "check", ChevronDown = "chevron-down",
+    ChevronLeft = "chevron-left", Clock = "clock", ChevronRight = "chevron-right", ChevronsUpDown = "chevrons-up-down",
+    Ellipsis = "ellipsis", EyeOff = "eye-off", Film = "film", Heart = "heart",
     History = "history", Home = "house", List = "list-video", Movies = "clapperboard", Panel = "panel-left",
     Pencil = "pencil", Pin = "pin", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
     Audio = "audio-lines", Captions = "captions", Maximize = "maximize", Minimize = "minimize", Pause = "pause",
     Replay = "rotate-ccw", Volume = "volume-2", VolumeOff = "volume-x",
     Moon = "moon", Sun = "sun",
-    Series = "library", Settings = "settings", Star = "star", Trash = "trash", Tv = "tv", X = "x",
+    Series = "library", Settings = "settings", Trash = "trash", Tv = "tv", X = "x",
 }
 
 fn drawing(icon: Icon, filled: bool) -> Arc<SvgData> {
@@ -172,10 +173,6 @@ pub fn serif(content: impl Into<String>, size: f32) -> View {
 
 pub fn muted(content: impl Into<String>, size: f32) -> View {
     text(content.into()).text_size(size).text_color(rgb(MUTED))
-}
-
-pub fn section(title: &str) -> View {
-    serif(title, 26.).heading(2)
 }
 
 /// A button bare of zgx's own padding and background, under the pointer too:
@@ -391,14 +388,20 @@ pub fn waiting() -> View {
 }
 
 /// What a worker answered, or that it has not yet, or why it failed.
-pub fn loaded<T: 'static>(
+pub fn loaded<T: 'static>(answer: Signal<Load<T>>, show: impl FnMut(Rc<T>, &mut Context) -> View + 'static) -> View {
+    loaded_or(waiting, answer, show)
+}
+
+/// The same, `wait` standing where the answer is to come.
+pub fn loaded_or<T: 'static>(
+    wait: impl Fn() -> View + 'static,
     answer: Signal<Load<T>>,
     mut show: impl FnMut(Rc<T>, &mut Context) -> View + 'static,
 ) -> View {
     switch(
         move || answer.get(),
         move |state, cx| match state {
-            Load::Wait => waiting(),
+            Load::Wait => wait(),
             Load::Ready(value) => show(value, cx),
             Load::Failed(error) => empty(Icon::Alert, "Ça n'a pas marché", &error),
         },
@@ -406,10 +409,11 @@ pub fn loaded<T: 'static>(
     .w_full()
 }
 
-/// The heart and the bookmark of a title.
+/// The heart and the clock of a title, red and blue once it is in the list.
 pub fn list_buttons(app: &App, key: Key) -> View {
     let toggle = |symbol: Icon, on_label: &'static str, off_label: &'static str, favorite: bool| {
         let (app, key) = (app.clone(), key.clone());
+        let lit = if favorite { FAVORITE } else { LATER };
         switch(
             with!([app, key] move || {
                 let list = if favorite { &app.favorites } else { &app.watch_later };
@@ -421,24 +425,16 @@ pub fn list_buttons(app: &App, key: Key) -> View {
                     false => app.toggle_watch_later(&key),
                 });
                 let label = if on { on_label } else { off_label };
-                base(label)
-                    .size(40., 40.)
-                    .rounded(20.)
-                    .bg(rgb(CARD))
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .hover(|s| s.bg(rgb(RAISED)))
-                    .child(if on { icon_filled(symbol, 17., PRIMARY) } else { icon(symbol, 17., MUTED) })
-                    .on_click(click)
-                    .tooltip(label)
+                let symbol = icon(symbol, 16., if on { lit } else { TEXT }).when(on, |view| view.scale(1.1));
+                let button = base(label).size(32., 32.).rounded(6.).child(symbol);
+                tinted(button, fade(RAISED, 0.), fade(RAISED, 0.5)).on_click(click).tooltip(label)
             },
         )
     };
-    // A channel has no end to keep for later.
-    let later = key.1 != iptv_core::Kind::Live;
-    row().gap(8.).child(toggle(Icon::Heart, "Retirer des favoris", "Ajouter aux favoris", true)).when(later, |view| {
-        view.child(toggle(Icon::Bookmark, "Retirer de À regarder plus tard", "À regarder plus tard", false))
-    })
+    row()
+        .gap(8.)
+        .child(toggle(Icon::Clock, "Retirer de À regarder plus tard", "À regarder plus tard", false))
+        .child(toggle(Icon::Heart, "Retirer des favoris", "Ajouter aux favoris", true))
 }
 
 /// A page that scrolls as a whole.

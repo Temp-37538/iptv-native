@@ -1,5 +1,7 @@
 //! The window around the screens: what it holds and its keys.
-use super::{add_source, browse, form, header::header, home, player, saved, search, settings, sidebar::sidebar, title};
+use super::{
+    add_source, browse, form, header::header, home, player, saved, search, settings, sidebar::sidebar, source, title,
+};
 use crate::{
     app::{App, Peek, Route},
     ui::{rgb, *},
@@ -78,6 +80,7 @@ fn inside(app: &App) -> View {
             with!([app] move || app.route.get()),
             with!([app] move |route, cx| match route {
                 Route::Home => home::screen(&app),
+                Route::Source => source::screen(&app, cx),
                 Route::Browse(kind) => browse::screen(&app, kind, cx),
                 Route::Category { kind, id, name } => browse::category(&app, kind, id, name, cx),
                 Route::Title(item) => title::screen(&app, item, cx),

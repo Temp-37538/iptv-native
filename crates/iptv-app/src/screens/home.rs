@@ -75,7 +75,7 @@ fn library(app: &App, cx: &mut Context) -> View {
                         .flex_wrap()
                         .child(quick(Icon::Search, "Recherche", Route::Search))
                         .child(quick(Icon::Heart, "Favoris", Route::Favorites))
-                        .child(quick(Icon::Bookmark, "À regarder plus tard", Route::WatchLater)),
+                        .child(quick(Icon::Clock, "À regarder plus tard", Route::WatchLater)),
                 ),
         )
         .child(
@@ -331,7 +331,7 @@ fn playlist(app: &App, id: i64, name: &str, m3u: bool, cx: &mut Context) -> View
                 .child(status.text_size(14.).text_color(rgb(MUTED)).truncate())
                 .on_click(with!([app] move || {
                     app.select_source(id);
-                    app.go(Route::Browse(Kind::Live));
+                    app.go(Route::Source);
                 })),
             |part| Styles::new().text_color(mix(rgb(TEXT), rgb(PRIMARY), part)),
         ))

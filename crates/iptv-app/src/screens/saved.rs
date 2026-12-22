@@ -4,29 +4,43 @@ use super::{
     parts::*,
 };
 use crate::{
-    app::{App, Load, key},
+    app::{App, Load, Route, key},
     clock,
     media::picture,
     ui::{rgb, *},
     with,
 };
-use iptv_core::{Item, Kind, Listed};
+use iptv_core::{Engine, Item, Kind, Listed};
 use std::{rc::Rc, time::Duration};
 use zgx::compose::prelude::*;
 use zgx_components::{Toast, Toaster};
 
 /// Which of the two lists is shown.
 #[derive(Clone, Copy, PartialEq)]
-enum List {
+pub enum List {
     Favorites,
     WatchLater,
 }
 
 impl List {
-    fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
             List::Favorites => "Favoris",
             List::WatchLater => "À regarder plus tard",
+        }
+    }
+
+    pub fn route(self) -> Route {
+        match self {
+            List::Favorites => Route::Favorites,
+            List::WatchLater => Route::WatchLater,
+        }
+    }
+
+    pub fn read(self, engine: &Engine) -> Result<Vec<Listed>, iptv_core::Error> {
+        match self {
+            List::Favorites => engine.favorites(),
+            List::WatchLater => engine.watch_later(),
         }
     }
 
@@ -44,10 +58,7 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
         cx,
         with!([app] move || {
             app.version.get();
-            move |engine: &iptv_core::Engine| match list {
-                List::Favorites => engine.favorites(),
-                List::WatchLater => engine.watch_later(),
-            }
+            move |engine: &Engine| list.read(engine)
         }),
     );
     let about = with!([answer] move || match answer.get() {
@@ -85,9 +96,7 @@ fn nothing(list: List) -> View {
         List::Favorites => {
             empty(Icon::Heart, "Aucun favori", "Le cœur d'un film, d'une série ou d'une chaîne l'ajoute ici.")
         }
-        List::WatchLater => {
-            empty(Icon::Bookmark, "Rien de prévu", "Le marque-page d'un film ou d'une série l'ajoute ici.")
-        }
+        List::WatchLater => empty(Icon::Clock, "Rien de prévu", "L'horloge d'un film ou d'une série l'ajoute ici."),
     };
     column().w_full().h_full().justify_center().child(message)
 }
@@ -113,7 +122,7 @@ fn thumbnail(app: &App, item: &Item) -> View {
         .child(picture(app, item.image.as_deref(), fit, size, 0., missing))
 }
 
-fn line(app: &App, list: List, entry: &Listed) -> View {
+pub fn line(app: &App, list: List, entry: &Listed) -> View {
     let item = Rc::new(entry.item.clone());
     let available = entry.available;
     let kind = match item.kind {
