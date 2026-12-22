@@ -1,0 +1,659 @@
+//! The local database. It holds no credential: an M3U file's addresses, which
+//! often contain some, are stored encrypted (see `engine`).
+use crate::{
+    Error, Result,
+    catalog::{Catalog, Listing},
+    model::{Category, Item, Kind, Source, SourceType},
+    progress::Resume,
+};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, named_params, params};
+use std::{collections::HashMap, path::Path, time::Duration};
+
+/// One entry a version. A released entry never changes: add another.
+const MIGRATIONS: [&str; 1] = ["
+CREATE TABLE sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    type INTEGER NOT NULL,
+    -- Name of its credentials in the vault.
+    secret TEXT NOT NULL UNIQUE,
+    -- Goes up when its address or its account changes: a synchronisation
+    -- started before is then thrown away.
+    revision INTEGER NOT NULL DEFAULT 0,
+    -- JSON list of the formats the account may use for channels.
+    live_formats TEXT NOT NULL DEFAULT '[]',
+    synced_at INTEGER
+) STRICT;
+
+CREATE TABLE categories (
+    source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+    kind INTEGER NOT NULL,
+    id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    PRIMARY KEY (source_id, kind, id)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE items (
+    source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+    kind INTEGER NOT NULL,
+    id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    -- The name folded for searching.
+    search TEXT NOT NULL,
+    image TEXT,
+    number INTEGER,
+    added INTEGER,
+    rating REAL,
+    archive_days INTEGER NOT NULL,
+    extension TEXT,
+    PRIMARY KEY (source_id, kind, id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX items_search ON items (source_id, kind, search);
+
+CREATE TABLE item_categories (
+    source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+    kind INTEGER NOT NULL,
+    category_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    PRIMARY KEY (source_id, kind, category_id, item_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX item_categories_item ON item_categories (source_id, kind, item_id);
+
+-- Addresses of an M3U file, encrypted. Channels, films and episodes.
+CREATE TABLE addresses (
+    source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+    item_id TEXT NOT NULL,
+    address BLOB NOT NULL,
+    PRIMARY KEY (source_id, item_id)
+) STRICT, WITHOUT ROWID;
+
+-- Pages of films and series already opened, as JSON.
+CREATE TABLE details (
+    source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+    kind INTEGER NOT NULL,
+    item_id TEXT NOT NULL,
+    json TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    PRIMARY KEY (source_id, kind, item_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE category_choices (
+    source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+    kind INTEGER NOT NULL,
+    category_id TEXT NOT NULL,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    hidden INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (source_id, kind, category_id)
+) STRICT, WITHOUT ROWID;
+
+-- Favourites (0) and watch later (1). The name and the picture are kept for
+-- when the provider drops the title.
+CREATE TABLE saved (
+    list INTEGER NOT NULL,
+    source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+    kind INTEGER NOT NULL,
+    item_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    image TEXT,
+    saved_at INTEGER NOT NULL,
+    PRIMARY KEY (list, source_id, kind, item_id)
+) STRICT, WITHOUT ROWID;
+
+-- A film has an empty series_id.
+CREATE TABLE progress (
+    source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+    series_id TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    label TEXT NOT NULL,
+    image TEXT,
+    position INTEGER NOT NULL,
+    duration INTEGER NOT NULL,
+    completed INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (source_id, series_id, item_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX progress_recent ON progress (updated_at);
+
+CREATE TABLE settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    json TEXT NOT NULL
+) STRICT;
+"];
+
+pub struct Store {
+    pub db: Connection,
+}
+
+/// What the restrictions leave out, as JSON lists of category ids.
+#[derive(Debug, Clone, Default)]
+pub struct Veil {
+    /// A title is out when all its categories are here.
+    pub hidden: Vec<String>,
+    /// A title is out when one of its categories is here.
+    pub adult: Vec<String>,
+}
+
+impl Veil {
+    /// `i` is the items table. A title is shown when it has a category that is
+    /// not hidden and none that is locked.
+    fn visible(&self) -> &'static str {
+        if self.hidden.is_empty() && self.adult.is_empty() {
+            // Nothing is left out, and looking at every title's categories
+            // takes most of the time. The parameters still have to appear.
+            "(:hidden = :hidden AND :adult = :adult)"
+        } else {
+            VISIBLE
+        }
+    }
+}
+
+const VISIBLE: &str = "
+    EXISTS (SELECT 1 FROM item_categories c
+        WHERE c.source_id = i.source_id AND c.kind = i.kind AND c.item_id = i.id
+          AND c.category_id NOT IN (SELECT value FROM json_each(:hidden)))
+    AND NOT EXISTS (SELECT 1 FROM item_categories c
+        WHERE c.source_id = i.source_id AND c.kind = i.kind AND c.item_id = i.id
+          AND c.category_id IN (SELECT value FROM json_each(:adult)))";
+
+const ITEM: &str = "i.source_id, i.kind, i.id, i.name, i.image, i.number, i.added, i.rating, i.archive_days";
+
+fn read_item(row: &Row) -> rusqlite::Result<Item> {
+    Ok(Item {
+        source_id: row.get(0)?,
+        kind: read_kind(row, 1)?,
+        id: row.get(2)?,
+        name: row.get(3)?,
+        image: row.get(4)?,
+        number: row.get(5)?,
+        added: row.get(6)?,
+        rating: row.get(7)?,
+        archive_days: row.get(8)?,
+    })
+}
+
+fn read_kind(row: &Row, column: usize) -> rusqlite::Result<Kind> {
+    let code = row.get(column)?;
+    Kind::from_code(code).ok_or(rusqlite::Error::IntegralValueOutOfRange(column, code))
+}
+
+fn json(ids: &[String]) -> String {
+    serde_json::Value::from(ids).to_string()
+}
+
+#[derive(Debug, Clone)]
+pub struct ProgressRow {
+    pub source_id: i64,
+    /// Empty for a film.
+    pub series_id: String,
+    pub item_id: String,
+    pub name: String,
+    pub label: String,
+    pub image: Option<String>,
+    pub resume: Resume,
+}
+
+const PROGRESS: &str = "source_id, series_id, item_id, name, label, image, position, duration, completed, updated_at";
+
+fn read_progress(row: &Row) -> rusqlite::Result<ProgressRow> {
+    Ok(ProgressRow {
+        source_id: row.get(0)?,
+        series_id: row.get(1)?,
+        item_id: row.get(2)?,
+        name: row.get(3)?,
+        label: row.get(4)?,
+        image: row.get(5)?,
+        resume: Resume {
+            position: row.get(6)?,
+            duration: row.get(7)?,
+            completed: row.get(8)?,
+            updated_at: row.get(9)?,
+        },
+    })
+}
+
+pub struct SourceRow {
+    pub source: Source,
+    pub secret: String,
+    pub revision: i64,
+    pub live_formats: Vec<String>,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut db = Connection::open(path)?;
+        db.busy_timeout(Duration::from_secs(15))?;
+        // Readers go on while a synchronisation writes.
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        db.pragma_update(None, "synchronous", "NORMAL")?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        migrate(&mut db)?;
+        Ok(Self { db })
+    }
+
+    // ------------------------------------------------------------- sources --
+
+    pub fn sources(&self) -> Result<Vec<SourceRow>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT id, name, type, synced_at, secret, revision, live_formats FROM sources ORDER BY id",
+        )?;
+        let rows = query.query_map([], |row| {
+            Ok(SourceRow {
+                source: Source {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    source_type: if row.get::<_, i64>(2)? == 0 { SourceType::Xtream } else { SourceType::M3u },
+                    synced_at: row.get(3)?,
+                },
+                secret: row.get(4)?,
+                revision: row.get(5)?,
+                live_formats: serde_json::from_str(&row.get::<_, String>(6)?).unwrap_or_default(),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn source(&self, id: i64) -> Result<SourceRow> {
+        self.sources()?.into_iter().find(|row| row.source.id == id).ok_or(Error::NotFound)
+    }
+
+    pub fn add_source(
+        &self,
+        name: &str,
+        source_type: SourceType,
+        secret: &str,
+        live_formats: &[String],
+    ) -> Result<i64> {
+        self.db.execute(
+            "INSERT INTO sources (name, type, secret, live_formats) VALUES (?1, ?2, ?3, ?4)",
+            params![name, source_type as i64, secret, json(live_formats)],
+        )?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    pub fn rename_source(&self, id: i64, name: &str) -> Result<()> {
+        self.db.execute("UPDATE sources SET name = ?2 WHERE id = ?1", params![id, name])?;
+        Ok(())
+    }
+
+    /// Its address or account changed: what was synchronised is out of date.
+    pub fn source_changed(&self, id: i64, source_type: SourceType, live_formats: &[String]) -> Result<()> {
+        self.db.execute(
+            "UPDATE sources SET type = ?2, live_formats = ?3, revision = revision + 1, synced_at = NULL WHERE id = ?1",
+            params![id, source_type as i64, json(live_formats)],
+        )?;
+        self.db.execute("DELETE FROM details WHERE source_id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn set_live_formats(&self, id: i64, live_formats: &[String]) -> Result<()> {
+        self.db.execute("UPDATE sources SET live_formats = ?2 WHERE id = ?1", params![id, json(live_formats)])?;
+        Ok(())
+    }
+
+    pub fn remove_source(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM sources WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    // ----------------------------------------------------------- catalogue --
+
+    /// Puts `catalog` in place of the current one, all or nothing. `seal`
+    /// encrypts an address for the item it belongs to.
+    pub fn replace_catalog(
+        &mut self,
+        source_id: i64,
+        revision: i64,
+        now: i64,
+        catalog: &Catalog,
+        seal: impl Fn(&str, &str) -> Result<Vec<u8>>,
+    ) -> Result<()> {
+        let write = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let current = "SELECT 1 FROM sources WHERE id = ?1 AND revision = ?2";
+        if !write.prepare(current)?.exists([source_id, revision])? {
+            return Err(Error::SourceChanged);
+        }
+        for table in ["categories", "items", "item_categories", "addresses"] {
+            write.execute(&format!("DELETE FROM {table} WHERE source_id = ?1"), [source_id])?;
+        }
+        for kind in Kind::ALL {
+            write_listing(&write, source_id, kind, catalog.listing(kind), &seal)?;
+        }
+        {
+            let mut address = write.prepare("INSERT OR REPLACE INTO addresses VALUES (?1, ?2, ?3)")?;
+            for (id, value) in &catalog.episode_addresses {
+                address.execute(params![source_id, id, seal(id, value)?])?;
+            }
+            let mut details = write.prepare("INSERT OR REPLACE INTO details VALUES (?1, ?2, ?3, ?4, ?5)")?;
+            for show in &catalog.shows {
+                let json = serde_json::to_string(show).map_err(|_| Error::InvalidResponse)?;
+                details.execute(params![source_id, Kind::Series.code(), show.id, json, now])?;
+            }
+        }
+        write.execute(
+            "DELETE FROM details WHERE source_id = ?1 AND NOT EXISTS (SELECT 1 FROM items i
+                WHERE i.source_id = details.source_id AND i.kind = details.kind AND i.id = details.item_id)",
+            [source_id],
+        )?;
+        write.execute("UPDATE sources SET synced_at = ?2 WHERE id = ?1", [source_id, now])?;
+        write.commit()?;
+        Ok(())
+    }
+
+    /// Id and name, in the provider's order.
+    pub fn category_names(&self, source_id: i64, kind: Kind) -> Result<Vec<(String, String)>> {
+        let mut query = self
+            .db
+            .prepare_cached("SELECT id, name FROM categories WHERE source_id = ?1 AND kind = ?2 ORDER BY position")?;
+        let rows = query.query_map([source_id, kind.code()], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The categories with the user's choices, pinned ones first, and whether
+    /// each is hidden.
+    pub fn categories(&self, source_id: i64, kind: Kind) -> Result<Vec<(Category, bool)>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT c.id, c.name, coalesce(p.pinned, 0), coalesce(p.hidden, 0),
+                (SELECT count(*) FROM item_categories l
+                 WHERE l.source_id = c.source_id AND l.kind = c.kind AND l.category_id = c.id)
+             FROM categories c
+             LEFT JOIN category_choices p ON p.source_id = c.source_id AND p.kind = c.kind AND p.category_id = c.id
+             WHERE c.source_id = ?1 AND c.kind = ?2
+             ORDER BY coalesce(p.pinned, 0) DESC, c.position",
+        )?;
+        let rows = query.query_map([source_id, kind.code()], |row| {
+            let count: i64 = row.get(4)?;
+            Ok((Category { id: row.get(0)?, name: row.get(1)?, pinned: row.get(2)?, count: count as u64 }, row.get(3)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn choose_category(&self, source_id: i64, kind: Kind, id: &str, column: &'static str, on: bool) -> Result<()> {
+        self.db.execute(
+            &format!(
+                "INSERT INTO category_choices (source_id, kind, category_id, {column}) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT DO UPDATE SET {column} = excluded.{column}"
+            ),
+            params![source_id, kind.code(), id, on],
+        )?;
+        Ok(())
+    }
+
+    pub fn hidden_categories(&self, source_id: i64, kind: Kind) -> Result<Vec<String>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT category_id FROM category_choices WHERE source_id = ?1 AND kind = ?2 AND hidden = 1",
+        )?;
+        let rows = query.query_map([source_id, kind.code()], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// `order` is one of the engine's own clauses.
+    #[allow(clippy::too_many_arguments)]
+    pub fn items(
+        &self,
+        source_id: i64,
+        kind: Kind,
+        category: Option<&str>,
+        order: &'static str,
+        offset: u64,
+        limit: u64,
+        veil: &Veil,
+    ) -> Result<Vec<Item>> {
+        // The two forms let SQLite start from the category's own index.
+        let from = if category.is_some() {
+            "item_categories l JOIN items i ON i.source_id = l.source_id AND i.kind = l.kind AND i.id = l.item_id
+             WHERE l.source_id = :source AND l.kind = :kind AND l.category_id = :category"
+        } else {
+            "items i WHERE i.source_id = :source AND i.kind = :kind AND :category IS NULL"
+        };
+        let mut query = self.db.prepare_cached(&format!(
+            "SELECT {ITEM} FROM {from} AND {} ORDER BY {order} LIMIT :limit OFFSET :offset",
+            veil.visible()
+        ))?;
+        let rows = query.query_map(
+            named_params! {
+                ":source": source_id, ":kind": kind.code(), ":category": category,
+                ":hidden": json(&veil.hidden), ":adult": json(&veil.adult),
+                ":limit": limit as i64, ":offset": offset as i64,
+            },
+            read_item,
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Best matches first: the exact name, names starting with the query,
+    /// names with a word starting like its first word, then the rest.
+    pub fn search(&self, source_id: i64, kind: Kind, tokens: &[String], limit: u64, veil: &Veil) -> Result<Vec<Item>> {
+        let words: String = (0..tokens.len()).map(|at| format!(" AND instr(i.search, :word{at}) > 0")).collect();
+        let visible = veil.visible();
+        let sql = format!(
+            "SELECT {ITEM} FROM items i WHERE i.source_id = :source AND i.kind = :kind {words} AND {visible}
+             ORDER BY CASE
+                 WHEN i.search = :all THEN 0
+                 WHEN substr(i.search, 1, length(:all)) = :all THEN 1
+                 WHEN substr(i.search, 1, length(:word0)) = :word0 OR instr(i.search, ' ' || :word0) > 0 THEN 2
+                 ELSE 3 END, length(i.search), i.search
+             LIMIT :limit"
+        );
+        let mut query = self.db.prepare_cached(&sql)?;
+        let (all, hidden, adult) = (tokens.join(" "), json(&veil.hidden), json(&veil.adult));
+        let names: Vec<String> = (0..tokens.len()).map(|at| format!(":word{at}")).collect();
+        let (code, limit) = (kind.code(), limit as i64);
+        let mut values: Vec<(&str, &dyn rusqlite::ToSql)> = vec![
+            (":source", &source_id),
+            (":kind", &code),
+            (":all", &all),
+            (":hidden", &hidden),
+            (":adult", &adult),
+            (":limit", &limit),
+        ];
+        values.extend(names.iter().zip(tokens).map(|(name, token)| (name.as_str(), token as &dyn rusqlite::ToSql)));
+        let rows = query.query_map(values.as_slice(), read_item)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn item(&self, source_id: i64, kind: Kind, id: &str) -> Result<Option<(Item, Option<String>)>> {
+        let sql =
+            format!("SELECT {ITEM}, i.extension FROM items i WHERE i.source_id = ?1 AND i.kind = ?2 AND i.id = ?3");
+        let mut query = self.db.prepare_cached(&sql)?;
+        Ok(query.query_row(params![source_id, kind.code(), id], |row| Ok((read_item(row)?, row.get(9)?))).optional()?)
+    }
+
+    pub fn is_visible(&self, source_id: i64, kind: Kind, id: &str, veil: &Veil) -> Result<bool> {
+        let sql = format!(
+            "SELECT 1 FROM items i WHERE i.source_id = :source AND i.kind = :kind AND i.id = :id AND {}",
+            veil.visible()
+        );
+        let mut query = self.db.prepare_cached(&sql)?;
+        Ok(query.exists(named_params! {
+            ":source": source_id, ":kind": kind.code(), ":id": id,
+            ":hidden": json(&veil.hidden), ":adult": json(&veil.adult),
+        })?)
+    }
+
+    pub fn address(&self, source_id: i64, item_id: &str) -> Result<Option<Vec<u8>>> {
+        let mut query =
+            self.db.prepare_cached("SELECT address FROM addresses WHERE source_id = ?1 AND item_id = ?2")?;
+        Ok(query.query_row(params![source_id, item_id], |row| row.get(0)).optional()?)
+    }
+
+    /// A page's JSON and when it was fetched.
+    pub fn details(&self, source_id: i64, kind: Kind, id: &str) -> Result<Option<(String, i64)>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT json, fetched_at FROM details WHERE source_id = ?1 AND kind = ?2 AND item_id = ?3",
+        )?;
+        Ok(query.query_row(params![source_id, kind.code(), id], |row| Ok((row.get(0)?, row.get(1)?))).optional()?)
+    }
+
+    pub fn set_details(&self, source_id: i64, kind: Kind, id: &str, json: &str, now: i64) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO details VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![source_id, kind.code(), id, json, now],
+        )?;
+        Ok(())
+    }
+
+    // ---------------------------------------------------------- user lists --
+
+    pub fn save(&self, list: i64, item: &Item, now: i64) -> Result<()> {
+        self.db.execute(
+            "INSERT OR IGNORE INTO saved VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![list, item.source_id, item.kind.code(), item.id, item.name, item.image, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn unsave(&self, list: i64, source_id: i64, kind: Kind, id: &str) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM saved WHERE list = ?1 AND source_id = ?2 AND kind = ?3 AND item_id = ?4",
+            params![list, source_id, kind.code(), id],
+        )?;
+        Ok(())
+    }
+
+    /// Latest first, and whether the provider still has each.
+    pub fn saved(&self, list: i64) -> Result<Vec<(Item, bool)>> {
+        let mut query = self.db.prepare_cached(
+            "SELECT s.source_id, s.kind, s.item_id, coalesce(i.name, s.name), coalesce(i.image, s.image),
+                    i.number, i.added, i.rating, coalesce(i.archive_days, 0), i.id IS NOT NULL
+             FROM saved s LEFT JOIN items i ON i.source_id = s.source_id AND i.kind = s.kind AND i.id = s.item_id
+             WHERE s.list = ?1 ORDER BY s.saved_at DESC, s.item_id",
+        )?;
+        let rows = query.query_map([list], |row| Ok((read_item(row)?, row.get(9)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // ------------------------------------------------------------ progress --
+
+    pub fn save_progress(&mut self, rows: &[ProgressRow]) -> Result<()> {
+        let write = self.db.transaction()?;
+        {
+            let mut save = write
+                .prepare_cached("INSERT OR REPLACE INTO progress VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)")?;
+            for row in rows {
+                let Resume { position, duration, completed, updated_at } = row.resume;
+                save.execute(params![
+                    row.source_id,
+                    row.series_id,
+                    row.item_id,
+                    row.name,
+                    row.label,
+                    row.image,
+                    position,
+                    duration,
+                    completed,
+                    updated_at
+                ])?;
+            }
+        }
+        write.commit()?;
+        Ok(())
+    }
+
+    /// Every episode watched of a series, or a film's own entry with an empty
+    /// `series_id` and its id.
+    pub fn progress(&self, source_id: i64, series_id: &str, item_id: Option<&str>) -> Result<HashMap<String, Resume>> {
+        let mut query = self.db.prepare_cached(&format!(
+            "SELECT {PROGRESS} FROM progress WHERE source_id = ?1 AND series_id = ?2 AND (?3 IS NULL OR item_id = ?3)"
+        ))?;
+        let rows = query.query_map(params![source_id, series_id, item_id], read_progress)?;
+        rows.map(|row| Ok(row.map(|row| (row.item_id, row.resume))?)).collect()
+    }
+
+    /// Unfinished films and the latest episode of each series, latest first.
+    pub fn recent(&self) -> Result<Vec<ProgressRow>> {
+        let mut query = self.db.prepare_cached(&format!(
+            "SELECT {PROGRESS} FROM (
+                SELECT *, row_number() OVER (
+                    PARTITION BY source_id, series_id, iif(series_id = '', item_id, '')
+                    ORDER BY updated_at DESC, item_id DESC) AS place
+                FROM progress)
+             WHERE place = 1 AND (series_id <> '' OR completed = 0)
+             ORDER BY updated_at DESC, item_id DESC"
+        ))?;
+        let rows = query.query_map([], read_progress)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn forget_progress(&self, source_id: i64, series_id: &str, item_id: Option<&str>) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM progress WHERE source_id = ?1 AND series_id = ?2 AND (?3 IS NULL OR item_id = ?3)",
+            params![source_id, series_id, item_id],
+        )?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ settings --
+
+    pub fn settings(&self) -> Result<Option<String>> {
+        Ok(self.db.query_row("SELECT json FROM settings WHERE id = 1", [], |row| row.get(0)).optional()?)
+    }
+
+    pub fn set_settings(&self, json: &str) -> Result<()> {
+        self.db.execute("INSERT OR REPLACE INTO settings VALUES (1, ?1)", [json])?;
+        Ok(())
+    }
+}
+
+fn migrate(db: &mut Connection) -> Result<()> {
+    let version = |db: &Connection| db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0));
+    let known = MIGRATIONS.len() as i64;
+    if version(db)? == known {
+        return Ok(());
+    }
+    // Another process may be doing the same: look again once alone.
+    let write = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let from = version(&write)?;
+    if from > known {
+        return Err(Error::NewerDatabase);
+    }
+    for migration in &MIGRATIONS[from as usize..] {
+        write.execute_batch(migration)?;
+    }
+    write.pragma_update(None, "user_version", known)?;
+    write.commit()?;
+    Ok(())
+}
+
+fn write_listing(
+    write: &Transaction,
+    source_id: i64,
+    kind: Kind,
+    listing: &Listing,
+    seal: impl Fn(&str, &str) -> Result<Vec<u8>>,
+) -> Result<()> {
+    let code = kind.code();
+    let mut category = write.prepare_cached("INSERT INTO categories VALUES (?1, ?2, ?3, ?4, ?5)")?;
+    for (position, (id, name)) in listing.categories.iter().enumerate() {
+        category.execute(params![source_id, code, id, position as i64, name])?;
+    }
+    let mut item =
+        write.prepare_cached("INSERT INTO items VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)")?;
+    let mut link = write.prepare_cached("INSERT OR IGNORE INTO item_categories VALUES (?1, ?2, ?3, ?4)")?;
+    let mut address = write.prepare_cached("INSERT OR REPLACE INTO addresses VALUES (?1, ?2, ?3)")?;
+    for (position, row) in listing.rows.iter().enumerate() {
+        item.execute(params![
+            source_id,
+            code,
+            row.id,
+            position as i64,
+            row.name,
+            row.search,
+            row.image,
+            row.number,
+            row.added,
+            row.rating,
+            row.archive_days,
+            row.extension
+        ])?;
+        for id in &row.categories {
+            link.execute(params![source_id, code, id, row.id])?;
+        }
+        if let Some(value) = &row.address {
+            address.execute(params![source_id, row.id, seal(&row.id, value)?])?;
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,24 @@
+//! Le moteur du lecteur IPTV, sans interface : ce que la fenêtre et l'outil en
+//! ligne de commande partagent.
+//!
+//! [`Engine`] est le point d'entrée. Ses appels sont bloquants : ceux qui
+//! contactent le fournisseur se font hors du fil de l'interface.
+mod catalog;
+pub mod categories;
+mod engine;
+mod error;
+pub mod http;
+mod m3u;
+mod model;
+pub mod playback;
+pub mod progress;
+mod store;
+mod text;
+pub mod time;
+pub mod vault;
+mod xtream;
+
+pub use engine::{Engine, ItemQuery, Listed, Settings, Sort, SyncReport};
+pub use error::{Error, Result};
+pub use model::*;
+pub use progress::{Continue, Resume};

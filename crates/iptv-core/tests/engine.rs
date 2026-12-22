@@ -1,0 +1,477 @@
+mod support;
+use iptv_core::{
+    Engine, Error, Item, ItemQuery, Kind, Sort, SourceType, Target,
+    progress::NextKind,
+    vault::{MemoryVault, Vault},
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use support::*;
+
+fn ids(items: &[Item]) -> Vec<&str> {
+    items.iter().map(|item| item.id.as_str()).collect()
+}
+
+fn all(source_id: i64, kind: Kind) -> ItemQuery<'static> {
+    ItemQuery { source_id, kind, category: None, sort: Sort::Provider, offset: 0, limit: 100 }
+}
+
+fn episode(id: &str) -> Target {
+    Target::Episode { series_id: "301".into(), id: id.into() }
+}
+
+fn contains(haystack: &[u8], needle: &str) -> bool {
+    haystack.windows(needle.len()).any(|part| part == needle.as_bytes())
+}
+
+#[test]
+fn a_source_is_added_synchronised_and_browsed() {
+    let bench = bench();
+    let engine = &bench.engine;
+    let source = engine.add_xtream(" Maison ", &format!("{}/", bench.provider.address), " alice ", PASSWORD).unwrap();
+    assert_eq!((source.name.as_str(), source.source_type, source.synced_at), ("Maison", SourceType::Xtream, None));
+    assert!(engine.needs_sync(source.id).unwrap());
+
+    let mut steps = Vec::new();
+    let report = engine.sync(source.id, |kind| steps.push(kind)).unwrap();
+    assert_eq!(steps, Kind::ALL);
+    assert_eq!((report.live, report.movies, report.series, report.skipped), (2, 4, 1, 1));
+    assert!(!engine.needs_sync(source.id).unwrap());
+
+    let live = engine.categories(source.id, Kind::Live).unwrap();
+    let live: Vec<_> = live.iter().map(|c| (c.id.as_str(), c.name.as_str(), c.count)).collect();
+    assert_eq!(live, [("1", "FR | Généralistes", 1), ("2", "Sport", 1)]);
+
+    let channels = engine.items(&all(source.id, Kind::Live)).unwrap();
+    assert_eq!(ids(&channels), ["101", "102"]);
+    assert_eq!((channels[0].number, channels[0].archive_days), (Some(1), 7));
+    assert_eq!(channels[1].image, None);
+
+    let movies = |sort| engine.items(&ItemQuery { category: Some("10"), sort, ..all(source.id, Kind::Movie) }).unwrap();
+    assert_eq!(ids(&movies(Sort::Provider)), ["201", "202", "203", "204"]);
+    assert_eq!(ids(&movies(Sort::Recent)), ["201", "202", "203", "204"]);
+    assert_eq!(ids(&movies(Sort::Rating)), ["201", "202", "203", "204"]);
+    assert_eq!(ids(&movies(Sort::Name)), ["203", "201", "204", "202"]);
+    let page = engine.items(&ItemQuery { offset: 1, limit: 2, ..all(source.id, Kind::Movie) }).unwrap();
+    assert_eq!(ids(&page), ["202", "203"]);
+}
+
+#[test]
+fn a_wrong_password_or_a_dead_server_adds_nothing() {
+    let bench = bench();
+    let engine = &bench.engine;
+    let add = |server: &str, password: &str| engine.add_xtream("x", server, USER, password).unwrap_err();
+    assert!(matches!(add(&bench.provider.address, "wrong"), Error::Rejected));
+    assert!(matches!(add("http://127.0.0.1:9", PASSWORD), Error::Unreachable));
+    assert!(matches!(add("ftp://x", PASSWORD), Error::InvalidAddress));
+    assert!(matches!(add(&bench.provider.address, "  "), Error::MissingCredentials));
+    bench.provider.set("login", Reply::Raw(200, "<html>".into()));
+    assert!(matches!(add(&bench.provider.address, PASSWORD), Error::InvalidResponse));
+    bench.provider.set("login", Reply::Raw(503, String::new()));
+    assert!(matches!(add(&bench.provider.address, PASSWORD), Error::Http(503)));
+    bench.provider.set("login", Reply::Silence);
+    assert!(matches!(add(&bench.provider.address, PASSWORD), Error::Timeout));
+    assert!(engine.sources().unwrap().is_empty());
+}
+
+#[test]
+fn no_message_ever_repeats_the_credentials() {
+    let bench = bench();
+    for reply in [
+        Reply::Raw(500, String::new()),
+        Reply::Cut,
+        Reply::Raw(200, "{".into()),
+        Reply::Redirect("http://127.0.0.1:9/x".into()),
+    ] {
+        bench.provider.set("login", reply);
+        let error = bench.engine.add_xtream("x", &bench.provider.address, USER, PASSWORD).unwrap_err();
+        let text = format!("{error} {error:?}");
+        assert!(!text.contains(PASSWORD) && !text.contains(USER) && !text.contains("127.0.0.1"), "{text}");
+    }
+}
+
+#[test]
+fn the_same_account_is_only_added_once() {
+    let bench = bench();
+    let id = bench.source();
+    let again = bench.engine.add_xtream("y", &bench.provider.address, USER, PASSWORD);
+    assert!(matches!(again, Err(Error::AlreadyAdded)));
+    // Changing the source itself is not adding it again.
+    bench.engine.change_xtream(id, &bench.provider.address, USER, PASSWORD).unwrap();
+    assert!(bench.engine.needs_sync(id).unwrap());
+}
+
+#[test]
+fn a_failed_synchronisation_keeps_the_catalogue() {
+    let bench = bench();
+    let id = bench.source();
+    let sync = || bench.engine.sync(id, |_| {});
+    for (key, reply) in [
+        ("get_series", Reply::Cut),
+        ("get_series", Reply::Raw(500, String::new())),
+        ("get_series", Reply::Raw(200, "[{\"series_id\": 1".into())),
+        ("get_vod_streams", Reply::Json(json!({"user_info": {"auth": 0}}))),
+    ] {
+        bench.provider.set(key, reply);
+        assert!(sync().is_err());
+        assert_eq!(bench.engine.items(&all(id, Kind::Movie)).unwrap().len(), 4);
+    }
+    for key in ["get_live_streams", "get_vod_streams", "get_series"] {
+        bench.provider.json(key, json!([]));
+    }
+    assert!(matches!(sync(), Err(Error::EmptyCatalog)));
+    assert_eq!(bench.engine.items(&all(id, Kind::Live)).unwrap().len(), 2);
+}
+
+#[test]
+fn a_provider_without_some_parts_is_accepted() {
+    let bench = bench();
+    let source = bench.engine.add_xtream("x", &bench.provider.address, USER, PASSWORD).unwrap();
+    bench.provider.json("get_series_categories", Value::Null);
+    bench.provider.json("get_series", json!(false));
+    // Some panels send an object instead of a list.
+    bench.provider.json("get_live_streams", json!({"0": {"stream_id": 101, "name": "Une", "category_id": "1"}}));
+    let report = bench.engine.sync(source.id, |_| {}).unwrap();
+    assert_eq!((report.live, report.movies, report.series), (1, 4, 0));
+}
+
+#[test]
+fn a_new_catalogue_replaces_the_old_one_and_keeps_the_user_s_own() {
+    let bench = bench();
+    let (id, engine) = (bench.source(), &bench.engine);
+    engine.set_favorite(id, Kind::Movie, "201", true).unwrap();
+    engine.set_favorite(id, Kind::Movie, "203", true).unwrap();
+    engine.pin_category(id, Kind::Movie, "10", true).unwrap();
+    bench
+        .provider
+        .json("get_vod_streams", json!([{"stream_id": 203, "name": "Spider-Man (2002)", "category_id": "10"}]));
+    engine.sync(id, |_| {}).unwrap();
+    assert_eq!(ids(&engine.items(&all(id, Kind::Movie)).unwrap()), ["203"]);
+    let mut favorites: Vec<_> =
+        engine.favorites().unwrap().into_iter().map(|entry| (entry.item.name, entry.available)).collect();
+    favorites.sort();
+    assert_eq!(favorites, [("Spider-Man (2002)".into(), true), ("Spider-Man: No Way Home".into(), false)]);
+    assert!(engine.categories(id, Kind::Movie).unwrap()[0].pinned);
+}
+
+#[test]
+fn changing_the_source_during_a_synchronisation_discards_it() {
+    let bench = bench();
+    let id = bench.source();
+    let result = bench.engine.sync(id, |kind| {
+        if kind == Kind::Series {
+            bench.engine.change_xtream(id, &bench.provider.address, USER, PASSWORD).unwrap();
+        }
+    });
+    assert!(matches!(result, Err(Error::SourceChanged)));
+    let result = bench.engine.sync(id, |kind| {
+        if kind == Kind::Live {
+            assert!(matches!(bench.engine.sync(id, |_| {}), Err(Error::Busy)));
+        }
+    });
+    assert!(result.is_ok());
+}
+
+#[test]
+fn search_ranks_matches_and_ignores_accents() {
+    let bench = bench();
+    let (id, engine) = (bench.source(), &bench.engine);
+    let search = |query: &str| engine.search(id, query, &Kind::ALL, 10).unwrap();
+    assert_eq!(ids(&search("spider man")), ["203", "201", "202"]);
+    assert_eq!(ids(&search("MAN amaz")), ["202"]);
+    assert_eq!(ids(&search("chaine")), ["101"]);
+    assert_eq!(ids(&search("bureau")), ["301"]);
+    assert_eq!(ids(&search("b")), [""; 0]);
+    assert_eq!(ids(&search("100% _ ' \"")), [""; 0]);
+    assert_eq!(engine.search(id, "spider", &[Kind::Movie], 2).unwrap().len(), 2);
+    assert!(engine.search(id, "spider", &[Kind::Live], 10).unwrap().is_empty());
+}
+
+#[test]
+fn hidden_and_adult_categories_are_left_out_everywhere() {
+    let bench = bench();
+    let (id, engine) = (bench.source(), &bench.engine);
+    engine.set_favorite(id, Kind::Movie, "204", true).unwrap();
+    let names = |hidden: bool| {
+        let list = if hidden { engine.hidden_categories(id, Kind::Movie) } else { engine.categories(id, Kind::Movie) };
+        list.unwrap().into_iter().map(|category| category.name).collect::<Vec<_>>()
+    };
+
+    // A hidden category hides the titles that are nowhere else.
+    engine.hide_category(id, Kind::Movie, "10", true).unwrap();
+    assert_eq!((names(false), names(true)), (vec!["Films X".to_string()], vec!["Action".to_string()]));
+    assert_eq!(ids(&engine.search(id, "spider", &[Kind::Movie], 10).unwrap()), ["204"]);
+    let open = engine.items(&ItemQuery { category: Some("10"), ..all(id, Kind::Movie) });
+    assert!(matches!(open, Err(Error::Blocked)));
+    assert!(matches!(engine.movie(id, "203"), Err(Error::Blocked)));
+    // The same id in another kind is another category.
+    assert_eq!(engine.items(&all(id, Kind::Live)).unwrap().len(), 2);
+    engine.hide_category(id, Kind::Movie, "10", false).unwrap();
+
+    // The adult lock hides a title that has any adult category.
+    engine.update_settings(|settings| settings.adult_lock = true).unwrap();
+    assert_eq!((names(false), names(true)), (vec!["Action".to_string()], vec![]));
+    assert_eq!(ids(&engine.items(&all(id, Kind::Movie)).unwrap()), ["201", "202", "203"]);
+    assert!(engine.favorites().unwrap().is_empty());
+    let target = Target::Movie { id: "204".into() };
+    assert!(matches!(engine.address(id, &target), Err(Error::Blocked)));
+    assert!(matches!(engine.address(id, &Target::Movie { id: "999".into() }), Err(Error::Blocked)));
+    engine.update_settings(|settings| settings.adult_lock = false).unwrap();
+    assert_eq!(engine.favorites().unwrap().len(), 1);
+}
+
+#[test]
+fn addresses_are_built_for_the_player() {
+    let bench = bench();
+    let id = bench.source();
+    let address = |target: Target| bench.engine.address(id, &target).unwrap().reveal().to_owned();
+    let base = &bench.provider.address;
+    assert_eq!(address(Target::Live { id: "101".into() }), format!("{base}/live/alice/s3cret-pass/101.ts"));
+    assert_eq!(address(Target::Movie { id: "201".into() }), format!("{base}/movie/alice/s3cret-pass/201.mkv"));
+    // The list did not give this film's container: its page does.
+    assert_eq!(address(Target::Movie { id: "203".into() }), format!("{base}/movie/alice/s3cret-pass/203.avi"));
+    assert_eq!(address(episode("402")), format!("{base}/series/alice/s3cret-pass/402.mkv"));
+    assert!(matches!(bench.engine.address(id, &episode("999")), Err(Error::NotFound)));
+    let past = Target::CatchUp { id: "101".into(), start: 1_794_139_200, minutes: 60 };
+    assert_eq!(address(past), format!("{base}/timeshift/alice/s3cret-pass/60/2026-11-08:12-00/101.ts"));
+}
+
+#[test]
+fn pages_are_kept_and_survive_an_absent_provider() {
+    let bench = bench();
+    let id = bench.source();
+    let series = bench.engine.series(id, "301").unwrap();
+    assert_eq!(series.episodes().count(), 4);
+    bench.engine.series(id, "301").unwrap();
+    assert_eq!(bench.provider.requests(), ["get_series_info"], "the second time comes from the database");
+    bench.provider.set("get_vod_info", Reply::Raw(500, String::new()));
+    assert!(matches!(bench.engine.movie(id, "203"), Err(Error::Http(500))));
+    bench.provider.json("get_vod_info", json!({"info": [], "movie_data": []}));
+    assert!(matches!(bench.engine.movie(id, "203"), Err(Error::NotFound)));
+}
+
+#[test]
+fn a_series_goes_from_one_episode_to_the_next() {
+    let bench = bench();
+    let (id, engine) = (bench.source(), &bench.engine);
+    let series = engine.series(id, "301").unwrap();
+    let next = || engine.next_episode(id, &series).unwrap().unwrap();
+    let shelf = || {
+        let entries = engine.continue_watching(10).unwrap();
+        entries.into_iter().map(|e| (e.id, e.episode.map_or(String::new(), |e| e.1), e.position)).collect::<Vec<_>>()
+    };
+    let one = |label: &str, position| vec![("301".to_string(), label.to_string(), position)];
+    assert_eq!(next(), ("401".into(), NextKind::Start));
+    assert!(shelf().is_empty());
+
+    engine.save_progress(id, &episode("401"), 300., 1000.).unwrap();
+    assert_eq!(next(), ("401".into(), NextKind::Resume));
+    assert_eq!(shelf(), one("S1 E01", 300));
+    let resume = engine.resume(id, &episode("401")).unwrap().unwrap();
+    assert_eq!((resume.position, resume.duration, resume.completed), (300, 1000, false));
+
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    engine.save_progress(id, &episode("403"), 990., 1000.).unwrap();
+    assert_eq!(next(), ("501".into(), NextKind::Next));
+    assert_eq!(shelf(), one("S2 E01", 0));
+
+    engine.mark_episodes(id, "301", &["501", "ignored"], true).unwrap();
+    assert!(shelf().is_empty(), "nothing is left after the last episode");
+    assert_eq!(next(), ("401".into(), NextKind::Rewatch));
+
+    engine.mark_episodes(id, "301", &["401", "402", "403"], false).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    engine.mark_episodes(id, "301", &["401", "402"], true).unwrap();
+    assert_eq!(next(), ("403".into(), NextKind::Next));
+
+    engine.forget_progress(id, Kind::Series, "301").unwrap();
+    assert!(engine.series_progress(id, "301").unwrap().is_empty());
+}
+
+#[test]
+fn films_are_continued_until_they_are_watched() {
+    let bench = bench();
+    let (id, engine) = (bench.source(), &bench.engine);
+    let film = |id: &str| Target::Movie { id: id.into() };
+    let shelf = || engine.continue_watching(10).unwrap().into_iter().map(|e| (e.id, e.position)).collect::<Vec<_>>();
+    engine.save_progress(id, &film("201"), 600.7, 7200.).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    engine.save_progress(id, &film("202"), 60., 7200.).unwrap();
+    assert_eq!(shelf(), [("202".into(), 60), ("201".into(), 600)]);
+    assert_eq!(engine.continue_watching(1).unwrap().len(), 1);
+    engine.save_progress(id, &film("202"), 9999., 7200.).unwrap();
+    assert_eq!(shelf(), [("201".into(), 600)]);
+    engine.forget_progress(id, Kind::Movie, "201").unwrap();
+    assert!(shelf().is_empty());
+    // A channel has no position, and nonsense is not saved.
+    engine.save_progress(id, &Target::Live { id: "101".into() }, 60., 0.).unwrap();
+    engine.save_progress(id, &film("201"), f64::NAN, 10.).unwrap();
+    assert!(shelf().is_empty());
+    assert!(matches!(engine.save_progress(id, &film("999"), 60., 100.), Err(Error::NotFound)));
+}
+
+#[test]
+fn the_guide_and_the_account_are_read() {
+    let bench = bench();
+    let id = bench.source();
+    bench.provider.json(
+        "get_short_epg",
+        json!({"epg_listings": [
+            {"title": "Sm91cm5hbA==", "description": "", "start_timestamp": "100", "stop_timestamp": "200"}
+        ]}),
+    );
+    assert_eq!(bench.engine.guide(id, "101", 4).unwrap()[0].title, "Journal");
+    let account = bench.engine.account(id).unwrap().unwrap();
+    assert_eq!(
+        (account.status.as_str(), account.expires_at, account.max_connections),
+        ("Active", Some(1893456000), Some(2))
+    );
+}
+
+#[test]
+fn settings_are_kept_between_runs() {
+    let bench = bench();
+    let path = bench.folder.path().join("iptv.db");
+    assert_eq!(bench.engine.settings().unwrap().volume, 100.);
+    bench.engine.update_settings(|settings| (settings.volume, settings.auto_next) = (250., false)).unwrap();
+    let again = Engine::open(&path, bench.vault.clone(), options()).unwrap();
+    let settings = again.settings().unwrap();
+    assert_eq!((settings.volume, settings.auto_next), (100., false));
+}
+
+#[test]
+fn the_password_never_reaches_the_disk() {
+    let bench = bench();
+    let id = bench.source();
+    let text = format!(
+        "#EXTM3U\n#EXTINF:-1 group-title=\"Info\" tvg-logo=\"http://h/{PASSWORD}/a.png\",Une\n{0}/live/{USER}/{PASSWORD}/1.ts\n\
+         #EXTINF:-1 group-title=\"Drames\",Show S01E01\n{0}/series/{USER}/{PASSWORD}/2.mkv\n",
+        bench.provider.address
+    );
+    bench.provider.set("/get.php", Reply::Raw(200, text));
+    let url = format!("{}/get.php?username={USER}&password={PASSWORD}", bench.provider.address);
+    let m3u = bench.engine.add_m3u("Fichier", &url).unwrap();
+    bench.engine.sync(m3u.id, |_| {}).unwrap();
+    for target in [Target::Live { id: "101".into() }, episode("401")] {
+        bench.engine.address(id, &target).unwrap();
+    }
+    let files = bench.files();
+    assert!(contains(&files, "Maison"), "the check below reads the right files");
+    assert!(!contains(&files, PASSWORD));
+    assert!(!contains(&files, USER));
+}
+
+#[test]
+fn an_m3u_file_is_browsed_and_played() {
+    let bench = bench();
+    let engine = &bench.engine;
+    bench.provider.set(
+        "/list.m3u",
+        Reply::Raw(
+            200,
+            "#EXTM3U\n\
+        #EXTINF:-1 group-title=\"Info\",Une\nhttp://cdn.example/1.ts?token=abc\n\
+        #EXTINF:-1 group-title=\"Films\",Heat\nhttp://cdn.example/heat.mkv\n\
+        #EXTINF:-1 group-title=\"Drames\",Show S01E02\nhttp://cdn.example/s/2.mkv\n\
+        #EXTINF:-1 group-title=\"Drames\",Show S01E01 - Début\nhttp://cdn.example/s/1.mkv\n"
+                .into(),
+        ),
+    );
+    let source = engine.add_m3u("", &format!("{}/list.m3u", bench.provider.address)).unwrap();
+    assert_eq!((source.name.as_str(), source.source_type), ("127.0.0.1", SourceType::M3u));
+    let id = source.id;
+    engine.sync(id, |_| {}).unwrap();
+    let first = |kind| engine.items(&all(id, kind)).unwrap().remove(0);
+
+    let channel = Target::Live { id: first(Kind::Live).id };
+    assert_eq!(engine.address(id, &channel).unwrap().reveal(), "http://cdn.example/1.ts?token=abc");
+    assert!(engine.guide(id, &first(Kind::Live).id, 3).unwrap().is_empty());
+    assert_eq!(engine.movie(id, &first(Kind::Movie).id).unwrap().details.name, "Heat");
+
+    let show = engine.series(id, &first(Kind::Series).id).unwrap();
+    let episodes: Vec<_> = show.episodes().map(|(_, e)| (e.number, e.title.clone(), e.id.clone())).collect();
+    assert_eq!((episodes[0].0, episodes[0].1.as_str()), (1, "Début"));
+    let target = Target::Episode { series_id: show.id.clone(), id: episodes[0].2.clone() };
+    assert_eq!(engine.address(id, &target).unwrap().reveal(), "http://cdn.example/s/1.mkv");
+    engine.save_progress(id, &target, 95., 100.).unwrap();
+    let next = engine.continue_watching(5).unwrap().remove(0);
+    assert_eq!((next.name.as_str(), next.episode.unwrap().1.as_str()), ("Show", "S1 E02"));
+}
+
+#[test]
+fn a_file_refused_with_884_becomes_an_xtream_source() {
+    let bench = bench();
+    let refused = Reply::Raw(884, String::new());
+    bench.provider.set("/get.php", refused.clone());
+    bench.provider.set("/list.m3u", refused);
+    let base = &bench.provider.address;
+    let add = |address: String| bench.engine.add_m3u("x", &address);
+    assert!(matches!(add(format!("{base}/list.m3u")), Err(Error::PlaylistRefused)));
+    assert!(matches!(add(format!("{base}/get.php?username={USER}&password=wrong")), Err(Error::Rejected)));
+    let source = add(format!("{base}/get.php?username={USER}&password={PASSWORD}&type=m3u_plus")).unwrap();
+    assert_eq!(source.source_type, SourceType::Xtream);
+    assert_eq!(bench.engine.sync(source.id, |_| {}).unwrap().movies, 4);
+}
+
+#[test]
+fn removing_a_source_forgets_everything_about_it() {
+    let bench = bench();
+    let id = bench.source();
+    bench.engine.set_favorite(id, Kind::Live, "101", true).unwrap();
+    bench.engine.save_progress(id, &Target::Movie { id: "201".into() }, 60., 100.).unwrap();
+    bench.engine.remove_source(id).unwrap();
+    assert!(bench.engine.sources().unwrap().is_empty());
+    assert!(bench.engine.favorites().unwrap().is_empty());
+    assert!(bench.engine.continue_watching(5).unwrap().is_empty());
+    assert!(matches!(bench.engine.sync(id, |_| {}), Err(Error::NotFound)));
+}
+
+#[test]
+fn a_lost_vault_is_explained_and_repaired_by_typing_the_account_again() {
+    let bench = bench();
+    let id = bench.source();
+    let path = bench.folder.path().join("iptv.db");
+    let engine = Engine::open(&path, Arc::new(MemoryVault::default()), options()).unwrap();
+    assert!(matches!(engine.sync(id, |_| {}), Err(Error::Vault(_))));
+    assert_eq!(engine.items(&all(id, Kind::Movie)).unwrap().len(), 4);
+    engine.change_xtream(id, &bench.provider.address, USER, PASSWORD).unwrap();
+    engine.sync(id, |_| {}).unwrap();
+}
+
+#[test]
+fn a_vault_that_refuses_adds_nothing() {
+    struct Broken;
+    impl Vault for Broken {
+        fn get(&self, _: &str) -> iptv_core::Result<Option<Vec<u8>>> {
+            Ok(None)
+        }
+        fn set(&self, _: &str, _: &[u8]) -> iptv_core::Result<()> {
+            Err(Error::Vault("fermé".into()))
+        }
+        fn remove(&self, _: &str) -> iptv_core::Result<()> {
+            Ok(())
+        }
+    }
+    let provider = Provider::start();
+    let folder = tempfile::tempdir().unwrap();
+    let engine = Engine::open(folder.path().join("a.db"), Arc::new(Broken), options()).unwrap();
+    assert!(matches!(engine.add_xtream("x", &provider.address, USER, PASSWORD), Err(Error::Vault(_))));
+    assert!(engine.sources().unwrap().is_empty());
+}
+
+#[test]
+fn the_catalogue_stays_readable_during_a_synchronisation() {
+    let bench = bench();
+    let id = bench.source();
+    let many: Vec<Value> =
+        (0..30_000).map(|n| json!({"stream_id": n, "name": format!("Film {n}"), "category_id": "10"})).collect();
+    bench.provider.json("get_vod_streams", json!(many));
+    std::thread::scope(|scope| {
+        let sync = scope.spawn(|| bench.engine.sync(id, |_| {}));
+        while !sync.is_finished() {
+            let count = bench.engine.items(&ItemQuery { limit: 5, ..all(id, Kind::Movie) }).unwrap().len();
+            assert!(count == 4 || count == 5, "never empty, never half done: {count}");
+        }
+        assert_eq!(sync.join().unwrap().unwrap().movies, 30_000);
+    });
+}

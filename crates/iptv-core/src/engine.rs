@@ -1,0 +1,856 @@
+use crate::{
+    Error, Result, categories,
+    http::{Http, HttpOptions},
+    m3u,
+    model::{Account, Category, Details, Item, Kind, Movie, Programme, SecretUrl, Series, Source, SourceType, Target},
+    playback::SubtitleChoice,
+    progress::{Continue, NextKind, Resume, episode_label, is_completed, next_episode},
+    store::{ProgressRow, SourceRow, Store, Veil},
+    text::{clip, search_tokens},
+    time::now_ms,
+    vault::Vault,
+    xtream::Xtream,
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use ring::{
+    aead::{Aad, CHACHA20_POLY1305, LessSafeKey, NONCE_LEN, Nonce, UnboundKey},
+    rand::{SecureRandom, SystemRandom},
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
+use url::Url;
+
+/// A catalogue older than this is worth refreshing.
+const FRESH_SECONDS: i64 = 6 * 3600;
+/// A film's or a series' page: new episodes must show up the same day.
+const DETAILS_SECONDS: i64 = 6 * 3600;
+
+const FAVORITES: i64 = 0;
+const WATCH_LATER: i64 = 1;
+
+/// Everything the application does, behind one shareable value. Calls block:
+/// those that contact the provider belong on a thread of their own.
+pub struct Engine {
+    path: PathBuf,
+    store: Mutex<Store>,
+    vault: Arc<dyn Vault>,
+    http: Http,
+    syncing: Mutex<HashSet<i64>>,
+}
+
+/// A source's credentials, as the vault keeps them.
+#[derive(Serialize, Deserialize)]
+struct Secret {
+    /// Encrypts the addresses of an M3U file in the database.
+    key: String,
+    access: Access,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Access {
+    Xtream { server: String, username: String, password: String },
+    M3u { url: String },
+}
+
+impl Access {
+    fn source_type(&self) -> SourceType {
+        match self {
+            Access::Xtream { .. } => SourceType::Xtream,
+            Access::M3u { .. } => SourceType::M3u,
+        }
+    }
+
+    /// The same account at the same place, whatever the password.
+    fn is_same(&self, other: &Access) -> bool {
+        match (self, other) {
+            (Access::Xtream { server, username, .. }, Access::Xtream { server: s, username: u, .. }) => {
+                server == s && username == u
+            }
+            (Access::M3u { url }, Access::M3u { url: other }) => url == other,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sort {
+    /// The provider's order.
+    #[default]
+    Provider,
+    Name,
+    /// Latest added first.
+    Recent,
+    Rating,
+}
+
+#[derive(Debug, Clone)]
+pub struct ItemQuery<'a> {
+    pub source_id: i64,
+    pub kind: Kind,
+    /// `None` for the whole kind.
+    pub category: Option<&'a str>,
+    pub sort: Sort,
+    pub offset: u64,
+    pub limit: u64,
+}
+
+/// An entry of the favourites or of "watch later".
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Listed {
+    pub item: Item,
+    /// False when the provider no longer lists it.
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SyncReport {
+    pub live: usize,
+    pub movies: usize,
+    pub series: usize,
+    /// Lines the provider sent without a usable name, id or category.
+    pub skipped: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// 0 to 100, linear in amplitude (see `playback::mpv_volume`).
+    pub volume: f64,
+    /// Play the next episode when one ends.
+    pub auto_next: bool,
+    /// Leaves out every category and title for adults.
+    pub adult_lock: bool,
+    /// `None`: subtitles off.
+    pub subtitle: Option<SubtitleChoice>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { volume: 100., auto_next: true, adult_lock: false, subtitle: None }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Every write is a transaction: a panic elsewhere left nothing half done.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Engine {
+    /// Opens the database at `path`, making it if needed.
+    pub fn open(path: impl AsRef<Path>, vault: Arc<dyn Vault>, http: HttpOptions) -> Result<Self> {
+        let path = path.as_ref().to_owned();
+        Ok(Self {
+            store: Mutex::new(Store::open(&path)?),
+            path,
+            vault,
+            http: Http::new(http),
+            syncing: Mutex::default(),
+        })
+    }
+
+    fn store(&self) -> MutexGuard<'_, Store> {
+        lock(&self.store)
+    }
+
+    // ------------------------------------------------------------- sources --
+
+    pub fn sources(&self) -> Result<Vec<Source>> {
+        Ok(self.store().sources()?.into_iter().map(|row| row.source).collect())
+    }
+
+    /// Checks the account, then keeps it. The catalogue comes with `sync`.
+    pub fn add_xtream(&self, name: &str, server: &str, username: &str, password: &str) -> Result<Source> {
+        let (access, formats) = self.check_xtream(server, username, password)?;
+        self.add(name, access, &formats)
+    }
+
+    /// Reads the file once to check it. A provider that wants the Xtream API
+    /// instead (HTTP 884) gives an Xtream source.
+    pub fn add_m3u(&self, name: &str, address: &str) -> Result<Source> {
+        let (access, formats) = self.check_m3u(address)?;
+        self.add(name, access, &formats)
+    }
+
+    /// New address or account for a source; favourites and progress stay.
+    pub fn change_xtream(&self, id: i64, server: &str, username: &str, password: &str) -> Result<()> {
+        let (access, formats) = self.check_xtream(server, username, password)?;
+        self.change(id, access, &formats)
+    }
+
+    pub fn change_m3u(&self, id: i64, address: &str) -> Result<()> {
+        let (access, formats) = self.check_m3u(address)?;
+        self.change(id, access, &formats)
+    }
+
+    pub fn rename_source(&self, id: i64, name: &str) -> Result<()> {
+        let name = clip(name, 100);
+        if name.is_empty() { Ok(()) } else { self.store().rename_source(id, &name) }
+    }
+
+    /// Forgets the source with its catalogue, favourites and progress.
+    pub fn remove_source(&self, id: i64) -> Result<()> {
+        let row = self.store().source(id)?;
+        self.vault.remove(&row.secret)?;
+        self.store().remove_source(id)
+    }
+
+    /// The subscription, asked of the provider. `None` for an M3U file.
+    pub fn account(&self, id: i64) -> Result<Option<Account>> {
+        let row = self.store().source(id)?;
+        let Access::Xtream { server, username, password } = self.secret(&row)?.access else {
+            return Ok(None);
+        };
+        let login = self.xtream(&server, &username, &password)?.login()?;
+        self.store().set_live_formats(id, &login.live_formats)?;
+        Ok(Some(login.account))
+    }
+
+    fn xtream(&self, server: &str, username: &str, password: &str) -> Result<Xtream> {
+        Xtream::new(self.http.clone(), server, username, password)
+    }
+
+    fn check_xtream(&self, server: &str, username: &str, password: &str) -> Result<(Access, Vec<String>)> {
+        let client = self.xtream(server, username, password)?;
+        let login = client.login()?;
+        let access = Access::Xtream {
+            server: client.server().as_str().trim_end_matches('/').to_owned(),
+            username: username.trim().to_owned(),
+            password: password.trim().to_owned(),
+        };
+        Ok((access, login.live_formats))
+    }
+
+    fn check_m3u(&self, address: &str) -> Result<(Access, Vec<String>)> {
+        let url = m3u::parse_address(address)?;
+        match m3u::fetch(&self.http, &url)? {
+            m3u::Fetched::Catalog(_) => Ok((Access::M3u { url: url.into() }, Vec::new())),
+            m3u::Fetched::UseXtream(account) => {
+                self.check_xtream(&account.server, &account.username, &account.password)
+            }
+        }
+    }
+
+    fn refuse_duplicate(&self, access: &Access, except: Option<i64>) -> Result<()> {
+        let sources = self.store().sources()?;
+        for row in sources {
+            // A source whose secret is gone cannot be compared: not a duplicate.
+            if Some(row.source.id) != except && self.secret(&row).is_ok_and(|secret| secret.access.is_same(access)) {
+                return Err(Error::AlreadyAdded);
+            }
+        }
+        Ok(())
+    }
+
+    fn add(&self, name: &str, access: Access, formats: &[String]) -> Result<Source> {
+        self.refuse_duplicate(&access, None)?;
+        let name = Some(clip(name, 100)).filter(|name| !name.is_empty()).unwrap_or_else(|| access_label(&access));
+        let secret_name = format!("source-{}", hex(&random::<16>()?));
+        let source_type = access.source_type();
+        self.write_secret(&secret_name, &Secret { key: BASE64.encode(random::<32>()?), access })?;
+        let added = self.store().add_source(&name, source_type, &secret_name, formats);
+        match added {
+            Ok(id) => Ok(Source { id, name, source_type, synced_at: None }),
+            Err(error) => {
+                let _ = self.vault.remove(&secret_name);
+                Err(error)
+            }
+        }
+    }
+
+    fn change(&self, id: i64, access: Access, formats: &[String]) -> Result<()> {
+        self.refuse_duplicate(&access, Some(id))?;
+        let row = self.store().source(id)?;
+        let source_type = access.source_type();
+        // The key stays: the current catalogue remains playable until the next sync.
+        let key = match self.secret(&row) {
+            Ok(secret) => secret.key,
+            Err(_) => BASE64.encode(random::<32>()?),
+        };
+        self.write_secret(&row.secret, &Secret { key, access })?;
+        self.store().source_changed(id, source_type, formats)
+    }
+
+    fn secret(&self, row: &SourceRow) -> Result<Secret> {
+        let missing =
+            || Error::Vault("les identifiants de cette source n'y sont plus, il faut les saisir à nouveau".into());
+        let bytes = self.vault.get(&row.secret)?.ok_or_else(missing)?;
+        serde_json::from_slice(&bytes).map_err(|_| missing())
+    }
+
+    fn write_secret(&self, name: &str, secret: &Secret) -> Result<()> {
+        let bytes = serde_json::to_vec(secret).map_err(|_| Error::Vault("identifiants illisibles".into()))?;
+        self.vault.set(name, &bytes)
+    }
+
+    // ------------------------------------------------------- synchronising --
+
+    /// Whether the catalogue is missing or old enough to be refreshed.
+    pub fn needs_sync(&self, id: i64) -> Result<bool> {
+        let synced_at = self.store().source(id)?.source.synced_at;
+        Ok(synced_at.is_none_or(|at| !(0..FRESH_SECONDS).contains(&(now_ms() / 1000 - at))))
+    }
+
+    /// Downloads the whole catalogue and puts it in place of the current one,
+    /// which stays usable meanwhile and if anything fails. `progress` is told
+    /// each part as it starts, for an Xtream source.
+    pub fn sync(&self, id: i64, progress: impl FnMut(Kind)) -> Result<SyncReport> {
+        if !lock(&self.syncing).insert(id) {
+            return Err(Error::Busy);
+        }
+        struct Done<'a>(&'a Engine, i64);
+        impl Drop for Done<'_> {
+            fn drop(&mut self) {
+                lock(&self.0.syncing).remove(&self.1);
+            }
+        }
+        let _done = Done(self, id);
+
+        let row = self.store().source(id)?;
+        let secret = self.secret(&row)?;
+        let catalog = match &secret.access {
+            Access::Xtream { server, username, password } => {
+                let client = self.xtream(server, username, password)?;
+                // Panels answer a wrong password with empty lists: ask first.
+                let login = client.login()?;
+                self.store().set_live_formats(id, &login.live_formats)?;
+                Box::new(client.catalog(progress)?)
+            }
+            Access::M3u { url } => match m3u::fetch(&self.http, &m3u::parse_address(url)?)? {
+                m3u::Fetched::Catalog(catalog) => catalog,
+                m3u::Fetched::UseXtream(_) => return Err(Error::PlaylistRefused),
+            },
+        };
+        if catalog.is_empty() {
+            return Err(Error::EmptyCatalog);
+        }
+        let key = cipher(&secret.key)?;
+        // A connection of its own: the application goes on reading meanwhile.
+        Store::open(&self.path)?
+            .replace_catalog(id, row.revision, now_ms() / 1000, &catalog, |item, address| seal(&key, item, address))?;
+        Ok(SyncReport {
+            live: catalog.live.rows.len(),
+            movies: catalog.movies.rows.len(),
+            series: catalog.series.rows.len(),
+            skipped: Kind::ALL.into_iter().map(|kind| catalog.listing(kind).skipped).sum(),
+        })
+    }
+
+    // ------------------------------------------------------------ browsing --
+
+    fn veil(&self, store: &Store, source_id: i64, kind: Kind) -> Result<Veil> {
+        let hidden = store.hidden_categories(source_id, kind)?;
+        let adult = if read_settings(store)?.adult_lock {
+            let names = store.category_names(source_id, kind)?;
+            names.into_iter().filter(|(_, name)| categories::is_adult(name)).map(|(id, _)| id).collect()
+        } else {
+            Vec::new()
+        };
+        Ok(Veil { hidden, adult })
+    }
+
+    /// The categories to show: pinned first, then the provider's order.
+    pub fn categories(&self, source_id: i64, kind: Kind) -> Result<Vec<Category>> {
+        self.split_categories(source_id, kind, false)
+    }
+
+    /// Those the user hid, to bring them back.
+    pub fn hidden_categories(&self, source_id: i64, kind: Kind) -> Result<Vec<Category>> {
+        self.split_categories(source_id, kind, true)
+    }
+
+    fn split_categories(&self, source_id: i64, kind: Kind, hidden: bool) -> Result<Vec<Category>> {
+        let store = self.store();
+        let adult = self.veil(&store, source_id, kind)?.adult;
+        let all = store.categories(source_id, kind)?;
+        Ok(all
+            .into_iter()
+            .filter(|(c, h)| *h == hidden && !adult.contains(&c.id))
+            .map(|(category, _)| category)
+            .collect())
+    }
+
+    pub fn pin_category(&self, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<()> {
+        self.store().choose_category(source_id, kind, id, "pinned", on)
+    }
+
+    pub fn hide_category(&self, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<()> {
+        self.store().choose_category(source_id, kind, id, "hidden", on)
+    }
+
+    pub fn items(&self, query: &ItemQuery) -> Result<Vec<Item>> {
+        let store = self.store();
+        let veil = self.veil(&store, query.source_id, query.kind)?;
+        if query.category.is_some_and(|id| veil.hidden.iter().chain(&veil.adult).any(|blocked| blocked == id)) {
+            return Err(Error::Blocked);
+        }
+        let order = match query.sort {
+            Sort::Provider => "i.position",
+            Sort::Name => "i.search, i.position",
+            Sort::Recent => "i.added DESC NULLS LAST, i.position",
+            Sort::Rating => "i.rating DESC NULLS LAST, i.position",
+        };
+        store.items(query.source_id, query.kind, query.category, order, query.offset, query.limit, &veil)
+    }
+
+    /// The best matches of each kind, in `kinds`' order, `limit` for each. A
+    /// query under two letters finds nothing.
+    pub fn search(&self, source_id: i64, query: &str, kinds: &[Kind], limit: u64) -> Result<Vec<Item>> {
+        let Some(tokens) = search_tokens(query) else {
+            return Ok(Vec::new());
+        };
+        let store = self.store();
+        let mut found = Vec::new();
+        for kind in kinds {
+            let veil = self.veil(&store, source_id, *kind)?;
+            found.extend(store.search(source_id, *kind, &tokens, limit, &veil)?);
+        }
+        Ok(found)
+    }
+
+    /// Refuses a title that the restrictions leave out.
+    fn check_open(&self, store: &Store, source_id: i64, kind: Kind, id: &str) -> Result<()> {
+        let veil = self.veil(store, source_id, kind)?;
+        if store.item(source_id, kind, id)?.is_some() {
+            if store.is_visible(source_id, kind, id, &veil)? { Ok(()) } else { Err(Error::Blocked) }
+        } else if read_settings(store)?.adult_lock {
+            // Not in the catalogue: nothing says it is not locked.
+            Err(Error::Blocked)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn movie(&self, source_id: i64, id: &str) -> Result<Movie> {
+        self.check_open(&self.store(), source_id, Kind::Movie, id)?;
+        let row = self.store().source(source_id)?;
+        if row.source.source_type == SourceType::M3u {
+            let (item, extension) = self.store().item(source_id, Kind::Movie, id)?.ok_or(Error::NotFound)?;
+            return Ok(Movie {
+                id: item.id,
+                details: Details { name: item.name, poster: item.image, ..Default::default() },
+                duration: 0,
+                extension: extension.unwrap_or_default(),
+            });
+        }
+        self.page(&row, Kind::Movie, id, |client| client.movie(id))
+    }
+
+    pub fn series(&self, source_id: i64, id: &str) -> Result<Series> {
+        self.check_open(&self.store(), source_id, Kind::Series, id)?;
+        let row = self.store().source(source_id)?;
+        self.page(&row, Kind::Series, id, |client| client.series(id))
+    }
+
+    /// A page from the database while it is recent, from the provider
+    /// otherwise, and the old one again when the provider does not answer.
+    fn page<T: Serialize + DeserializeOwned>(
+        &self,
+        row: &SourceRow,
+        kind: Kind,
+        id: &str,
+        fetch: impl FnOnce(&Xtream) -> Result<T>,
+    ) -> Result<T> {
+        let source_id = row.source.id;
+        let kept = self.store().details(source_id, kind, id)?;
+        let kept = kept.and_then(|(json, at)| Some((serde_json::from_str::<T>(&json).ok()?, at)));
+        let now = now_ms() / 1000;
+        let is_m3u = row.source.source_type == SourceType::M3u;
+        let kept = match kept {
+            Some((page, at)) if is_m3u || (0..DETAILS_SECONDS).contains(&(now - at)) => return Ok(page),
+            other => other.map(|(page, _)| page),
+        };
+        let Access::Xtream { server, username, password } = self.secret(row)?.access else {
+            return Err(Error::NotFound);
+        };
+        match fetch(&self.xtream(&server, &username, &password)?) {
+            Ok(page) => {
+                if let Ok(json) = serde_json::to_string(&page) {
+                    self.store().set_details(source_id, kind, id, &json, now)?;
+                }
+                Ok(page)
+            }
+            Err(error) => kept.ok_or(error),
+        }
+    }
+
+    /// A channel's current programme and the next ones. Empty for an M3U file.
+    pub fn guide(&self, source_id: i64, channel_id: &str, limit: usize) -> Result<Vec<Programme>> {
+        self.check_open(&self.store(), source_id, Kind::Live, channel_id)?;
+        let row = self.store().source(source_id)?;
+        match self.secret(&row)?.access {
+            Access::Xtream { server, username, password } => {
+                self.xtream(&server, &username, &password)?.guide(channel_id, limit)
+            }
+            Access::M3u { .. } => Ok(Vec::new()),
+        }
+    }
+
+    /// The address to give the player.
+    pub fn address(&self, source_id: i64, target: &Target) -> Result<SecretUrl> {
+        let (kind, listed, played) = match target {
+            Target::Live { id } | Target::CatchUp { id, .. } => (Kind::Live, id, id),
+            Target::Movie { id } => (Kind::Movie, id, id),
+            Target::Episode { series_id, id } => (Kind::Series, series_id, id),
+        };
+        self.check_open(&self.store(), source_id, kind, listed)?;
+        let row = self.store().source(source_id)?;
+        let secret = self.secret(&row)?;
+        match &secret.access {
+            Access::M3u { .. } => {
+                if matches!(target, Target::CatchUp { .. }) {
+                    return Err(Error::NotFound);
+                }
+                let sealed = self.store().address(source_id, played)?.ok_or(Error::NotFound)?;
+                Ok(SecretUrl::new(unseal(&cipher(&secret.key)?, played, sealed)?))
+            }
+            Access::Xtream { server, username, password } => {
+                let extension = match target {
+                    Target::Live { .. } | Target::CatchUp { .. } => None,
+                    Target::Movie { id } => {
+                        let listed = self.store().item(source_id, kind, id)?.and_then(|(_, extension)| extension);
+                        Some(match listed {
+                            Some(extension) => extension,
+                            None => self.movie(source_id, id)?.extension,
+                        })
+                    }
+                    Target::Episode { series_id, id } => {
+                        let series = self.series(source_id, series_id)?;
+                        let episode = series.episodes().find(|(_, episode)| episode.id == *id);
+                        Some(episode.ok_or(Error::NotFound)?.1.extension.clone())
+                    }
+                };
+                self.xtream(server, username, password)?.address(target, extension.as_deref(), &row.live_formats)
+            }
+        }
+    }
+
+    // --------------------------------------------- favourites, watch later --
+
+    pub fn set_favorite(&self, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<()> {
+        self.set_saved(FAVORITES, source_id, kind, id, on)
+    }
+
+    pub fn favorites(&self) -> Result<Vec<Listed>> {
+        self.saved(FAVORITES)
+    }
+
+    pub fn set_watch_later(&self, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<()> {
+        self.set_saved(WATCH_LATER, source_id, kind, id, on)
+    }
+
+    pub fn watch_later(&self) -> Result<Vec<Listed>> {
+        self.saved(WATCH_LATER)
+    }
+
+    fn set_saved(&self, list: i64, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<()> {
+        let store = self.store();
+        if !on {
+            return store.unsave(list, source_id, kind, id);
+        }
+        let (item, _) = store.item(source_id, kind, id)?.ok_or(Error::NotFound)?;
+        store.save(list, &item, now_ms())
+    }
+
+    fn saved(&self, list: i64) -> Result<Vec<Listed>> {
+        let store = self.store();
+        let mut kept = Vec::new();
+        for (item, available) in store.saved(list)? {
+            match self.check_open(&store, item.source_id, item.kind, &item.id) {
+                Ok(()) => kept.push(Listed { item, available }),
+                Err(Error::Blocked) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(kept)
+    }
+
+    // ------------------------------------------------------------ progress --
+
+    /// Where a film or an episode was left.
+    pub fn resume(&self, source_id: i64, target: &Target) -> Result<Option<Resume>> {
+        let (series, id) = match target {
+            Target::Movie { id } => ("", id),
+            Target::Episode { series_id, id } => (series_id.as_str(), id),
+            _ => return Ok(None),
+        };
+        Ok(self.store().progress(source_id, series, Some(id))?.remove(id))
+    }
+
+    /// Every episode started or watched of a series, by id.
+    pub fn series_progress(&self, source_id: i64, series_id: &str) -> Result<HashMap<String, Resume>> {
+        self.store().progress(source_id, series_id, None)
+    }
+
+    /// The episode to offer when a series is opened.
+    pub fn next_episode(&self, source_id: i64, series: &Series) -> Result<Option<(String, NextKind)>> {
+        let progress = self.series_progress(source_id, &series.id)?;
+        Ok(next_episode(series, &progress).map(|(id, kind)| (id.to_owned(), kind)))
+    }
+
+    /// Saves a position, in seconds. See `progress::Pace` for when. A channel
+    /// has none: nothing happens.
+    pub fn save_progress(&self, source_id: i64, target: &Target, position: f64, duration: f64) -> Result<()> {
+        if !position.is_finite() || !duration.is_finite() || position < 0. || duration < 0. {
+            return Ok(());
+        }
+        let duration = duration as i64;
+        let position = if duration > 0 { (position as i64).min(duration) } else { position as i64 };
+        let mut store = self.store();
+        let row = match target {
+            Target::Live { .. } | Target::CatchUp { .. } => return Ok(()),
+            Target::Movie { id } => {
+                let item = store.item(source_id, Kind::Movie, id)?.ok_or(Error::NotFound)?.0;
+                ProgressRow {
+                    source_id,
+                    series_id: String::new(),
+                    item_id: item.id,
+                    name: item.name,
+                    label: String::new(),
+                    image: item.image,
+                    resume: resume_at(position, duration),
+                }
+            }
+            Target::Episode { series_id, id } => {
+                let series = kept_series(&store, source_id, series_id)?.ok_or(Error::NotFound)?;
+                let label = label_of(&series, id).ok_or(Error::NotFound)?;
+                let (name, image) = name_and_image(&store, source_id, &series)?;
+                ProgressRow {
+                    source_id,
+                    series_id: series_id.clone(),
+                    item_id: id.clone(),
+                    name,
+                    label,
+                    image,
+                    resume: resume_at(position, duration),
+                }
+            }
+        };
+        store.save_progress(&[row])
+    }
+
+    /// Marks episodes watched or not. Those that are not in the series are
+    /// ignored.
+    pub fn mark_episodes(&self, source_id: i64, series_id: &str, ids: &[&str], watched: bool) -> Result<()> {
+        let mut store = self.store();
+        let series = kept_series(&store, source_id, series_id)?.ok_or(Error::NotFound)?;
+        let known = store.progress(source_id, series_id, None)?;
+        let (name, image) = name_and_image(&store, source_id, &series)?;
+        let chosen: Vec<_> = series.episodes().filter(|(_, episode)| ids.contains(&episode.id.as_str())).collect();
+        let (now, count) = (now_ms(), chosen.len() as i64);
+        let rows: Vec<ProgressRow> = chosen
+            .into_iter()
+            .enumerate()
+            .map(|(at, (season, episode))| {
+                let duration = known.get(&episode.id).map_or(0, |entry| entry.duration);
+                let duration = if duration > 0 { duration } else { episode.duration };
+                // The latest decides what is offered next: the last one when
+                // marking watched, the first when starting again.
+                let age = if watched { count - 1 - at as i64 } else { at as i64 };
+                ProgressRow {
+                    source_id,
+                    series_id: series_id.to_owned(),
+                    item_id: episode.id.clone(),
+                    name: name.clone(),
+                    label: episode_label(season.number, episode.number),
+                    image: image.clone(),
+                    resume: Resume {
+                        position: if watched { duration } else { 0 },
+                        duration,
+                        completed: watched,
+                        updated_at: now - age,
+                    },
+                }
+            })
+            .collect();
+        store.save_progress(&rows)
+    }
+
+    /// Unfinished films, and each series at the episode to watch, latest
+    /// first. After a finished episode this is the next one, which may need
+    /// the provider: call it off the interface's thread.
+    pub fn continue_watching(&self, limit: usize) -> Result<Vec<Continue>> {
+        let recent = self.store().recent()?;
+        let mut unreachable = HashSet::new();
+        let mut entries = Vec::new();
+        for row in recent {
+            if entries.len() == limit {
+                break;
+            }
+            let (kind, id) = if row.series_id.is_empty() {
+                (Kind::Movie, row.item_id.clone())
+            } else {
+                (Kind::Series, row.series_id.clone())
+            };
+            match self.check_open(&self.store(), row.source_id, kind, &id) {
+                Ok(()) => {}
+                Err(Error::Blocked) => continue,
+                Err(error) => return Err(error),
+            }
+            let entry = |episode, position, duration| Continue {
+                source_id: row.source_id,
+                kind,
+                id: id.clone(),
+                name: row.name.clone(),
+                image: row.image.clone(),
+                episode,
+                position,
+                duration,
+            };
+            if kind == Kind::Movie {
+                entries.push(entry(None, row.resume.position, row.resume.duration));
+                continue;
+            }
+            if !row.resume.completed {
+                let episode = Some((row.item_id.clone(), row.label.clone()));
+                entries.push(entry(episode, row.resume.position, row.resume.duration));
+                continue;
+            }
+            // One provider that does not answer must not be waited for twice.
+            let series = if unreachable.contains(&row.source_id) {
+                kept_series(&self.store(), row.source_id, &id)?
+            } else {
+                match self.series(row.source_id, &id) {
+                    Ok(series) => Some(series),
+                    Err(Error::Database(error)) => return Err(error.into()),
+                    Err(error) => {
+                        if matches!(error, Error::Unreachable | Error::Timeout) {
+                            unreachable.insert(row.source_id);
+                        }
+                        None
+                    }
+                }
+            };
+            let Some(series) = series else { continue };
+            let progress = self.series_progress(row.source_id, &id)?;
+            let Some((next, NextKind::Next | NextKind::Resume)) = next_episode(&series, &progress) else { continue };
+            let Some(label) = label_of(&series, next) else { continue };
+            let known = progress.get(next);
+            let listed = series.episodes().find(|(_, episode)| episode.id == next).map_or(0, |(_, e)| e.duration);
+            entries.push(entry(
+                Some((next.to_owned(), label)),
+                known.map_or(0, |entry| entry.position),
+                known.map(|entry| entry.duration).filter(|duration| *duration > 0).unwrap_or(listed),
+            ));
+        }
+        Ok(entries)
+    }
+
+    /// Takes a title off "continue watching": a film loses its position, a
+    /// series the progress of all its episodes.
+    pub fn forget_progress(&self, source_id: i64, kind: Kind, id: &str) -> Result<()> {
+        match kind {
+            Kind::Live => Ok(()),
+            Kind::Movie => self.store().forget_progress(source_id, "", Some(id)),
+            Kind::Series => self.store().forget_progress(source_id, id, None),
+        }
+    }
+
+    // ------------------------------------------------------------ settings --
+
+    pub fn settings(&self) -> Result<Settings> {
+        read_settings(&self.store())
+    }
+
+    pub fn update_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<Settings> {
+        let store = self.store();
+        let mut settings = read_settings(&store)?;
+        change(&mut settings);
+        settings.volume = if settings.volume.is_finite() { settings.volume.clamp(0., 100.) } else { 100. };
+        if let Ok(json) = serde_json::to_string(&settings) {
+            store.set_settings(&json)?;
+        }
+        Ok(settings)
+    }
+}
+
+fn read_settings(store: &Store) -> Result<Settings> {
+    Ok(store.settings()?.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default())
+}
+
+fn resume_at(position: i64, duration: i64) -> Resume {
+    Resume { position, duration, completed: is_completed(position, duration), updated_at: now_ms() }
+}
+
+/// A series' page already in the database, however old.
+fn kept_series(store: &Store, source_id: i64, id: &str) -> Result<Option<Series>> {
+    Ok(store.details(source_id, Kind::Series, id)?.and_then(|(json, _)| serde_json::from_str(&json).ok()))
+}
+
+fn label_of(series: &Series, episode_id: &str) -> Option<String> {
+    let (season, episode) = series.episodes().find(|(_, episode)| episode.id == episode_id)?;
+    Some(episode_label(season.number, episode.number))
+}
+
+/// As the catalogue lists it, which is what the user knows it by.
+fn name_and_image(store: &Store, source_id: i64, series: &Series) -> Result<(String, Option<String>)> {
+    Ok(match store.item(source_id, Kind::Series, &series.id)? {
+        Some((item, _)) => (item.name, item.image.or_else(|| series.details.poster.clone())),
+        None => (series.details.name.clone(), series.details.poster.clone()),
+    })
+}
+
+fn access_label(access: &Access) -> String {
+    let (Access::Xtream { server: address, .. } | Access::M3u { url: address }) = access;
+    Url::parse(address).ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_else(|| "Source".into())
+}
+
+// ------------------------------------------------------------- encryption --
+
+fn random<const N: usize>() -> Result<[u8; N]> {
+    let mut bytes = [0; N];
+    SystemRandom::new().fill(&mut bytes).map_err(|_| Error::Vault("pas de hasard disponible".into()))?;
+    Ok(bytes)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn cipher(key: &str) -> Result<LessSafeKey> {
+    let bad = || Error::Vault("clé illisible".into());
+    let key = BASE64.decode(key).map_err(|_| bad())?;
+    Ok(LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, &key).map_err(|_| bad())?))
+}
+
+/// A random nonce, then the encrypted address, tied to its item.
+fn seal(key: &LessSafeKey, item_id: &str, address: &str) -> Result<Vec<u8>> {
+    let nonce = random::<NONCE_LEN>()?;
+    let mut data = address.as_bytes().to_vec();
+    key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(item_id), &mut data)
+        .map_err(|_| Error::Vault("chiffrement impossible".into()))?;
+    Ok([&nonce[..], &data].concat())
+}
+
+fn unseal(key: &LessSafeKey, item_id: &str, mut sealed: Vec<u8>) -> Result<String> {
+    // The key changed or the row was altered: a new synchronisation fixes both.
+    let bad = || Error::Vault("adresse illisible, il faut synchroniser la source".into());
+    if sealed.len() < NONCE_LEN {
+        return Err(bad());
+    }
+    let mut data = sealed.split_off(NONCE_LEN);
+    let nonce = Nonce::try_assume_unique_for_key(&sealed).map_err(|_| bad())?;
+    let plain = key.open_in_place(nonce, Aad::from(item_id), &mut data).map_err(|_| bad())?;
+    String::from_utf8(plain.to_vec()).map_err(|_| bad())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_only_opens_with_its_key_and_its_item() {
+        let key = |byte| cipher(&BASE64.encode([byte; 32])).unwrap();
+        let sealed = seal(&key(1), "a", "http://h/user/pass/1.ts").unwrap();
+        assert!(!sealed.windows(4).any(|part| part == b"pass"));
+        assert_ne!(sealed, seal(&key(1), "a", "http://h/user/pass/1.ts").unwrap());
+        assert_eq!(unseal(&key(1), "a", sealed.clone()).unwrap(), "http://h/user/pass/1.ts");
+        assert!(unseal(&key(1), "b", sealed.clone()).is_err());
+        assert!(unseal(&key(2), "a", sealed).is_err());
+        assert!(unseal(&key(1), "a", vec![1, 2]).is_err());
+    }
+}
