@@ -1,0 +1,57 @@
+name: Moteur
+
+# Teste le moteur sous Linux et Windows, et construit l'outil d'essai.
+on:
+  push:
+    paths: ["crates/**", "Cargo.*", "rustfmt.toml", ".github/workflows/moteur.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moteur-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt -p iptv-core -p iptv-cli --check
+      - run: cargo clippy --locked -p iptv-core -p iptv-cli --all-targets -- -D warnings
+      - run: cargo test --locked -p iptv-core -p iptv-cli
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Runtime C statique : rien d'autre a installer.
+      RUSTFLAGS: -C target-feature=+crt-static
+      LIBMPV_URL: https://github.com/Temp-37538/moderniptvplayer/releases/download/libmpv-2026-11-03-46787be250/mpv-dev-lgpl-x86_64-20261103-git-46787be250.7z
+      LIBMPV_SHA256: ce2563d352aac81c2e6e9b2b63e846ec847f4bdabdec74fb14c5b29049c161d7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      # Contient l'essai du vrai coffre de Windows.
+      - run: cargo test --locked -p iptv-core -p iptv-cli
+      - run: cargo build --release --locked -p iptv-cli
+      - name: Fetch libmpv and gather the files
+        run: |
+          set -euo pipefail
+          curl -fsSL -o mpv.7z "$LIBMPV_URL"
+          echo "$LIBMPV_SHA256  mpv.7z" | sha256sum -c -
+          mkdir -p out
+          7z e mpv.7z libmpv-2.dll -r -oout -y > /dev/null
+          cp target/release/iptv.exe out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: moteur-iptv
+          path: out/
+          if-no-files-found: error
+          retention-days: 14

@@ -2,7 +2,43 @@
 
 Lecteur IPTV natif en Rust, sans serveur : interface zgx, lecture mpv, données locales.
 
-Pour l'instant, le dépôt contient seulement les tests de faisabilité.
+Le dépôt contient le moteur, un outil en ligne de commande pour l'essayer, et les tests vidéo. L'interface n'est pas encore écrite.
+
+## Moteur
+
+- `crates/iptv-core` : fournisseur (Xtream et M3U), catalogue, recherche, favoris, reprise de lecture, réglages. `Engine` est le point d'entrée.
+- `crates/mpv-engine` : lecture avec libmpv.
+- `crates/iptv-cli` : l'outil `iptv`.
+
+### Où vont les données
+
+- Sous Windows, tout est dans `%LOCALAPPDATA%\iptv-native\iptv.db`, un fichier SQLite.
+- Les identifiants sont dans le Gestionnaire d'identification de Windows, jamais dans ce fichier ni dans les messages d'erreur.
+- Les adresses d'un fichier M3U contiennent souvent les identifiants : elles sont chiffrées dans la base, avec une clé gardée dans le même coffre.
+
+### L'essayer sous Windows
+
+1. Onglet **Actions**, workflow **Moteur**, dernière exécution : télécharger `moteur-iptv` et extraire tout le contenu.
+2. Lancer `iptv.exe`, puis taper `ajouter`.
+3. Une fois le catalogue téléchargé : `chercher spider man`, puis `lire 1`. `aide` donne toutes les commandes.
+
+### Règles reprises de moderniptvplayer
+
+Classement de la recherche, détection des catégories adultes, lecture des fichiers M3U, seuil « vu » à 92 %, épisode suivant, conversion d'un M3U refusé (HTTP 884) en compte Xtream. Les différences voulues :
+
+- une série garde tous ses épisodes, même si le fournisseur oublie une saison dans sa liste ;
+- les épisodes spéciaux (saison 0) passent après les autres ;
+- pour un M3U `get.php`, changer de mot de passe ne perd ni les favoris ni la progression ;
+- un catalogue vide ou incomplet ne remplace jamais celui qui est déjà là.
+
+### Développer
+
+```
+cargo test -p iptv-core -p iptv-cli
+cargo clippy -p iptv-core -p iptv-cli --all-targets -- -D warnings
+```
+
+Sous Linux, l'outil oublie les comptes en se fermant : seul le coffre de Windows est géré.
 
 ## Tests vidéo
 
