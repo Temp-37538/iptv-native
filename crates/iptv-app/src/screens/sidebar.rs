@@ -115,7 +115,7 @@ fn top(app: &App) -> View {
                 .w_full()
                 .gap(4.)
                 .items_center()
-                .child(div().flex_grow(1.).flex_basis(0.).min_w(0.).child(source_menu(&app).w_full()))
+                .child(column().flex_grow(1.).flex_basis(0.).min_w(0.).items_stretch().child(source_menu(&app)))
                 .child(fold)
         }),
     );
@@ -208,7 +208,11 @@ fn part(app: &App, kind: Kind, symbol: Icon, label: &'static str, links: [&'stat
             with!([app] move || unfolded() && !app.sidebar_folded.get()),
             with!([app] move |shown, _| shown.then(|| part_links(&app, kind, links))),
         );
-        column().w_full().items_stretch().child(hint(&app, trigger, label)).child(sub.w_full())
+        column()
+            .w_full()
+            .items_stretch()
+            .child(hint(&app, trigger, label))
+            .child(sub.flex_col().w_full().items_stretch())
     })
 }
 
@@ -257,6 +261,7 @@ fn foot(app: &App) -> View {
     let settings = ghost(Icon::Settings, "Réglages")
         .rounded(16.)
         .reactive_style(move || lit(current()))
+        .hover(|s| s.bg(rgb(SIDEBAR_ACCENT)).text_color(rgb(ON_SIDEBAR_ACCENT)))
         .on_click(with!([app] move || app.go(Route::Settings)))
         .tooltip("Réglages");
     row()

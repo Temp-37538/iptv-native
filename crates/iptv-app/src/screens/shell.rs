@@ -24,26 +24,24 @@ pub fn main_width(app: &App) -> f32 {
 }
 
 pub fn shell(app: &App) -> View {
-    let keys = with!([app] move |event: &mut zgx::input::EventContext| match &event.event {
-        InputEvent::KeyDown { key, modifiers, repeat: false } => {
-            let letter = match key {
-                Key::Character(letter) if modifiers.control => letter.as_str(),
-                _ => "",
-            };
-            if matches!(letter, "f" | "k") {
-                app.go(Route::Search);
-                event.prevent_default();
-            } else if letter == "b" {
-                app.fold_sidebar(!app.sidebar_folded.get_untracked());
-                event.prevent_default();
-            } else if modifiers.alt && *key == Key::ArrowLeft {
-                app.back();
-                event.prevent_default();
-            }
+    // Heard by the document: a key counts even with nothing focused.
+    let keys = with!([app] move |event: &InputEvent| {
+        if app.form.with_untracked(Option::is_some) {
+            return;
         }
-        // The mouse's back button.
-        InputEvent::PointerDown { button: PointerButton::Other(3 | 8), .. } => app.back(),
-        _ => {}
+        match event {
+            InputEvent::KeyDown { key: Key::Character(letter), modifiers, repeat: false } if modifiers.control => {
+                match letter.as_str() {
+                    "f" | "k" => app.go(Route::Search),
+                    "b" => app.fold_sidebar(!app.sidebar_folded.get_untracked()),
+                    _ => {}
+                }
+            }
+            InputEvent::KeyDown { key: Key::ArrowLeft, modifiers, repeat: false } if modifiers.alt => app.back(),
+            // The mouse's back button.
+            InputEvent::PointerDown { button: PointerButton::Other(3 | 8), .. } => app.back(),
+            _ => {}
+        }
     });
     overlay()
         .w_full()
@@ -52,7 +50,7 @@ pub fn shell(app: &App) -> View {
         .text_color(rgb(TEXT))
         .font_family(SANS)
         .text_size(14.)
-        .on_event(keys)
+        .on_document_event(keys)
         .child(
             switch(
                 with!([app] move || app.sources.with(Vec::is_empty)),
