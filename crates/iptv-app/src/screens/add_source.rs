@@ -1,15 +1,22 @@
 //! The pages that add a source: which kind, then its form.
 use super::{
+    cards::ZOOM,
     form::{icon_field, labelled, message},
     parts::page_title,
 };
 use crate::{
     app::{App, Peek, Route},
+    motion::{Ease, watch_pointer, while_on},
     ui::{rgb, *},
     with,
 };
 use iptv_core::SourceType;
-use zgx::{compose::prelude::*, reactive::Signal};
+use zgx::{
+    compose::prelude::*,
+    reactive::Signal,
+    scene::{BoxShadow, Transform},
+    theme::mix,
+};
 
 pub fn title(kind: SourceType) -> &'static str {
     match kind {
@@ -56,13 +63,25 @@ fn card(app: &App, kind: SourceType, symbol: Icon, about: &str) -> View {
     let (app, about) = (app.clone(), about.to_owned());
     component(move |cx| {
         let over = cx.state(false);
-        let mark = with!([over] move || match over.get() {
-            true => Styles::new().bg(rgb(PRIMARY)).text_color(rgb(ON_PRIMARY)),
-            false => Styles::new().bg(fade(PRIMARY, 0.1)).text_color(rgb(PRIMARY)),
+        let part = while_on(cx, ZOOM, Ease::Out, &over);
+        let mark = with!([part] move || {
+            let part = part.get();
+            Styles::new()
+                .bg(mix(fade(PRIMARY, 0.1), rgb(PRIMARY), part))
+                .text_color(mix(rgb(PRIMARY), rgb(ON_PRIMARY), part))
         });
-        let border = with!([over] move || {
-            Styles::new().border_color(if over.get() { fade(PRIMARY, 0.5) } else { fade(TEXT, 0.1) })
-        });
+        // It rises, with its shadow under it.
+        let raised = move || {
+            let part = part.get();
+            Styles::new().border_color(mix(fade(TEXT, 0.1), fade(PRIMARY, 0.5), part)).translate(0., -4. * part).shadow(
+                BoxShadow {
+                    color: fade(SHADOW, 0.3 * part),
+                    offset: Transform { x: 0., y: 8. },
+                    blur_radius: 10.,
+                    spread: -4.,
+                },
+            )
+        };
         plain(title(kind))
             .flex_col()
             .flex_grow(1.)
@@ -74,8 +93,9 @@ fn card(app: &App, kind: SourceType, symbol: Icon, about: &str) -> View {
             .rounded(12.)
             .bg(rgb(CARD))
             .border_1()
-            .reactive_style(border)
+            .reactive_style(raised)
             .hover(|s| s.bg(rgb(CARD)))
+            .active(|s| s.bg(rgb(CARD)).scale(0.99))
             .focus(|s| s.stroke(2., rgb(PRIMARY), StrokeAlign::Outside))
             .child(
                 row()
@@ -89,7 +109,7 @@ fn card(app: &App, kind: SourceType, symbol: Icon, about: &str) -> View {
             )
             .child(text(title(kind)).text_size(20.).font_weight(500))
             .child(muted(about, 14.).pt(16.).line_height(22.75).text_wrap(true).text_align(TextAlign::Center))
-            .on_event(super::parts::watch_pointer(over))
+            .on_event(watch_pointer(over))
             .on_click(move || app.go(Route::AddSource(Some(kind))))
     })
     .flex_grow(1.)

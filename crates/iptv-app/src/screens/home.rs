@@ -1,17 +1,17 @@
 //! The home page: what was started, and the sources.
 use super::{
-    cards::{content_width, kind_name, placeholder},
+    cards::{ZOOM, content_width, growing_poster, kind_name, placeholder},
     parts::*,
 };
 use crate::{
     app::{App, Load, Route},
-    media::picture,
+    motion::{Ease, on_hover, opening, watch_pointer, while_on},
     ui::{rgb, *},
     with,
 };
 use iptv_core::{Continue, Item, Kind, SourceType, Target, playback, time::now_ms};
 use std::rc::Rc;
-use zgx::{canvas::GradientStop, compose::prelude::*, reactive::Signal};
+use zgx::{canvas::GradientStop, compose::prelude::*, reactive::Signal, theme::mix};
 
 const CARD_GAP: f32 = 16.;
 
@@ -45,10 +45,7 @@ fn welcome(app: &App, cx: &mut Context) -> View {
 
 fn library(app: &App, cx: &mut Context) -> View {
     let quick = |symbol: Icon, label: &'static str, route: Route| {
-        secondary(Some(symbol), label)
-            .h(36.)
-            .px(14.)
-            .bg(rgb(BACKGROUND))
+        secondary_on(Some(symbol), label, rgb(BACKGROUND), rgb(RAISED))
             .border_color(fade(BORDER, 0.8))
             .on_click(with!([app] move || app.go(route.clone())))
     };
@@ -126,10 +123,9 @@ fn rail(app: &App, list: Rc<Vec<Continue>>, offset: Signal<f32>) -> View {
         });
         switch_or_none(useful, move |useful, _| {
             useful.then(|| {
-                icon_button(symbol, label)
+                icon_button_on(symbol, label, fade(BACKGROUND, 0.9))
                     .size(36., 36.)
                     .rounded(18.)
-                    .bg(fade(BACKGROUND, 0.9))
                     .border_1()
                     .border_color(rgb(BORDER))
                     .reactive_style(side.clone())
@@ -191,6 +187,7 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
     let ratio = if entry.duration > 0 { entry.position as f32 / entry.duration as f32 } else { 0. };
     component(with!([app] move |cx| {
         let over = cx.state(false);
+        let zoom = while_on(cx, ZOOM, Ease::Out, &over);
         let shade = [
             GradientStop { offset: 0., color: rgba(0) },
             GradientStop { offset: 1., color: rgba(0x0000_00b3) },
@@ -213,14 +210,7 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
             .overflow_hidden()
             .border_1()
             .border_color(fade(BORDER, 0.5))
-            .child(picture(
-                &app,
-                item.image.as_deref(),
-                ObjectFit::Cover,
-                (width - 2., height - 2.),
-                11.,
-                placeholder(Icon::Play, 32.),
-            ))
+            .child(growing_poster(&app, &item, (width - 2., height - 2.), placeholder(Icon::Play, 32.), zoom))
             .child(
                 div()
                     .absolute()
@@ -244,12 +234,11 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
             .child(row().absolute().left(8.).bottom(8.).child(bar(ratio, width - 18.)))
             .child(switch_or_none(with!([over] move || over.get()), move |over, _| {
                 over.then(|| {
-                    icon_button(Icon::X, "Retirer de la liste")
+                    icon_button_on(Icon::X, "Retirer de la liste", fade(BACKGROUND, 0.85))
                         .absolute()
                         .top(8.)
                         .right(8.)
                         .size(32., 32.)
-                        .bg(fade(BACKGROUND, 0.85))
                         .on_click(forget.clone())
                 })
             }));
@@ -328,7 +317,7 @@ fn playlist(app: &App, id: i64, name: &str, m3u: bool, cx: &mut Context) -> View
         .py(16.)
         .gap(24.)
         .items_center()
-        .child(
+        .child(on_hover(
             column()
                 .flex_grow(1.)
                 .flex_basis(0.)
@@ -338,14 +327,14 @@ fn playlist(app: &App, id: i64, name: &str, m3u: bool, cx: &mut Context) -> View
                 .cursor(Cursor::Pointer)
                 .role(zgx::semantics::Role::Button)
                 .accessible_label(name.to_owned())
-                .hover(|s| s.text_color(rgb(PRIMARY)))
                 .child(text(name.to_owned()).text_size(16.).font_weight(600).letter_spacing(-0.4).truncate())
                 .child(status.text_size(14.).text_color(rgb(MUTED)).truncate())
                 .on_click(with!([app] move || {
                     app.select_source(id);
                     app.go(Route::Browse(Kind::Live));
                 })),
-        )
+            |part| Styles::new().text_color(mix(rgb(TEXT), rgb(PRIMARY), part)),
+        ))
         .child(actions)
 }
 
@@ -362,7 +351,10 @@ fn more_menu(app: &App, id: i64, cx: &mut Context) -> View {
     let source =
         with!([app] move || app.sources.with_untracked(|all| all.iter().find(|source| source.id == id).cloned()));
     let edit = with!([app, source] move || { app.editing.set(source()); });
-    menu("Plus d'actions", cx.state(false), ghost_icon(Icon::Ellipsis, 32., "Plus d'actions"))
+    let open = cx.state(false);
+    let style = opening(cx, &open);
+    menu("Plus d'actions", open, ghost_icon(Icon::Ellipsis, 32., "Plus d'actions"))
+        .reactive_style(style)
         .w(200.)
         .p(4.)
         .rounded(6.)

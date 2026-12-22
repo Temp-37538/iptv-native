@@ -2,6 +2,7 @@
 use super::add_source;
 use crate::{
     app::{App, Route},
+    motion::opening,
     ui::{rgb, *},
     with,
 };
@@ -103,14 +104,14 @@ pub fn ghost(symbol: Icon, label: &str) -> View {
 
 /// The same without its icon.
 pub fn ghost_frame(label: &str) -> View {
-    plain(label)
+    let view = plain(label)
         .size(32., 32.)
         .shrink_0()
         .rounded(6.)
         .items_center()
         .justify_center()
-        .hover(|s| s.bg(fade(RAISED, 0.5)))
-        .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Inside))
+        .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Inside));
+    tinted(view, fade(RAISED, 0.), fade(RAISED, 0.5))
 }
 
 fn breadcrumb(app: &App, crumbs: Vec<Crumb>, narrow: bool) -> View {
@@ -169,7 +170,10 @@ fn hidden_crumbs(app: &App, crumbs: Vec<Crumb>) -> View {
                 .child(text(label).truncate())
                 .on_click(with!([app] move || app.go(route.clone())))
         });
-        menu("Chemin", cx.state(false), trigger)
+        let open = cx.state(false);
+        let style = opening(cx, &open);
+        menu("Chemin", open, trigger)
+            .reactive_style(style)
             .max_w(288.)
             .p(4.)
             .rounded(6.)

@@ -314,8 +314,7 @@ fn episodes(app: &App, item: &Rc<Item>, show: &Rc<Show>, season: &Season, name: 
             let mark = mark(vec![episode.id.clone()], !watched);
             move |(), _| {
                 let label = if watched { "Marquer comme non vu" } else { "Marquer comme vu" };
-                icon_button(Icon::Done, label)
-                    .when(watched, |view| view.bg(fade(PRIMARY, 0.2)))
+                icon_button_on(Icon::Done, label, fade(PRIMARY, if watched { 0.2 } else { 0. }))
                     .on_click(mark.clone())
                     .tooltip(label)
             }

@@ -2,6 +2,7 @@
 //! add one.
 use crate::{
     app::{App, Peek},
+    motion::opening,
     ui::{rgb, *},
     with,
 };
@@ -70,7 +71,9 @@ pub fn edit_source(app: &App) -> View {
         }));
         cx.retain(effect);
         let close = with!([app] move || { app.editing.set(None); });
+        let style = opening(cx, &open);
         modal("Source", open)
+            .reactive_style(style)
             .on_dismiss(close)
             .w(462.)
             .p(0.)
@@ -191,7 +194,9 @@ pub fn delete_source(app: &App) -> View {
         }));
         cx.retain(effect);
         let close = with!([app] move || { app.deleting.set(None); });
+        let style = opening(cx, &open);
         modal("Supprimer la source", open)
+            .reactive_style(style)
             .on_dismiss(close.clone())
             .w(462.)
             .p(0.)

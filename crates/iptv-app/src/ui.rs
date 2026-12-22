@@ -1,6 +1,7 @@
 //! The look of the site: its colours, its two typefaces, its small parts.
 use crate::{
     app::{App, Key, Load},
+    motion::{Ease, QUICK, follow, on_hover, pulsing},
     with,
 };
 use iptv_core::Theme;
@@ -16,6 +17,7 @@ use zgx::{
     input::{EventContext, InputEvent, Key as KeyboardKey},
     reactive::Signal,
     scene::Color,
+    theme::mix,
 };
 
 /// A colour of the site, in each of its themes.
@@ -65,6 +67,7 @@ pub const MUTED: Shade = shade(0xad9e94, 0x6e5c57);
 pub const PRIMARY: Shade = shade(0xfd9057, 0xe67339);
 pub const ON_PRIMARY: Shade = shade(0x0e0706, 0xfff9f4);
 pub const DANGER: Shade = shade(0xe15247, 0xd73f36);
+pub const SHADOW: Shade = Shade::fixed(0);
 pub const SCROLLBAR: Shade = BORDER;
 pub const GOLD: Shade = shade(0xe7b551, 0xe9ab2b);
 
@@ -227,35 +230,60 @@ fn labelled(view: View, symbol: Option<View>, label: &str) -> View {
 
 pub fn primary(symbol: Option<Icon>, label: &str) -> View {
     let view = base(label).h(36.).px(14.).rounded(6.).bg(rgb(PRIMARY)).text_color(rgb(ON_PRIMARY));
-    labelled(view, symbol.map(|symbol| icon_filled_if_play(symbol, ON_PRIMARY)), label)
-        .hover(|s| s.bg(rgb(PRIMARY_HOVER)))
-        .active(|s| s.bg(rgb(PRIMARY_PRESSED)))
+    let view = labelled(view, symbol.map(|symbol| icon_filled_if_play(symbol, ON_PRIMARY)), label);
+    tinted(view, rgb(PRIMARY), rgb(PRIMARY_HOVER)).active(|s| s.bg(rgb(PRIMARY_PRESSED)))
 }
 
 fn icon_filled_if_play(symbol: Icon, color: Shade) -> View {
     if symbol == Icon::Play { icon_filled(symbol, 15., color) } else { icon(symbol, 16., color) }
 }
 
+/// A view whose background goes from one colour to the other under the pointer.
+pub fn tinted(view: View, rest: Color, over: Color) -> View {
+    on_hover(view, move |part| Styles::new().bg(mix(rest, over, part)))
+}
+
 pub fn secondary(symbol: Option<Icon>, label: &str) -> View {
-    let view = base(label).h(36.).px(14.).rounded(6.).bg(rgb(CARD)).border_1().border_color(rgb(BORDER));
-    labelled(view, symbol.map(|symbol| icon(symbol, 16., MUTED)), label)
-        .hover(|s| s.bg(rgb(RAISED)))
-        .active(|s| s.bg(rgb(RAISED_MORE)))
+    secondary_on(symbol, label, rgb(CARD), rgb(RAISED))
+}
+
+/// The same, on the background given.
+pub fn secondary_on(symbol: Option<Icon>, label: &str, rest: Color, over: Color) -> View {
+    let view = base(label).h(36.).px(14.).rounded(6.).border_1().border_color(rgb(BORDER));
+    let view = labelled(view, symbol.map(|symbol| icon(symbol, 16., MUTED)), label);
+    tinted(view, rest, over).active(|s| s.bg(rgb(RAISED_MORE)))
 }
 
 pub fn danger(label: &str) -> View {
-    let view = base(label).h(36.).px(14.).rounded(6.).bg(rgb(DANGER)).text_color(rgb(ON_DANGER));
-    labelled(view, None, label).hover(|s| s.bg(rgb(DANGER_HOVER)))
+    let view = base(label).h(36.).px(14.).rounded(6.).text_color(rgb(ON_DANGER));
+    tinted(labelled(view, None, label), rgb(DANGER), rgb(DANGER_HOVER))
 }
 
 /// A round button with an icon, named by its tooltip.
 pub fn icon_button(symbol: Icon, label: &str) -> View {
-    base(label)
-        .size(34., 34.)
-        .rounded(17.)
-        .hover(|s| s.bg(rgb(RAISED)))
-        .active(|s| s.bg(rgb(RAISED_MORE)))
-        .child(icon(symbol, 17., MUTED))
+    icon_button_on(symbol, label, fade(RAISED, 0.))
+}
+
+/// The same, on a background of its own.
+pub fn icon_button_on(symbol: Icon, label: &str, rest: Color) -> View {
+    let view = base(label).size(34., 34.).rounded(17.).child(icon(symbol, 17., MUTED));
+    tinted(view, rest, rgb(RAISED)).active(|s| s.bg(rgb(RAISED_MORE)))
+}
+
+/// A switch, its knob sliding from one side to the other.
+pub fn switch_mark(on: impl Fn() -> bool + 'static, width: f32, knob: f32, margin: f32, off: Shade) -> View {
+    let height = knob + 2. * margin;
+    component(move |cx| {
+        let part = follow(cx, if on() { 1. } else { 0. }, QUICK, Ease::Out, move || if on() { 1. } else { 0. });
+        let slide = with!([part] move || Styles::new().ml(margin + (width - knob - 2. * margin) * part.get()));
+        row()
+            .size(width, height)
+            .rounded(height / 2.)
+            .shrink_0()
+            .items_center()
+            .reactive_style(move || Styles::new().bg(mix(rgb(off), rgb(PRIMARY), part.get())))
+            .child(div().size(knob, knob).rounded(knob / 2.).bg(rgb(KNOB)).reactive_style(slide))
+    })
 }
 
 /// A choice among a few, lit when it is the one.
@@ -343,8 +371,23 @@ pub fn empty(symbol: Icon, title: &str, hint: &str) -> View {
         .child(muted(hint, 14.).line_height(20.).text_wrap(true).text_align(TextAlign::Center))
 }
 
+/// A grey block in the place of something that loads.
+pub fn block(width: f32, height: f32, radius: f32) -> View {
+    div().size(width, height).shrink_0().rounded(radius).bg(rgb(RAISED))
+}
+
+/// The lines of a list that loads.
 pub fn waiting() -> View {
-    column().w_full().py(72.).items_center().child(muted("Chargement", 14.))
+    let line = |width: f32| {
+        row()
+            .w_full()
+            .gap(16.)
+            .items_center()
+            .child(block(40., 40., 6.))
+            .child(column().gap(8.).child(block(width, 14., 4.)).child(block(width * 0.6, 12., 4.)))
+    };
+    let lines = column().w_full().gap(20.).accessible_label("Chargement").children([240., 320., 200., 280.].map(line));
+    pulsing(lines)
 }
 
 /// What a worker answered, or that it has not yet, or why it failed.

@@ -126,17 +126,9 @@ fn toggle(title: &str, about: &str, on: Signal<bool>) -> View {
         .child(
             plain(title.to_owned())
                 .role(zgx::semantics::Role::Switch)
-                .w(44.)
-                .h(26.)
-                .p(3.)
                 .rounded(13.)
                 .shrink_0()
-                .items_center()
-                .reactive_style(move || match state.get() {
-                    true => Styles::new().bg(rgb(PRIMARY)).justify_end(),
-                    false => Styles::new().bg(rgb(SWITCH_OFF)).justify_start(),
-                })
-                .child(div().size(20., 20.).rounded(10.).bg(rgb(KNOB)))
+                .child(switch_mark(move || state.get(), 44., 20., 3., SWITCH_OFF))
                 .on_click(with!([on] move || { on.update(|on| *on = !*on); })),
         )
 }

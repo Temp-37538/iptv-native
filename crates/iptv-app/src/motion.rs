@@ -1,8 +1,13 @@
 //! What moves: numbers that reach their target over a few frames. zgx has no
 //! transition of its own in Rust.
 use crate::{app::Peek, with};
-use std::{cell::Cell, rc::Rc, time::Duration};
-use zgx::{compose::Context, reactive::Signal, theme::Themes};
+use std::{cell::Cell, f32::consts::PI, rc::Rc, time::Duration};
+use zgx::{
+    compose::prelude::*,
+    input::{EventContext, InputEvent},
+    reactive::Signal,
+    theme::Themes,
+};
 
 #[derive(Clone, Copy)]
 pub enum Ease {
@@ -60,6 +65,66 @@ pub fn follow(
     }));
     cx.retain(effect);
     value
+}
+
+/// How long a colour takes to change under the pointer.
+pub const QUICK: Duration = Duration::from_millis(150);
+
+/// Keeps in `over` whether the pointer is on the view.
+pub fn watch_pointer(over: Signal<bool>) -> impl FnMut(&mut EventContext) {
+    move |event| match event.event {
+        InputEvent::PointerEnter => {
+            over.set(true);
+        }
+        InputEvent::PointerLeave => {
+            over.set(false);
+        }
+        _ => {}
+    }
+}
+
+/// From 0 to 1 while `on` holds, then back.
+pub fn while_on(cx: &mut Context, length: Duration, ease: Ease, on: &Signal<bool>) -> Signal<f32> {
+    let from = if on.get_untracked() { 1. } else { 0. };
+    follow(cx, from, length, ease, with!([on] move || if on.get() { 1. } else { 0. }))
+}
+
+/// A view whose style goes from `style(0.)` to `style(1.)` under the pointer.
+/// It takes the place of any `reactive_style` the view already has.
+pub fn on_hover(view: View, style: impl Fn(f32) -> Styles + 'static) -> View {
+    component(move |cx| {
+        let over = cx.state(false);
+        let part = while_on(cx, QUICK, Ease::Out, &over);
+        view.on_event(watch_pointer(over)).reactive_style(move || style(part.get()))
+    })
+}
+
+/// A menu or a dialog that opens: it fades in and grows from 95 %.
+pub fn opening(cx: &mut Context, open: &Signal<bool>) -> impl Fn() -> Styles + 'static {
+    let part =
+        follow(cx, 0., Duration::from_millis(100), Ease::Out, with!([open] move || if open.get() { 1. } else { 0. }));
+    move || Styles::new().opacity(part.get()).scale(0.95 + 0.05 * part.get())
+}
+
+/// What stands where something loads: it comes slowly, so that a short wait
+/// shows nothing, then it pulses.
+pub fn pulsing(view: View) -> View {
+    component(move |cx| {
+        let opacity = cx.state(0.);
+        let (frames, still) = (cx.frames(), Themes::of(&cx.runtime()).system_preferences().reduced_motion);
+        cx.tasks().spawn(with!([opacity] async move {
+            let start = frames.next().await.time;
+            loop {
+                let time = (frames.next().await.time - start).as_secs_f32();
+                let wave = if still { 1. } else { 0.75 + 0.25 * (time * PI).cos() };
+                opacity.set(wave * ((time - 0.1) / 0.3).clamp(0., 1.));
+                if still && time > 0.4 {
+                    break;
+                }
+            }
+        }));
+        view.reactive_style(move || Styles::new().opacity(opacity.get()))
+    })
 }
 
 #[cfg(test)]

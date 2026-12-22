@@ -1,19 +1,19 @@
 //! Posters, channels, and the grids they fill.
-use super::{
-    parts::watch_pointer,
-    shell::{MARGINS, main_width},
-};
+use super::shell::{MARGINS, main_width};
 use crate::{
     app::{App, Route, key},
     media::picture,
+    motion::{Ease, pulsing, watch_pointer, while_on},
     ui::{rgb, *},
     with,
 };
 use iptv_core::{Item, Kind};
-use std::rc::Rc;
-use zgx::{compose::prelude::*, reactive::Signal};
+use std::{rc::Rc, time::Duration};
+use zgx::{compose::prelude::*, reactive::Signal, theme::mix};
 
 const GAP: f32 = 16.;
+/// How long a poster takes to grow under the pointer.
+pub const ZOOM: Duration = Duration::from_millis(300);
 
 pub fn kind_name(kind: Kind) -> &'static str {
     match kind {
@@ -107,61 +107,81 @@ impl Grid {
     }
 }
 
+/// A poster that grows within its frame, by 5 % once `zoom` is 1.
+pub fn growing_poster(
+    app: &App,
+    item: &Item,
+    (width, height): (f32, f32),
+    missing: impl Fn() -> View + 'static,
+    zoom: Signal<f32>,
+) -> View {
+    let image = picture(app, item.image.as_deref(), ObjectFit::Cover, (width, height), 0., missing)
+        .reactive_style(move || Styles::new().scale(1. + 0.05 * zoom.get()));
+    div().size(width, height).rounded(11.).overflow_hidden().child(image)
+}
+
 fn poster(app: &App, item: &Rc<Item>, width: f32, available: bool) -> View {
-    let mark = key(item);
-    let height = width * 1.5;
-    let favorite = switch_or_none(with!([app] move || app.favorites.with(|keys| keys.contains(&mark))), |on, _| {
-        on.then(|| {
-            row()
-                .absolute()
-                .top(8.)
-                .right(8.)
-                .size(26., 26.)
-                .rounded(13.)
-                .bg(fade(BACKGROUND, 0.75))
-                .items_center()
-                .justify_center()
-                .child(icon_filled(Icon::Heart, 13., PRIMARY))
-        })
-    });
-    plain(item.name.clone())
-        .flex_col()
-        .items_start()
-        .w(width)
-        .shrink_0()
-        .gap(8.)
-        .when(!available, |view| view.opacity(0.45))
-        .hover(|s| s.text_color(rgb(PRIMARY)))
-        .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Outside).rounded(12.))
-        .child(
-            div()
-                .relative()
-                .size(width, height)
-                .rounded(12.)
-                .overflow_hidden()
-                .border_1()
-                .border_color(fade(BORDER, 0.3))
-                .hover(|s| s.brightness(1.12))
-                .child(picture(
-                    app,
-                    item.image.as_deref(),
-                    ObjectFit::Cover,
-                    (width - 2., height - 2.),
-                    11.,
-                    placeholder(kind_icon(item.kind), 40.),
-                ))
-                .child(favorite),
-        )
-        .child(
-            text(item.name.clone())
-                .w_full()
-                .text_size(14.)
-                .line_height(17.5)
-                .font_weight(500)
-                .text_wrap(true)
-                .line_clamp(2),
-        )
-        .on_click(with!([app, item] move || if available { open(&app, &item) }))
+    let (app, item) = (app.clone(), item.clone());
+    component(move |cx| {
+        let over = cx.state(false);
+        let zoom = while_on(cx, ZOOM, Ease::Out, &over);
+        let mark = key(&item);
+        let height = width * 1.5;
+        let favorite = switch_or_none(with!([app] move || app.favorites.with(|keys| keys.contains(&mark))), |on, _| {
+            on.then(|| {
+                row()
+                    .absolute()
+                    .top(8.)
+                    .right(8.)
+                    .size(26., 26.)
+                    .rounded(13.)
+                    .bg(fade(BACKGROUND, 0.75))
+                    .items_center()
+                    .justify_center()
+                    .child(icon_filled(Icon::Heart, 13., PRIMARY))
+            })
+        });
+        plain(item.name.clone())
+            .flex_col()
+            .items_start()
+            .w(width)
+            .shrink_0()
+            .gap(8.)
+            .when(!available, |view| view.opacity(0.45))
+            .on_event(watch_pointer(over))
+            // The name is orange halfway through.
+            .reactive_style(with!([zoom] move || {
+                Styles::new().text_color(mix(rgb(TEXT), rgb(PRIMARY), (zoom.get() * 2.).min(1.)))
+            }))
+            .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Outside).rounded(12.))
+            .child(
+                div()
+                    .relative()
+                    .size(width, height)
+                    .rounded(12.)
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(fade(BORDER, 0.3))
+                    .child(growing_poster(
+                        &app,
+                        &item,
+                        (width - 2., height - 2.),
+                        placeholder(kind_icon(item.kind), 40.),
+                        zoom,
+                    ))
+                    .child(favorite),
+            )
+            .child(
+                text(item.name.clone())
+                    .w_full()
+                    .text_size(14.)
+                    .line_height(17.5)
+                    .font_weight(500)
+                    .text_wrap(true)
+                    .line_clamp(2),
+            )
+            .on_click(with!([app, item] move || if available { open(&app, &item) }))
+    })
 }
 
 /// A channel in the grid: its logo carries the tile, its name and its number
@@ -173,6 +193,7 @@ fn channel_tile(app: &App, item: &Rc<Item>, width: f32) -> View {
     let logo = (width * 0.64, height - width * 0.36);
     component(move |cx| {
         let over = cx.state(false);
+        let lit = while_on(cx, Duration::from_millis(200), Ease::Out, &over);
         let mark = key(&item);
         let favorite = with!([app, mark] move || app.favorites.with(|keys| keys.contains(&mark)));
         // Channels have no page of their own: the heart is here.
@@ -216,11 +237,13 @@ fn channel_tile(app: &App, item: &Rc<Item>, width: f32) -> View {
                             .rounded(6.)
                             .items_center()
                             .justify_center()
-                            .bg(fade(RAISED, 0.4))
-                            .hover(|s| s.bg(fade(RAISED, 0.8)))
-                            .child(picture(&app, item.image.as_deref(), ObjectFit::Contain, logo, 0., || {
-                                row().items_center().justify_center().child(icon(Icon::Tv, 24., FAINT))
-                            })),
+                            .reactive_style(with!([lit] move || Styles::new().bg(fade(RAISED, 0.4 + 0.4 * lit.get()))))
+                            .child(
+                                picture(&app, item.image.as_deref(), ObjectFit::Contain, logo, 0., || {
+                                    row().items_center().justify_center().child(icon(Icon::Tv, 24., FAINT))
+                                })
+                                .reactive_style(move || Styles::new().scale(1. + 0.05 * lit.get())),
+                            ),
                     )
                     .child(
                         row()
@@ -286,6 +309,22 @@ pub fn grid(
     .w_full()
     .flex_grow(1.)
     .flex_basis(0.)
+}
+
+/// The tiles of a category that loads.
+pub fn waiting_grid(app: &App, kind: Kind) -> View {
+    let grid = Grid::of(app, kind);
+    let picture = if kind == Kind::Live { (grid.tile * 9. / 16.).round() } else { grid.tile * 1.5 };
+    let tile = || {
+        column()
+            .w(grid.tile)
+            .h(grid.row_height())
+            .gap(8.)
+            .child(block(grid.tile, picture, if kind == Kind::Live { 6. } else { 12. }))
+            .child(block(grid.tile * 0.7, 14., 4.))
+    };
+    let rows = (0..3).map(|_| grid.row(app, (0..grid.columns).map(|_| tile()).collect()).px(40.));
+    pulsing(column().w_full().accessible_label("Chargement").children(rows.collect::<Vec<_>>()))
 }
 
 /// A few tiles laid out in the page, which scrolls.

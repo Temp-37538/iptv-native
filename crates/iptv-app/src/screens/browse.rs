@@ -1,17 +1,18 @@
 //! A part of the catalogue: the page of its categories, and the page of one
 //! category with its titles.
 use super::{
-    cards::{grid, kind_icon, kind_name, tile_rows},
+    cards::{grid, kind_icon, kind_name, tile_rows, waiting_grid},
     parts::*,
 };
 use crate::{
     app::{App, Load, Peek, Route, Shelf},
+    motion::{Ease, QUICK, watch_pointer, while_on},
     ui::{rgb, *},
     with,
 };
 use iptv_core::{Category, Item, Kind, Sort};
 use std::{rc::Rc, time::Duration};
-use zgx::{compose::prelude::*, reactive::Signal};
+use zgx::{compose::prelude::*, reactive::Signal, theme::mix};
 use zgx_components::{SelectOption, select};
 
 const LINE: f32 = 44.;
@@ -234,6 +235,7 @@ fn cell(app: &App, kind: Kind, category: Named) -> View {
     let app = app.clone();
     component(move |cx| {
         let over = cx.state(false);
+        let lit = while_on(cx, QUICK, Ease::Out, &over);
         let Named { id, name, pinned, count } = category;
         let pin = with!([app, id] move || change(&app, kind, &id, Change::Pin(!pinned)));
         let hide = with!([app, id, name] move || {
@@ -265,7 +267,7 @@ fn cell(app: &App, kind: Kind, category: Named) -> View {
             .cursor(Cursor::Pointer)
             .role(zgx::semantics::Role::Button)
             .accessible_label(name.clone())
-            .hover(|s| s.text_color(rgb(PRIMARY)))
+            .reactive_style(move || Styles::new().text_color(mix(rgb(TEXT), rgb(PRIMARY), lit.get())))
             .when(pinned, |view| view.child(icon_filled(Icon::Pin, 12., MUTED)))
             .child(text(name).text_size(15.).truncate().flex_grow(1.).flex_basis(0.).min_w(0.))
             .child(end.shrink_0())
@@ -307,20 +309,7 @@ fn adult_lock(app: &App) -> View {
         .gap(8.)
         .items_center()
         .justify_start()
-        .child(
-            row()
-                .w(24.)
-                .h(14.)
-                .p(1.)
-                .rounded(7.)
-                .shrink_0()
-                .items_center()
-                .reactive_style(move || match on() {
-                    true => Styles::new().bg(rgb(PRIMARY)).justify_end(),
-                    false => Styles::new().bg(rgb(RAISED_MORE)).justify_start(),
-                })
-                .child(div().size(12., 12.).rounded(6.).bg(rgb(KNOB))),
-        )
+        .child(switch_mark(on, 24., 12., 1., RAISED_MORE))
         .child(muted(LABEL, 14.))
         .on_click(with!([app] move || {
             app.change_settings(|settings| settings.adult_lock = !settings.adult_lock, true);
@@ -445,7 +434,7 @@ fn titles(app: &App, shelf: &Shelf) -> View {
     switch(
         with!([shelf] move || (shelf.loaded.get(), shelf.error.get(), shelf.items.with(Vec::is_empty))),
         with!([app, shelf] move |(loaded, error, none), _| match (loaded, error, none) {
-            (false, ..) => waiting(),
+            (false, ..) => waiting_grid(&app, shelf.kind),
             (true, Some(error), true) => empty(Icon::Alert, "Ça n'a pas marché", &error),
             (true, None, true) => empty(kind_icon(shelf.kind), "Rien dans cette catégorie", "Essayez une autre catégorie."),
             _ => {

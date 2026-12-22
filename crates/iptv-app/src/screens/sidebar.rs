@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     app::{App, Peek, Route},
-    motion::{Ease, follow},
+    motion::{Ease, follow, opening},
     ui::{rgb, *},
     with,
 };
@@ -371,7 +371,9 @@ fn source_menu(app: &App) -> View {
             .child(icon_plain(Icon::Plus, 16.))
             .child(text("Ajouter une source").font_weight(500))
             .on_click(with!([app] move || app.go(Route::AddSource(None))));
+        let style = opening(cx, &open);
         menu("Sources", open, trigger)
+            .reactive_style(style)
             .placement(Placement { side: PlacementSide::Right, align: PlacementEdge::Start, offset: 4. })
             .w(320.)
             .p(4.)
