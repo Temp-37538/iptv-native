@@ -1,6 +1,7 @@
 use crate::{
-    Error, Result, categories,
+    Error, Result,
     catalog::Catalog,
+    categories,
     http::{Http, HttpOptions},
     m3u,
     model::{Account, Category, Details, Item, Kind, Movie, Programme, SecretUrl, Series, Source, SourceType, Target},
