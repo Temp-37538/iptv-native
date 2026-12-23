@@ -24,6 +24,9 @@ use std::{
 use zgx::reactive::{Effect, Signal};
 use zgx_desktop::{WindowContext, WindowFactory, WindowHandle, WindowInfo};
 
+/// A shorter wait for data shows nothing.
+const WAIT_SHOWN_AFTER: Duration = Duration::from_millis(300);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Playing {
     pub source_id: i64,
@@ -68,6 +71,9 @@ pub struct Playback {
     /// `None` while the player is closed.
     pub playing: Signal<Option<Playing>>,
     pub stage: Signal<Stage>,
+    /// The picture has stood still for a moment, for want of data.
+    pub waiting: Signal<bool>,
+    waiting_turn: Rc<Cell<u64>>,
     pub paused: Signal<bool>,
     /// Seconds.
     pub position: Signal<f32>,
@@ -117,6 +123,8 @@ impl Playback {
         Self {
             playing: r.signal(None),
             stage: r.signal(Stage::Loading),
+            waiting: r.signal(false),
+            waiting_turn: Rc::default(),
             paused: r.signal(false),
             position: r.signal(0.),
             duration: r.signal(0.),
@@ -176,12 +184,18 @@ impl Playback {
     fn reset(&self, playing: Playing) {
         self.playing.set(Some(playing));
         self.stage.set(Stage::Loading);
+        self.data_came();
         self.paused.set(false);
         self.position.set(0.);
         self.duration.set(0.);
         self.audio.set(Vec::new());
         self.subtitles.set(Vec::new());
         self.around.set(Around::default());
+    }
+
+    fn data_came(&self) {
+        self.waiting_turn.set(self.waiting_turn.get() + 1);
+        self.waiting.set(false);
     }
 
     fn stop(&self) {
@@ -277,6 +291,8 @@ impl App {
             Ok(Notice::Retrying) => {
                 playback.stage.set(Stage::Retrying);
             }
+            Ok(Notice::Waiting(true)) => self.wait_for_data(),
+            Ok(Notice::Waiting(false)) => playback.data_came(),
             Ok(Notice::Paused(paused)) => {
                 playback.paused.set(paused);
             }
@@ -293,6 +309,19 @@ impl App {
                 playback.stage.set(Stage::Failed(error));
             }
         }
+    }
+
+    /// Says so only if it lasts: most seeks are over at once.
+    fn wait_for_data(&self) {
+        let turn = self.playback.waiting_turn.get() + 1;
+        self.playback.waiting_turn.set(turn);
+        let app = self.clone();
+        self.tasks.spawn(async move {
+            zgx::timer::sleep(WAIT_SHOWN_AFTER).await;
+            if app.playback.waiting_turn.get() == turn {
+                app.playback.waiting.set(true);
+            }
+        });
     }
 
     /// Finds the episodes on each side of the one that plays.
