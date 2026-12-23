@@ -243,7 +243,14 @@ fn tile(app: &App, layout: Layout, kind: Kind, at: usize, tiles: usize, wander: 
                 _ => 0.,
             }
         });
-        let light = follow(cx, 0., Duration::from_millis(600), Ease::Out, target);
+        // The count changes many times a second, and this seldom: the light is
+        // not to start again each time.
+        let goal = cx.state(0.);
+        let effect = app.runtime.effect(with!([goal] move || {
+            goal.set(target());
+        }));
+        cx.retain(effect);
+        let light = follow(cx, 0., Duration::from_millis(600), Ease::Out, move || goal.get());
         let (_, height) = layout.shelf(kind);
         let (width, radius) = (layout.tile_width(kind), layout.between(8., 12.));
         // Each fades towards its foot.
