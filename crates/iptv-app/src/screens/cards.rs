@@ -63,11 +63,16 @@ pub struct Grid {
 }
 
 impl Grid {
-    /// The site's columns for a window this wide, sharing `width`. Tiles grow
+    /// The site's columns for a window this wide, and more in the widest,
+    /// sharing `width`. Tiles grow
     /// by steps: the grid is not built again at each point of a resize.
     fn new(kind: Kind, window: f32, width: f32) -> Self {
         let columns = match (kind, window) {
+            (Kind::Live, 2400.0..) => 12,
+            (Kind::Live, 1920.0..) => 10,
             (Kind::Live, 1536.0..) => 8,
+            (_, 2400.0..) => 10,
+            (_, 1920.0..) => 8,
             (_, 1280.0..) => 6,
             (_, 1024.0..) => 5,
             _ => 4,
@@ -351,8 +356,9 @@ mod tests {
     #[test]
     fn a_grid_has_the_columns_of_the_site() {
         let columns = |kind, window| Grid::new(kind, window, window - 300.).columns;
-        assert_eq!([940., 1024., 1280., 1920.].map(|window| columns(Kind::Movie, window)), [4, 5, 6, 6]);
-        assert_eq!([940., 1024., 1280., 1920.].map(|window| columns(Kind::Live, window)), [4, 5, 6, 8]);
+        let windows = [940., 1024., 1280., 1536., 1920., 2560.];
+        assert_eq!(windows.map(|window| columns(Kind::Movie, window)), [4, 5, 6, 6, 8, 10]);
+        assert_eq!(windows.map(|window| columns(Kind::Live, window)), [4, 5, 6, 8, 10, 12]);
     }
 
     #[test]

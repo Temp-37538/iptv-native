@@ -74,7 +74,7 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
         .reactive_style(lists)
         .child(preview(app, List::WatchLater, "Nothing saved to Watch Later yet.", cx))
         .child(preview(app, List::Favorites, "No favorites saved yet.", cx));
-    narrow_page(cx.state(0.), column().gap(40.).items_stretch().child(header).child(parts).child(lists))
+    page(cx.state(0.), column().gap(40.).items_stretch().child(header).child(parts).child(lists))
 }
 
 /// A part of the source: orange under the pointer, its arrow a little ahead.

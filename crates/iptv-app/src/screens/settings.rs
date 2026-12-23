@@ -1,5 +1,9 @@
 //! The sources, playback, the adult lock and the hidden categories.
-use super::{cards::kind_name, home::subscription, parts::*};
+use super::{
+    cards::{content_width, kind_name},
+    home::subscription,
+    parts::*,
+};
 use crate::{
     app::{App, Peek, Route},
     clock,
@@ -19,16 +23,29 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
     .w_full()
     .items_stretch();
     let add = outline(Icon::Plus, "Add playlist").on_click(with!([app] move || app.go(Route::AddSource(None))));
-    let content = column()
-        .max_w(820.)
-        .gap(40.)
-        .items_stretch()
-        .child(page_title("Settings"))
-        .child(part("Appearance", appearance(app)))
-        .child(part("Playlists", column().w_full().gap(16.).items_stretch().child(sources).child(row().child(add))))
-        .child(part("Playback", playback(app, cx)))
-        .child(part("Content", hidden(app, cx)));
-    page(cx.state(0.), content)
+    let half = |first: View, second: View| {
+        column().gap(40.).items_stretch().child(first).child(second).reactive_style(with!([app] move || {
+            match in_two(&app) {
+                true => Styles::new().flex_grow(1.).flex_basis(0.).min_w(0.),
+                false => Styles::new().w_full(),
+            }
+        }))
+    };
+    let sources = column().w_full().gap(16.).items_stretch().child(sources).child(row().child(add));
+    let parts = div()
+        .child(half(part("Appearance", appearance(app)), part("Playlists", sources)))
+        .child(half(part("Playback", playback(app, cx)), part("Content", hidden(app, cx))))
+        .reactive_style(with!([app] move || match in_two(&app) {
+            true => Styles::new().w_full().flex_row().items_start().gap(80.),
+            false => Styles::new().w_full().max_w(820.).flex_col().items_stretch().gap(40.),
+        }));
+    page(cx.state(0.), column().gap(40.).items_start().child(page_title("Settings")).child(parts))
+}
+
+/// The parts are side by side where one column would leave half the window
+/// empty.
+fn in_two(app: &App) -> bool {
+    content_width(app) >= 1240.
 }
 
 /// A source as a key, whole: a new name or date makes a new card.

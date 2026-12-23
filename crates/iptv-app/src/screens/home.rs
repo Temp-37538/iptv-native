@@ -90,7 +90,7 @@ fn library(app: &App, cx: &mut Context) -> View {
             .items_stretch(),
         )
         .child(playlists(app));
-    narrow_page(cx.state(0.), content)
+    page(cx.state(0.), content)
 }
 
 /// Posters are a little narrower in a narrow window.
@@ -100,7 +100,7 @@ fn card_width(app: &App) -> f32 {
 
 fn rail(app: &App, list: Rc<Vec<Continue>>, offset: Signal<f32>) -> View {
     let count = list.len() as f32;
-    let shown = with!([app] move || content_width(&app).min(NARROW));
+    let shown = with!([app] move || content_width(&app));
     let last = with!([app, shown] move || {
         (count * (card_width(&app) + CARD_GAP) - CARD_GAP - shown()).max(0.)
     });

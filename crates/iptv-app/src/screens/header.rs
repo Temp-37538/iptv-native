@@ -12,6 +12,16 @@ use zgx::{compose::prelude::*, scene::Insets, theme::mix};
 pub const HEIGHT: f32 = 64.;
 /// Under this window width, the crumbs in the middle go behind a menu.
 const ALL_CRUMBS: f32 = 1024.;
+/// From this one on, long names have room.
+const LONG_CRUMBS: f32 = 1536.;
+
+/// What the crumbs have.
+#[derive(Clone, Copy, PartialEq)]
+enum Room {
+    Few,
+    All,
+    Long,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 struct Crumb {
@@ -68,7 +78,12 @@ pub fn header(app: &App) -> View {
             _ => app.source.get(),
         };
         let source = app.sources.with(|all| all.iter().find(|s| Some(s.id) == id).map(|s| s.name.clone()));
-        (crumbs(&route, source), app.viewport.get().0 < ALL_CRUMBS)
+        let room = match app.viewport.get().0 {
+            LONG_CRUMBS.. => Room::Long,
+            ALL_CRUMBS.. => Room::All,
+            _ => Room::Few,
+        };
+        (crumbs(&route, source), room)
     });
     let home = framed(Icon::Home, "Home").on_click(with!([app] move || app.go(Route::Home))).tooltip("Home");
     row()
@@ -82,7 +97,7 @@ pub fn header(app: &App) -> View {
         .border_color(rgb(BORDER))
         .window_drag()
         .child(
-            switch(trail, with!([app] move |(crumbs, narrow), _| breadcrumb(&app, crumbs, narrow)))
+            switch(trail, with!([app] move |(crumbs, room), _| breadcrumb(&app, crumbs, room)))
                 .flex_grow(1.)
                 .flex_basis(0.)
                 .min_w(0.),
@@ -128,10 +143,11 @@ pub fn ghost_frame(label: &str) -> View {
     tinted(view, fade(RAISED, 0.), fade(RAISED, 0.5))
 }
 
-fn breadcrumb(app: &App, crumbs: Vec<Crumb>, narrow: bool) -> View {
+fn breadcrumb(app: &App, crumbs: Vec<Crumb>, room: Room) -> View {
     let last = crumbs.len() - 1;
     // The first, the parent and the current page always show.
-    let middle = if narrow { 1..last.max(2) - 1 } else { 1..1 };
+    let middle = if room == Room::Few { 1..last.max(2) - 1 } else { 1..1 };
+    let widest = if room == Room::Long { 384. } else { 192. };
     let mut parts = Vec::new();
     for (at, crumb) in crumbs.iter().enumerate() {
         if middle.contains(&at) {
@@ -144,7 +160,7 @@ fn breadcrumb(app: &App, crumbs: Vec<Crumb>, narrow: bool) -> View {
         if at > 0 {
             parts.push(separator());
         }
-        let label = text(crumb.label.clone()).truncate().max_w(192.);
+        let label = text(crumb.label.clone()).truncate().max_w(widest);
         parts.push(if at == last {
             label.text_color(rgb(TEXT)).tooltip(crumb.label.clone())
         } else {
