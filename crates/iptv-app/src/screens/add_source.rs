@@ -51,11 +51,17 @@ fn choice(app: &App, cx: &mut Context) -> View {
             "Import your playlist from an M3U URL link provided by your IPTV service",
         ));
     let content = column()
-        .items_start()
-        .child(page_title("Add playlist"))
-        .child(muted("Choose how you want to add your IPTV playlist to get started", 16.).pt(8.).pb(32.))
+        .items_center()
+        .child(page_title("Add playlist").text_align(TextAlign::Center))
+        .child(
+            muted("Choose how you want to add your IPTV playlist to get started", 16.)
+                .text_align(TextAlign::Center)
+                .pt(8.)
+                .pb(32.),
+        )
         .child(cards);
-    page(cx.state(0.), content)
+    let height = with!([app] move || Styles::new().min_h((app.viewport.get().1 * 0.8 - super::header::HEIGHT).max(0.)));
+    page(cx.state(0.), content.justify_center().reactive_style(height))
 }
 
 fn card(app: &App, kind: SourceType, symbol: Icon, about: &str) -> View {
