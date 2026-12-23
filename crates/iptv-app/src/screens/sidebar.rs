@@ -302,7 +302,7 @@ fn foot(app: &App, open: &Signal<f32>) -> View {
 }
 
 fn round(button: View) -> View {
-    button.rounded(16.).hover(|s| s.bg(rgb(SIDEBAR_ACCENT)).text_color(rgb(ON_SIDEBAR_ACCENT)))
+    button.hover(|s| s.bg(rgb(SIDEBAR_ACCENT)).text_color(rgb(ON_SIDEBAR_ACCENT)))
 }
 
 /// Goes from one theme to the other: it turns once while the sun and the moon
@@ -384,7 +384,7 @@ fn source_menu(app: &App) -> View {
             with!([app] move || app.sources.with(|all| all.iter().map(|s| (s.id, s.name.clone())).collect())),
             with!([app, open] move |(id, _): (i64, String), _| source_line(&app, id, &open)),
         );
-        let add = menu_item("Add playlist")
+        let add = entry("Add playlist")
             .p(8.)
             .gap(8.)
             .items_center()
@@ -436,7 +436,7 @@ fn source_line(app: &App, id: i64, open: &Signal<bool>) -> View {
             .child(icon_plain(symbol, 16.))
     };
     let (title, about, deleted) = (source.name.clone(), source_type(&source), source.clone());
-    let choose = menu_item(source.name.clone())
+    let choose = entry(source.name.clone())
         .flex_grow(1.)
         .flex_basis(0.)
         .min_w(0.)

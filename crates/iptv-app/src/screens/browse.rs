@@ -302,11 +302,11 @@ fn adult_lock(app: &App) -> View {
     const LABEL: &str = "Lock adult categories";
     let on = with!([app] move || app.settings.with(|settings| settings.adult_lock));
     plain(LABEL)
-        .role(zgx::semantics::Role::Switch)
+        .role(zgx::semantics::Role::CheckBox)
         .gap(8.)
         .items_center()
         .justify_start()
-        .child(switch_mark(on, 24., 12., 1., RAISED_MORE))
+        .child(tick_box(on))
         .child(muted(LABEL, 14.))
         .on_click(with!([app] move || {
             app.change_settings(|settings| settings.adult_lock = !settings.adult_lock, true);

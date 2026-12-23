@@ -212,7 +212,7 @@ fn channel_tile(app: &App, item: &Rc<Item>, width: f32) -> View {
                         .top(6.)
                         .right(6.)
                         .size(28., 28.)
-                        .rounded(14.)
+                        .rounded(6.)
                         .items_center()
                         .justify_center()
                         .bg(fade(BACKGROUND, 0.75))

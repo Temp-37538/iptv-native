@@ -125,7 +125,7 @@ fn rail(app: &App, list: Rc<Vec<Continue>>, offset: Signal<f32>) -> View {
             useful.then(|| {
                 icon_button_on(symbol, label, fade(BACKGROUND, 0.9))
                     .size(36., 36.)
-                    .rounded(18.)
+                    .rounded(8.)
                     .border_1()
                     .border_color(rgb(BORDER))
                     .reactive_style(side.clone())
@@ -343,8 +343,8 @@ fn playlist(app: &App, id: i64, name: &str, m3u: bool, cx: &mut Context) -> View
 }
 
 fn more_menu(app: &App, id: i64, cx: &mut Context) -> View {
-    let entry = |label: &'static str, color: Shade| {
-        menu_item(label)
+    let line = |label: &'static str, color: Shade| {
+        entry(label)
             .h(32.)
             .px(8.)
             .items_center()
@@ -365,10 +365,10 @@ fn more_menu(app: &App, id: i64, cx: &mut Context) -> View {
         .bg(rgb(CARD))
         .border_1()
         .border_color(rgb(BORDER))
-        .child(entry("Edit", TEXT).on_click(edit))
-        .child(entry("Refresh catalog", TEXT).on_click(with!([app] move || app.sync(id))))
+        .child(line("Edit", TEXT).on_click(edit))
+        .child(line("Refresh catalog", TEXT).on_click(with!([app] move || app.sync(id))))
         .child(div().w_full().h(1.).my(4.).bg(rgb(BORDER)))
-        .child(entry("Delete", DANGER).on_click(with!([app] move || { app.deleting.set(source()); })))
+        .child(line("Delete", DANGER).on_click(with!([app] move || { app.deleting.set(source()); })))
 }
 
 pub fn subscription(account: &iptv_core::Account) -> String {

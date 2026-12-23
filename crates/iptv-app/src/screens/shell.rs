@@ -102,8 +102,13 @@ fn inside(app: &App) -> View {
         .flex_basis(0.),
     );
     let screens = row().w_full().flex_grow(1.).flex_basis(0.).min_h(0.).items_stretch().child(sidebar(app)).child(main);
-    let strip = div().w_full().shrink_0().bg(rgb(SIDEBAR)).window_drag().reactive_style(with!([app] move || {
-        Styles::new().h(if app.playback.fullscreen.get() { 0. } else { TITLE_BAR })
-    }));
-    column().items_stretch().child(strip).child(screens)
+    // A line under it sets the window's own buttons apart from the app.
+    let strip = switch(with!([app] move || app.playback.fullscreen.get()), |fullscreen, _| match fullscreen {
+        true => div(),
+        false => column()
+            .w_full()
+            .child(div().w_full().h(TITLE_BAR).bg(rgb(SIDEBAR)).window_drag())
+            .child(div().w_full().h(1.).bg(rgb(BORDER))),
+    });
+    column().items_stretch().child(strip.w_full().shrink_0()).child(screens)
 }

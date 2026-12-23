@@ -2,12 +2,12 @@
 use super::add_source;
 use crate::{
     app::{App, Route},
-    motion::opening,
+    motion::{on_hover, opening},
     ui::{rgb, *},
     with,
 };
 use iptv_core::Kind;
-use zgx::{compose::prelude::*, scene::Insets};
+use zgx::{compose::prelude::*, scene::Insets, theme::mix};
 
 pub const HEIGHT: f32 = 64.;
 /// Under this window width, the crumbs in the middle go behind a menu.
@@ -70,7 +70,7 @@ pub fn header(app: &App) -> View {
         let source = app.sources.with(|all| all.iter().find(|s| Some(s.id) == id).map(|s| s.name.clone()));
         (crumbs(&route, source), app.viewport.get().0 < ALL_CRUMBS)
     });
-    let home = ghost(Icon::Home, "Home").on_click(with!([app] move || app.go(Route::Home))).tooltip("Home");
+    let home = framed(Icon::Home, "Home").on_click(with!([app] move || app.go(Route::Home))).tooltip("Home");
     row()
         .w_full()
         .h(HEIGHT)
@@ -88,6 +88,27 @@ pub fn header(app: &App) -> View {
                 .min_w(0.),
         )
         .child(home)
+}
+
+/// A square button whose outline shows where to click, orange under the
+/// pointer.
+fn framed(symbol: Icon, label: &str) -> View {
+    let view = plain(label)
+        .size(36., 36.)
+        .shrink_0()
+        .rounded(8.)
+        .items_center()
+        .justify_center()
+        .border_1()
+        .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Outside))
+        .child(icon_plain(symbol, 16.));
+    on_hover(view, |part| {
+        Styles::new().border_color(mix(fade(TEXT, 0.45), rgb(PRIMARY), part)).text_color(mix(
+            rgb(TEXT),
+            rgb(PRIMARY),
+            part,
+        ))
+    })
 }
 
 /// A square button with an icon, as the site's in its header and sidebar.
@@ -155,7 +176,7 @@ fn hidden_crumbs(app: &App, crumbs: Vec<Crumb>) -> View {
             .hover(|s| s.text_color(rgb(TEXT)))
             .child(icon_plain(Icon::Ellipsis, 16.));
         let entries = crumbs.into_iter().map(|Crumb { label, route }| {
-            menu_item(label.clone())
+            entry(label.clone())
                 .px(8.)
                 .py(6.)
                 .rounded(6.)
