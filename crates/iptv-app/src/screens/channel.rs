@@ -285,32 +285,33 @@ fn switcher(app: &App, channels: &Channels, cx: &mut Context) -> View {
 }
 
 fn line(app: &App, item: Rc<Item>) -> View {
-    let playing = with!([app, item] move || {
-        app.channel.with(|now| now.as_ref().is_some_and(|now| now.id == item.id))
+    // The one chosen, and whether it still plays.
+    let chosen = with!([app, item] move || {
+        let chosen = app.channel.with(|now| now.as_ref().is_some_and(|now| now.id == item.id));
+        (chosen, chosen && app.playback.playing.with(Option::is_some))
     });
     let app = app.clone();
     let number = item.number.filter(|number| *number > 0);
-    switch(playing, move |playing, _| {
+    switch(chosen, move |(chosen, playing), _| {
         let logo = picture(&app, item.image.as_deref(), ObjectFit::Contain, (28., 28.), 0., || {
             row().items_center().justify_center().child(icon(Icon::Radio, 16., FAINT))
         });
         let logo = row().size(32., 32.).rounded(4.).bg(fade(RAISED, 0.6)).items_center().justify_center().child(logo);
         let name = text(item.name.clone()).text_size(14.).line_height(18.).truncate();
         let names = column().flex_grow(1.).flex_basis(0.).min_w(0.).items_stretch();
-        let names = match playing {
-            true => names.child(name.font_weight(600)).child(muted("Now playing", 12.).line_height(15.)),
-            false => names.child(name),
-        };
+        let names = names
+            .child(name.when(chosen, |view| view.font_weight(600)))
+            .when(playing, |view| view.child(muted("Now playing", 12.).line_height(15.)));
         plain(item.name.clone())
             .w_full()
             .h(ROW)
             .px(BLEED)
             .gap(12.)
             .items_center()
-            .text_color(if playing { rgb(TEXT) } else { fade(TEXT, 0.85) })
+            .text_color(if chosen { rgb(TEXT) } else { fade(TEXT, 0.85) })
             .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Inside))
-            .when(playing, |view| view.bg(rgb(RAISED)))
-            .when(!playing, |view| view.hover(|s| s.bg(fade(RAISED, 0.5)).text_color(rgb(TEXT))))
+            .when(chosen, |view| view.bg(rgb(RAISED)))
+            .when(!chosen, |view| view.hover(|s| s.bg(fade(RAISED, 0.5)).text_color(rgb(TEXT))))
             .child(logo.shrink_0())
             .child(names)
             .when_some(number, |view, number| view.child(muted(number.to_string(), 12.).shrink_0()))

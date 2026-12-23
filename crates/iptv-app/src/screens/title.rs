@@ -198,8 +198,8 @@ fn picture_size(app: &App) -> (f32, f32) {
     (width, (width * 0.5625).round())
 }
 
-fn is_watching(app: &App) -> bool {
-    app.playback.playing.with(Option::is_some)
+fn is_watching(app: &App, item: &Item) -> bool {
+    app.playback.playing.with(|playing| playing.as_ref().is_some_and(|playing| playing.is_of(item)))
 }
 
 /// What plays, in the place of the frame.
@@ -287,8 +287,8 @@ fn film_page(app: &App, item: &Rc<Item>, movie: &Movie, film: &Signal<Load<Film>
         app.play_title(&item, &name, Target::Movie { id: item.id.clone() });
     });
     // `None` while it plays.
-    let resume = with!([app, film] move || match film.get() {
-        _ if is_watching(&app) => None,
+    let resume = with!([app, item, film] move || match film.get() {
+        _ if is_watching(&app, &item) => None,
         Load::Ready(film) => Some(film.resume),
         _ => Some(None),
     });
@@ -448,7 +448,7 @@ fn series_page(
         }),
     );
     let player = switch_or_none(
-        with!([app] move || is_watching(&app)),
+        with!([app, item] move || is_watching(&app, &item)),
         with!([app] move |on, _| on.then(|| row().pt(40.).child(watched(&app)))),
     );
     let rest = column().items_stretch().child(player).child(people(details)).child(list.w_full().pt(48.));

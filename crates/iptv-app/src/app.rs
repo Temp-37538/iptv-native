@@ -23,7 +23,7 @@ use zgx::{
     compose::Context,
     reactive::{Runtime, Signal},
 };
-use zgx_desktop::{TaskSpawner, WindowHandle, WindowInfo};
+use zgx_desktop::{TaskSpawner, WindowContext};
 
 /// Clones the named handles for a closure to own.
 #[macro_export]
@@ -207,18 +207,10 @@ impl Deref for App {
 }
 
 impl App {
-    pub fn new(
-        engine: Arc<Engine>,
-        images: Images,
-        runtime: Runtime,
-        tasks: TaskSpawner,
-        viewport: Signal<(f32, f32)>,
-        window: WindowHandle,
-        window_info: &WindowInfo,
-    ) -> Result<Self, String> {
+    pub fn new(engine: Arc<Engine>, images: Images, cx: &WindowContext) -> Result<Self, String> {
         let sources = engine.sources().map_err(say)?;
         let settings = engine.settings().map_err(say)?;
-        let r = &runtime;
+        let r = &cx.ui.runtime;
         let shelf = |kind| Shelf {
             kind,
             category: r.signal(None),
@@ -233,7 +225,7 @@ impl App {
             busy: Rc::default(),
             turn: Rc::default(),
         };
-        let playback = Playback::new(r, window, window_info.fullscreen.clone(), settings.volume as f32);
+        let playback = Playback::new(cx, settings.volume as f32);
         let app = Self(Rc::new(Shared {
             pool: BackgroundPool::new(4, 256).map_err(|error| error.to_string())?,
             route: r.signal(Route::Home),
@@ -264,9 +256,9 @@ impl App {
             title_asked: r.signal(0),
             engine,
             images,
-            tasks,
-            viewport,
-            runtime: runtime.clone(),
+            tasks: cx.tasks.clone(),
+            viewport: cx.viewport.clone(),
+            runtime: r.clone(),
         }));
         app.refresh_lists();
         if let Some(id) = app.source.get()
@@ -402,7 +394,7 @@ impl App {
     }
 
     /// The screen to come back to: a channel's page on the one it plays now.
-    fn left(&self) -> Route {
+    pub fn left(&self) -> Route {
         let mut current = self.route.get_untracked();
         if let (Route::Channel { item, .. }, Some(now)) = (&mut current, self.channel.get_untracked()) {
             *item = now;
@@ -410,13 +402,15 @@ impl App {
         current
     }
 
-    /// What plays stops with its page. A channel starts with it too.
+    /// What plays stops with its page, unless it is in picture in picture. A
+    /// channel starts with its page too.
     fn show(&self, route: Route) {
+        self.keep_pip(&route);
         match &route {
             Route::Channel { item, .. } => self.watch_channel(item.clone()),
             _ => {
                 self.channel.set(None);
-                if self.playback.playing.with_untracked(Option::is_some) {
+                if !self.playback.pip.get_untracked() && self.playback.playing.with_untracked(Option::is_some) {
                     self.close_player();
                 }
             }
@@ -425,13 +419,32 @@ impl App {
     }
 
     pub fn watch_channel(&self, item: Rc<Item>) {
-        if self.channel.set(Some(item.clone())) {
-            self.play(item.source_id, &item.name, Target::Live { id: item.id.clone() });
+        // Already there when its page opens again from picture in picture.
+        if self.channel.set(Some(item.clone())) && !self.plays(&item) {
+            self.play_channel(&item);
         }
+    }
+
+    pub fn play_channel(&self, item: &Item) {
+        self.play(item.source_id, &item.name, Target::Live { id: item.id.clone() });
+    }
+
+    /// Whether `item`, or an episode of it, is what plays.
+    pub fn plays(&self, item: &Item) -> bool {
+        self.playback.playing.with_untracked(|playing| playing.as_ref().is_some_and(|playing| playing.is_of(item)))
     }
 
     /// Plays a film, or an episode of a series, in the page of `item`.
     pub fn play_title(&self, item: &Rc<Item>, name: &str, target: Target) {
+        let same = self.playback.playing.with_untracked(|playing| {
+            playing.as_ref().is_some_and(|now| now.source_id == item.source_id && now.target == target)
+        });
+        if same && self.playback.pip.get_untracked() {
+            return self.leave_pip();
+        }
+        if !self.plays(item) {
+            self.end_pip();
+        }
         self.go(Route::Title(item.clone()));
         self.play(item.source_id, name, target);
         self.title_asked.update(|asked| *asked += 1);
@@ -439,7 +452,7 @@ impl App {
 
     /// Whether something plays in the page shown.
     pub fn plays_in_page(&self) -> bool {
-        self.playback.playing.with(Option::is_some) && !self.playback.fullscreen.get()
+        self.playback.playing.with(Option::is_some) && !self.playback.fullscreen.get() && !self.playback.pip.get()
     }
 
     /// Whether the player is over the whole window.
@@ -447,9 +460,11 @@ impl App {
         self.playback.playing.with(Option::is_some) && self.playback.fullscreen.get()
     }
 
-    /// The cross: a channel goes back to its page, a film or an episode stops.
+    /// The cross: a channel goes back to its page, a film or an episode stops,
+    /// as does all that is in picture in picture.
     pub fn dismiss_player(&self) {
-        if self.channel.with_untracked(Option::is_some) { self.leave_player() } else { self.close_player() }
+        let on_channel = self.channel.with_untracked(Option::is_some) && !self.playback.pip.get_untracked();
+        if on_channel { self.leave_player() } else { self.close_player() }
     }
 
     /// Leaves the full screen, then the player, and the page of a channel.
