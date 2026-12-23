@@ -1,6 +1,6 @@
 # Reprise du travail
 
-État au 22 décembre 2026. À lire en entier avant de commencer, puis à tenir à jour.
+État au 23 décembre 2026. À lire en entier avant de commencer, puis à tenir à jour.
 
 ## Règles
 
@@ -15,12 +15,7 @@
 
 ## Où en est le code
 
-| Branche | Contenu | Pull request |
-|---|---|---|
-| `feat/moteur` | moteur, outil en ligne de commande, tests vidéo | nº 1, vers `main` |
-| `feat/interface` | l'application | nº 2, vers `feat/moteur` |
-
-Aucune n'est fusionnée. Le travail continue sur `feat/interface`.
+Tout le travail part de `main`, où les PR 1 à 39 sont fusionnées. Chaque nouveau travail a sa branche et sa pull request, vers `main` ou empilées.
 
 - `crates/iptv-core` : comptes, catalogue, recherche, favoris, reprise, base SQLite. Ses appels bloquent : toujours depuis un fil de travail (`App::watch`, `App::act`).
 - `crates/iptv-player` : la lecture, dans la fenêtre de l'appli ou dans une fenêtre mpv à part pour l'outil.
@@ -29,49 +24,34 @@ Aucune n'est fusionnée. Le travail continue sur `feat/interface`.
 
 ## Décidé et validé
 
-- **zgx est retenu.** Test vidéo fait sur le PC du propriétaire : film à 24 i/s et mire à 60 i/s affichés à 2560x1217, aucune image perdue, décodage par la carte graphique (`d3d11va-copy`). Le plan B, GPUI, est abandonné.
-- L'application s'ouvre chez lui, son vrai compte Xtream marche, un film se lit dans la fenêtre mpv.
-- Pas encore essayé chez lui : une chaîne en direct, la reprise, l'épisode suivant.
+- **zgx est retenu**, essayé sur le PC du propriétaire : film à 24 i/s et mire à 60 i/s affichés à 2560x1217, aucune image perdue, décodage par la carte graphique (`d3d11va-copy`).
+- **Un seul exe, sans installation**, à chaque version poussée.
+- **L'application est en anglais**, avec les mots du site quand il en a. Les erreurs du moteur aussi, puisqu'elles s'y affichent ; seul l'outil en ligne de commande reste en français.
+- Chaque écran se vérifie en fenêtre agrandie et en fenêtre réduite, et vers 2560x1400.
+- Écarts voulus avec le site : pas de cartes ni de choix du thème dans les réglages (il est dans la barre latérale), message d'une liste vide au milieu de toute la page, pas de tri, pas de flèche de retour dans l'en-tête, ni bleu ni rouge sur les favoris et « à regarder plus tard ».
+- Le guide des programmes (EPG) n'est pas affiché ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
+- Sans playlist, l'appli n'est pas accessible : `setup.rs` et `screens/welcome.rs` en font ajouter une, puis comptent les titres lus. Le chargement coupé, ou l'appli fermée avant la fin, reprend au même écran.
+- Un film ou un épisode se lit dans sa fiche, une chaîne dans sa page (`screens/channel.rs`). Le picture in picture (`screens/pip.rs`) continue la même lecture dans une petite fenêtre.
+- Le volume, la langue et les sous-titres choisis sont repris au contenu suivant.
 
-## À faire, dans cet ordre
+## Ce que le site a encore, et l'appli non
 
-L'ordre a été proposé au propriétaire, qui ne l'a pas encore validé : le lui confirmer.
+- La bande-annonce.
+- Pour un film ou un épisode : copier l'adresse du flux ou l'ouvrir dans un autre lecteur (fait pour une chaîne).
 
-### 1. Aligner les écrans sur le site
-
-Fait pour tous les écrans : barre latérale, accueil, page d'une source, catégories, recherche, fiches, listes, réglages, ajout d'une source. Reste à vérifier que Windows prend la bonne graisse d'Inter : le texte y paraissait plus gras que demandé.
-
-Écarts voulus par le propriétaire : les réglages n'ont pas de cartes, le message d'une liste vide est au milieu de toute la page, et le guide (EPG) n'est plus affiché ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
-
-Sans playlist, l'appli n'est pas accessible : `setup.rs` et `screens/welcome.rs` en font ajouter une, puis comptent les titres lus. Le chargement coupé, ou l'appli fermée avant la fin, reprend au même écran.
-
-Une chaîne a sa page (`screens/channel.rs`) : lecteur et sélecteur virtualisé des chaînes de la catégorie.
-
-L'application est en anglais, à la demande du propriétaire, avec les mots du site quand il en a. Les erreurs du moteur aussi, puisqu'elles s'y affichent ; seul l'outil en ligne de commande reste en français.
-
-Le site a encore, et l'appli non : la bande-annonce et, pour un film ou un épisode, copier l'adresse du flux ou l'ouvrir dans un autre lecteur (fait pour une chaîne).
+## Pièges
 
 Les couleurs de `ui.rs` ont deux valeurs, une par thème, prises dans `index.css`. Changer de thème redessine toute la fenêtre.
 
-Les animations passent par `motion.rs` : zgx n'a pas de transitions en Rust. Trois pièges de zgx :
+Les animations passent par `motion.rs` : zgx n'a pas de transitions en Rust. Ses autres pièges :
 
 - un bouton sans `.hover()` reçoit au survol le fond `BUTTON_HOVER` du thème, qui efface celui posé par `reactive_style` : partir de `ui::plain` ;
 - un second `reactive_style` sur la même vue remplace le premier ; sur un `component`, les deux s'ajoutent ;
-- les boutons latéraux de la souris sont `Other(4)` et `Other(5)`.
+- un `switch` qui dépend de la taille de la fenêtre reconstruit ses champs, qui perdent le curseur : mettre les tailles dans un `reactive_style` ;
+- les boutons latéraux de la souris sont `Other(4)` et `Other(5)` ;
+- il ne sait ni cacher le curseur ni mettre la fenêtre en plein écran d'un coup sous Windows : `native.rs` et `native/place.rs` s'en chargent.
 
-### 2. Le lecteur dans la fenêtre
-
-Fait, d'après `desktop-player.tsx` et `shortcuts.ts` du site. À essayer sous Windows : fluidité, plein écran, écran qui reste allumé pendant la lecture.
-
-Le curseur se cache avec les boutons sous Windows seulement (`native.rs`) : zgx ne sait pas le faire.
-
-### 3. Nettoyer
-
-- Mettre à jour le `README`.
-
-### Petits défauts connus
-
-- La construction télécharge `libmpv-2.dll` (version LGPL) depuis la version stable publiée par `mpv-player/mpv`, le dépôt officiel. Pour changer de version, modifier `LIBMPV_URL` et `LIBMPV_SHA256` ensemble dans les deux workflows.
+La construction télécharge `libmpv-2.dll` (version LGPL) depuis la version stable publiée par `mpv-player/mpv`, le dépôt officiel. Pour changer de version, modifier `LIBMPV_URL` et `LIBMPV_SHA256` ensemble dans les deux workflows.
 
 ## Vérifier son travail
 
