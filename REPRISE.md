@@ -65,13 +65,12 @@ Le curseur se cache avec les boutons sous Windows seulement (`native.rs`) : zgx 
 
 ### 3. Nettoyer
 
-- Supprimer `spikes/video-gpui`, puis `spikes/video` et `spikes/commun` une fois leur code repris, et `.github/workflows/tests-video.yml`. Déplacer `spikes/media/test.mp4`, dont se sert `outils/faux_fournisseur.py`.
 - Mettre à jour le `README`.
 
 ### Petits défauts connus
 
 - À l'ajout d'une source, une réponse 404 du fournisseur s'affiche telle quelle. Dire que l'adresse ou le compte est peut-être faux, ou que le fournisseur a un raté (c'était le cas chez le propriétaire).
-- La construction télécharge `libmpv-2.dll` (version LGPL) depuis la version stable publiée par `mpv-player/mpv`, le dépôt officiel. Pour changer de version, modifier `LIBMPV_URL` et `LIBMPV_SHA256` ensemble dans les trois workflows.
+- La construction télécharge `libmpv-2.dll` (version LGPL) depuis la version stable publiée par `mpv-player/mpv`, le dépôt officiel. Pour changer de version, modifier `LIBMPV_URL` et `LIBMPV_SHA256` ensemble dans les deux workflows.
 
 ## Vérifier son travail
 

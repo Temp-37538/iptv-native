@@ -76,7 +76,7 @@ mod windows_vault {
             if unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut found) } == 0 {
                 return match last_error() {
                     ERROR_NOT_FOUND => Ok(None),
-                    code => Err(Error::Vault(format!("lecture impossible (erreur {code})"))),
+                    code => Err(Error::Vault(format!("unable to read (error {code})"))),
                 };
             }
             // SAFETY: on success `found` is a credential whose blob has the size
@@ -129,7 +129,7 @@ mod windows_vault {
             if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
                 let code = last_error();
                 if code != ERROR_NOT_FOUND {
-                    return Err(Error::Vault(format!("suppression impossible (erreur {code})")));
+                    return Err(Error::Vault(format!("unable to delete (error {code})")));
                 }
             }
             Ok(())

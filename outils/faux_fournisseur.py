@@ -8,7 +8,7 @@ import json, os, re, http.server, socketserver, io, time, base64, hashlib, funct
 from urllib.parse import urlparse, parse_qs
 from PIL import Image, ImageDraw, ImageFont
 R0=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-V=f'{R0}/spikes/media/test.mp4'; H='http://127.0.0.1:8098'
+V=f'{R0}/outils/test.mp4'; H='http://127.0.0.1:8098'
 F=f'{R0}/crates/iptv-app/assets/fonts/InstrumentSerif_400Regular_Italic.ttf'
 A="Le Dernier|La Grande|Un Autre|Les Enfants de la|Sous la|Une Nuit de|Retour vers la|Au bout de la|L'Étoile de la|Les Ombres de la".split('|')
 B="Lumière|Forêt|Tempête|Rivière|Montagne|Frontière|Promesse|Mémoire|Marée|Citadelle|Brume|Vallée".split('|')
