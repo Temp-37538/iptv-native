@@ -788,6 +788,16 @@ impl Engine {
     /// first. After a finished episode this is the next one, which may need
     /// the provider: call it off the interface's thread.
     pub fn continue_watching(&self, limit: usize) -> Result<Vec<Continue>> {
+        self.started(limit, true)
+    }
+
+    /// The same from the database alone, for an answer that waits for no
+    /// provider. An episode added since the series was last read is missing.
+    pub fn continue_watching_kept(&self, limit: usize) -> Result<Vec<Continue>> {
+        self.started(limit, false)
+    }
+
+    fn started(&self, limit: usize, ask_providers: bool) -> Result<Vec<Continue>> {
         let recent = self.store().recent()?;
         let mut unreachable = HashSet::new();
         let mut entries = Vec::new();
@@ -825,7 +835,7 @@ impl Engine {
                 continue;
             }
             // One provider that does not answer must not be waited for twice.
-            let series = if unreachable.contains(&row.source_id) {
+            let series = if !ask_providers || unreachable.contains(&row.source_id) {
                 kept_series(&self.store(), row.source_id, &id)?
             } else {
                 match self.series(row.source_id, &id) {

@@ -9,16 +9,32 @@ use crate::{
     ui::{rgb, *},
     with,
 };
-use iptv_core::{Continue, Engine, Error, Item, Kind, SourceType, Target, playback, time::now_ms};
+use iptv_core::{Continue, Item, Kind, SourceType, Target, playback, time::now_ms};
 use std::rc::Rc;
 use zgx::{canvas::GradientStop, compose::prelude::*, reactive::Signal, theme::mix};
 
 const CARD_GAP: f32 = 16.;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    Welcome,
+    Library,
+    Nothing,
+}
+
 pub fn screen(app: &App) -> View {
     switch(
-        with!([app] move || app.sources.with(Vec::is_empty)),
-        with!([app] move |none, cx| if none { welcome(&app, cx) } else { library(&app, cx) }),
+        // Nothing is shown until all of it can be: the start of the app only.
+        with!([app] move || match app.sources.with(Vec::is_empty) {
+            true => Shown::Welcome,
+            false if app.home.ready.get() => Shown::Library,
+            false => Shown::Nothing,
+        }),
+        with!([app] move |shown, cx| match shown {
+            Shown::Welcome => welcome(&app, cx),
+            Shown::Library => library(&app, cx),
+            Shown::Nothing => column(),
+        }),
     )
     .flex_col()
     .items_stretch()
@@ -49,15 +65,8 @@ fn library(app: &App, cx: &mut Context) -> View {
             .border_color(fade(BORDER, 0.8))
             .on_click(with!([app] move || app.go(route.clone())))
     };
-    let continued = Row::new(app, cx, |engine| engine.continue_watching(ROW));
-    let channels = Row::new(app, cx, |engine| engine.recent_channels(ROW));
-    let favorites = Row::new(app, cx, |engine| {
-        let listed = engine.favorites()?.into_iter().filter(|entry| entry.available);
-        Ok(listed.map(|entry| entry.item).take(ROW).collect())
-    });
-    let films = Row::new(app, cx, |engine| engine.recently_added(Kind::Movie, ROW));
-    let series = Row::new(app, cx, |engine| engine.recently_added(Kind::Series, ROW));
-    let nothing_started = continued.list.clone();
+    let home = &app.home;
+    let nothing_started = home.continued.clone();
     let about = move || match nothing_started.with(Vec::is_empty) {
         false => "Pick up where you left off, or open one of your playlists.",
         true => "Open one of your playlists to start watching.",
@@ -79,13 +88,13 @@ fn library(app: &App, cx: &mut Context) -> View {
                         .child(quick(Icon::Clock, "Watch Later", Route::WatchLater)),
                 ),
         )
-        .child(continued.show(app, "Continue watching", POSTER_MIDDLE, card))
-        .child(channels.show(app, "Recent channels", LOGO_MIDDLE, |app, item, width| {
+        .child(titles(app, cx, "Continue watching", &home.continued, POSTER_MIDDLE, card))
+        .child(titles(app, cx, "Recent channels", &home.channels, LOGO_MIDDLE, |app, item, width| {
             channel_tile(app, &Rc::new(item.clone()), width)
         }))
-        .child(favorites.show(app, "Favorites", POSTER_MIDDLE, title_card))
-        .child(films.show(app, "Recently added movies", POSTER_MIDDLE, title_card))
-        .child(series.show(app, "Recently added series", POSTER_MIDDLE, title_card))
+        .child(titles(app, cx, "Favorites", &home.favorites, POSTER_MIDDLE, title_card))
+        .child(titles(app, cx, "Recently added movies", &home.films, POSTER_MIDDLE, title_card))
+        .child(titles(app, cx, "Recently added series", &home.series, POSTER_MIDDLE, title_card))
         .child(playlists(app));
     page(cx.state(0.), content)
 }
@@ -99,50 +108,28 @@ fn title_card(app: &App, item: &Item, width: f32) -> View {
     poster(app, &Rc::new(item.clone()), width, true)
 }
 
-/// How many titles a row holds at most.
-const ROW: usize = 20;
 /// The middle of the pictures of a row, in parts of their width.
 const POSTER_MIDDLE: f32 = 0.75;
 const LOGO_MIDDLE: f32 = 9. / 32.;
 
-/// Titles side by side, and how far they are scrolled.
-struct Row<T: 'static> {
-    list: Signal<Vec<T>>,
-    offset: Signal<f32>,
-}
-
-impl<T: Clone + PartialEq + Send + Sync + 'static> Row<T> {
-    fn new(app: &App, cx: &mut Context, read: fn(&Engine) -> Result<Vec<T>, Error>) -> Self {
-        let answer = app.watch(
-            cx,
-            with!([app] move || {
-                app.version.get();
-                read
-            }),
-        );
-        // Drawn again only when a change concerns it.
-        let list = cx.state(Vec::new());
-        let effect = app.runtime.effect(with!([list] move || {
-            if let Load::Ready(answer) = answer.get() {
-                list.set(answer.to_vec());
-            }
-        }));
-        cx.retain(effect);
-        Self { list, offset: cx.state(0.) }
-    }
-
-    /// Nothing at all while it is empty.
-    fn show(self, app: &App, title: &'static str, middle: f32, card: fn(&App, &T, f32) -> View) -> View {
-        let Self { list, offset } = self;
-        switch_or_none(
-            move || list.get(),
-            with!([app] move |list: Vec<T>, _| {
-                (!list.is_empty()).then(|| rail(&app, title, list, offset.clone(), middle, card).pb(40.))
-            }),
-        )
-        .w_full()
-        .items_stretch()
-    }
+/// Titles side by side, nothing at all while there are none.
+fn titles<T: Clone + PartialEq + 'static>(
+    app: &App,
+    cx: &mut Context,
+    title: &'static str,
+    list: &Signal<Vec<T>>,
+    middle: f32,
+    card: fn(&App, &T, f32) -> View,
+) -> View {
+    let offset = cx.state(0.);
+    switch_or_none(
+        with!([list] move || list.get()),
+        with!([app] move |list: Vec<T>, _| {
+            (!list.is_empty()).then(|| rail(&app, title, list, offset.clone(), middle, card).pb(40.))
+        }),
+    )
+    .w_full()
+    .items_stretch()
 }
 
 fn rail<T: 'static>(

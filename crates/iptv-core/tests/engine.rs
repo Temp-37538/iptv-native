@@ -363,6 +363,8 @@ fn a_series_goes_from_one_episode_to_the_next() {
     engine.save_progress(id, &episode("403"), 990., 1000.).unwrap();
     assert_eq!(next(), ("501".into(), NextKind::Next));
     assert_eq!(shelf(), one("S2 E01", 0));
+    let kept = engine.continue_watching_kept(10).unwrap().remove(0);
+    assert_eq!(kept.episode.unwrap().1, "S2 E01", "known without asking the provider");
 
     engine.mark_episodes(id, "301", &["501", "ignored"], true).unwrap();
     assert!(shelf().is_empty(), "nothing is left after the last episode");
