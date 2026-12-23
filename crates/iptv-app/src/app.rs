@@ -17,7 +17,7 @@ use zgx::{
     scene::Rect,
 };
 use zgx_components::{Toast, ToastKind, Toaster};
-use zgx_desktop::{TaskSpawner, WindowHandle};
+use zgx_desktop::{TaskSpawner, WindowHandle, WindowInfo};
 
 /// Clones the named handles for a closure to own.
 #[macro_export]
@@ -170,8 +170,8 @@ impl App {
         runtime: Runtime,
         tasks: TaskSpawner,
         viewport: Signal<(f32, f32)>,
-        controls: Signal<Option<Rect>>,
         window: WindowHandle,
+        window_info: &WindowInfo,
     ) -> Result<Self, String> {
         let sources = engine.sources().map_err(say)?;
         let settings = engine.settings().map_err(say)?;
@@ -191,7 +191,7 @@ impl App {
             busy: Rc::default(),
             turn: Rc::default(),
         };
-        let playback = Playback::new(r, window, settings.volume as f32);
+        let playback = Playback::new(r, window, window_info.fullscreen.clone(), settings.volume as f32);
         let app = Self(Rc::new(Shared {
             pool: BackgroundPool::new(4, 256).map_err(|error| error.to_string())?,
             route: r.signal(Route::Home),
@@ -220,7 +220,7 @@ impl App {
             images,
             tasks,
             viewport,
-            controls,
+            controls: window_info.controls.clone(),
             runtime: runtime.clone(),
         }));
         app.refresh_lists();

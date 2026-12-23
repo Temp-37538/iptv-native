@@ -5,16 +5,7 @@ use std::cell::Cell;
 #[cfg(windows)]
 #[link(name = "user32")]
 unsafe extern "system" {
-    fn GetActiveWindow() -> isize;
-    fn IsZoomed(window: isize) -> i32;
     fn ShowCursor(show: i32) -> i32;
-}
-
-/// Whether the application's window fills the screen above the taskbar.
-#[cfg(windows)]
-pub fn is_maximized() -> bool {
-    // SAFETY: both take and give plain values; no window answers 0.
-    unsafe { IsZoomed(GetActiveWindow()) != 0 }
 }
 
 /// Windows counts: each call that hides wants one that shows.
@@ -25,12 +16,26 @@ fn show_cursor(shown: bool) {
 }
 
 #[cfg(not(windows))]
-pub fn is_maximized() -> bool {
-    false
-}
+fn show_cursor(_shown: bool) {}
+
+#[cfg(windows)]
+mod place;
+#[cfg(windows)]
+pub use place::Place;
+
+/// Where the window was before the full screen. Elsewhere than on Windows, the
+/// system brings it back by itself.
+#[cfg(not(windows))]
+pub struct Place;
 
 #[cfg(not(windows))]
-fn show_cursor(_shown: bool) {}
+impl Place {
+    pub fn leave() -> Option<Self> {
+        None
+    }
+
+    pub fn restore(self) {}
+}
 
 /// The mouse's cursor, shown again at the latest when this is dropped.
 #[derive(Default)]

@@ -81,8 +81,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         cx.ui.runtime.clone(),
                         cx.tasks.clone(),
                         cx.viewport.clone(),
-                        cx.window_info.controls.clone(),
                         cx.window.clone(),
+                        &cx.window_info,
                     )
                 });
                 match app {
