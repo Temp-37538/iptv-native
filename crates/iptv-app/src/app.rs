@@ -4,8 +4,11 @@ use crate::{
     media::Images,
     playback::Playback,
     screens::shell::{SIDEBAR_FOLDED, SIDEBAR_WIDTH},
+    toaster::{self, Toast, Toasts},
 };
-use iptv_core::{Account, Engine, Error, Item, ItemQuery, Kind, Settings, Sort, Source, SourceType, Target};
+use iptv_core::{
+    Account, Before, Engine, Error, Item, ItemQuery, Kind, Listed, Settings, Sort, Source, SourceType, Target,
+};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -20,7 +23,6 @@ use zgx::{
     compose::Context,
     reactive::{Runtime, Signal},
 };
-use zgx_components::{Toast, ToastKind, Toaster};
 use zgx_desktop::{TaskSpawner, WindowHandle};
 
 /// Clones the named handles for a closure to own.
@@ -35,6 +37,36 @@ const ACCOUNT_FRESH: Duration = Duration::from_secs(600);
 
 /// A title, wherever it is listed.
 pub type Key = (i64, Kind, String);
+
+/// The two lists the user keeps.
+#[derive(Clone, Copy, PartialEq)]
+pub enum List {
+    Favorites,
+    WatchLater,
+}
+
+impl List {
+    pub fn title(self) -> &'static str {
+        match self {
+            List::Favorites => "Favorites",
+            List::WatchLater => "Watch Later",
+        }
+    }
+
+    pub fn route(self) -> Route {
+        match self {
+            List::Favorites => Route::Favorites,
+            List::WatchLater => Route::WatchLater,
+        }
+    }
+
+    pub fn read(self, engine: &Engine) -> Result<Vec<Listed>, Error> {
+        match self {
+            List::Favorites => engine.favorites(),
+            List::WatchLater => engine.watch_later(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Route {
@@ -141,6 +173,7 @@ pub struct Shared {
     pub deleting: Signal<Option<Source>>,
     /// The theme was just changed by its button, which turns once redrawn.
     pub theme_turns: Cell<bool>,
+    pub toasts: Toasts,
     pub settings: Signal<Settings>,
     pub sidebar_folded: Signal<bool>,
     /// How wide it is now, between folded and unfolded as it moves.
@@ -214,6 +247,7 @@ impl App {
             sidebar_folded: r.signal(settings.sidebar_folded),
             sidebar_width: r.signal(if settings.sidebar_folded { SIDEBAR_FOLDED } else { SIDEBAR_WIDTH }),
             sidebar_parts: r.signal(settings.sidebar_parts.clone()),
+            toasts: Toasts::new(r),
             settings: r.signal(settings),
             favorites: r.signal(HashSet::new()),
             watch_later: r.signal(HashSet::new()),
@@ -311,13 +345,39 @@ impl App {
         self.tasks.spawn(async move { then(&app, job.await) });
     }
 
+    /// Like `act`, for a change the user may take back: `message` says it was
+    /// done, next to an "Undo" button. `after` runs either way.
+    pub fn act_undoable(
+        &self,
+        work: impl FnOnce(&Engine) -> Result<Before, Error> + Send + 'static,
+        message: String,
+        after: fn(&App),
+    ) {
+        self.act(work, move |app, before| {
+            after(app);
+            let undo = with!([app] move || {
+                let before = before.clone();
+                app.act(move |engine| engine.restore(before), move |app, ()| after(app));
+            });
+            app.tell_undoable(message, undo);
+        });
+    }
+
     pub fn warn(&self, title: &str, error: String) {
-        let toast = Toast::new(title).body(error).kind(ToastKind::Error).duration(Duration::from_secs(10));
-        Toaster::of(&self.runtime).show(toast);
+        self.toast(toaster::Kind::Failed, title.to_owned(), Some(error), None, 10);
     }
 
     pub fn tell(&self, message: impl Into<String>) {
-        Toaster::of(&self.runtime).show(Toast::new(message).duration(Duration::from_secs(4)));
+        self.toast(toaster::Kind::Done, message.into(), None, None, 4);
+    }
+
+    /// A little longer, for the time to press "Undo".
+    pub fn tell_undoable(&self, message: impl Into<String>, undo: impl Fn() + 'static) {
+        self.toast(toaster::Kind::Done, message.into(), None, Some(Rc::new(undo)), 6);
+    }
+
+    fn toast(&self, kind: toaster::Kind, title: String, about: Option<String>, undo: Option<Rc<dyn Fn()>>, stays: u64) {
+        self.toasts.show(self, Toast { kind, title, about, undo, stays: Duration::from_secs(stays) });
     }
 
     fn changed(&self) {
@@ -640,24 +700,27 @@ impl App {
         );
     }
 
-    pub fn toggle_favorite(&self, key: &Key) {
-        self.toggle(key, true);
+    /// The titles in a list.
+    pub fn listed(&self, list: List) -> &Signal<HashSet<Key>> {
+        match list {
+            List::Favorites => &self.favorites,
+            List::WatchLater => &self.watch_later,
+        }
     }
 
-    pub fn toggle_watch_later(&self, key: &Key) {
-        self.toggle(key, false);
-    }
-
-    fn toggle(&self, key: &Key, favorite: bool) {
-        let list = if favorite { &self.favorites } else { &self.watch_later };
-        let on = !list.with_untracked(|keys| keys.contains(key));
-        let (source_id, kind, id) = key.clone();
-        self.act(
-            move |engine| match favorite {
-                true => engine.set_favorite(source_id, kind, &id, on),
-                false => engine.set_watch_later(source_id, kind, &id, on),
+    pub fn put_in_list(&self, item: &Item, list: List, on: bool) {
+        let (source_id, kind, id) = key(item);
+        let message = match on {
+            true => format!("Added {} to {}", item.name, list.title()),
+            false => format!("Removed {} from {}", item.name, list.title()),
+        };
+        self.act_undoable(
+            move |engine| match list {
+                List::Favorites => engine.set_favorite(source_id, kind, &id, on),
+                List::WatchLater => engine.set_watch_later(source_id, kind, &id, on),
             },
-            |app, ()| {
+            message,
+            |app| {
                 app.refresh_lists();
                 app.changed();
             },

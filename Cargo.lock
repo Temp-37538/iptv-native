@@ -1656,7 +1656,6 @@ dependencies = [
  "iptv-player",
  "winresource",
  "zgx",
- "zgx-components",
  "zgx-desktop",
  "zgx-gpu",
 ]
@@ -4970,14 +4969,6 @@ dependencies = [
  "percent-encoding",
  "windows-sys 0.60.2",
  "x11rb",
-]
-
-[[package]]
-name = "zgx-components"
-version = "0.4.1"
-source = "git+https://github.com/zeronsh/zgx?rev=09144063fa556483ee681b65a718fa723e00abaa#09144063fa556483ee681b65a718fa723e00abaa"
-dependencies = [
- "zgx",
 ]
 
 [[package]]

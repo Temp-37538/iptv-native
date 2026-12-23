@@ -182,7 +182,11 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
     let play = with!([app, item] move || app.play(item.source_id, &name, target.clone()));
     let forget = with!([app, item] move || {
         let (source_id, kind, id) = crate::app::key(&item);
-        app.act(move |engine| engine.forget_progress(source_id, kind, &id), |app, ()| app.progress_changed());
+        app.act_undoable(
+            move |engine| engine.forget_progress(source_id, kind, &id),
+            format!("Removed {} from Continue watching", item.name),
+            App::progress_changed,
+        );
     });
     let ratio = if entry.duration > 0 { entry.position as f32 / entry.duration as f32 } else { 0. };
     component(with!([app] move |cx| {

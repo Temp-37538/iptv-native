@@ -228,6 +228,28 @@ fn a_saved_title_keeps_its_date() {
 }
 
 #[test]
+fn a_change_to_a_list_can_be_taken_back() {
+    let bench = bench();
+    let (id, engine) = (bench.source(), &bench.engine);
+    let added = engine.set_favorite(id, Kind::Movie, "203", true).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    engine.set_favorite(id, Kind::Movie, "201", true).unwrap();
+    let all = engine.favorites().unwrap();
+
+    // Back at its place, even when the provider dropped it meanwhile.
+    let removed = engine.set_favorite(id, Kind::Movie, "203", false).unwrap();
+    bench.provider.json("get_vod_streams", json!([{"stream_id": 201, "name": "Alone", "category_id": "10"}]));
+    engine.sync(id, |_| {}).unwrap();
+    engine.restore(removed).unwrap();
+    let back: Vec<_> = engine.favorites().unwrap().into_iter().map(|entry| (entry.item.id, entry.available)).collect();
+    assert_eq!(all.iter().map(|entry| entry.item.id.as_str()).collect::<Vec<_>>(), ["201", "203"]);
+    assert_eq!(back, [("201".into(), true), ("203".into(), false)]);
+
+    engine.restore(added).unwrap();
+    assert_eq!(engine.favorites().unwrap().len(), 1);
+}
+
+#[test]
 fn hidden_and_adult_categories_are_left_out_everywhere() {
     let bench = bench();
     let (id, engine) = (bench.source(), &bench.engine);
@@ -326,8 +348,16 @@ fn a_series_goes_from_one_episode_to_the_next() {
     engine.mark_episodes(id, "301", &["401", "402"], true).unwrap();
     assert_eq!(next(), ("403".into(), NextKind::Next));
 
-    engine.forget_progress(id, Kind::Series, "301").unwrap();
+    // Taken back, a change leaves things as they were.
+    let watched = engine.series_progress(id, "301").unwrap();
+    let marked = engine.mark_episodes(id, "301", &["403", "501"], true).unwrap();
+    engine.restore(marked).unwrap();
+    assert_eq!(engine.series_progress(id, "301").unwrap(), watched);
+
+    let forgotten = engine.forget_progress(id, Kind::Series, "301").unwrap();
     assert!(engine.series_progress(id, "301").unwrap().is_empty());
+    engine.restore(forgotten).unwrap();
+    assert_eq!(engine.series_progress(id, "301").unwrap(), watched);
 }
 
 #[test]

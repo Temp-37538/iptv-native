@@ -1,7 +1,7 @@
 //! The way into one source: its parts, and what was kept from it.
 use super::{cards::content_width, home::subscription, parts::*, saved};
 use crate::{
-    app::{App, Load, Route},
+    app::{App, List, Load, Route},
     motion::{Ease, QUICK, watch_pointer, while_on},
     ui::{rgb, *},
     with,
@@ -72,8 +72,8 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
     let lists = div()
         .w_full()
         .reactive_style(lists)
-        .child(preview(app, saved::List::WatchLater, "Nothing saved to Watch Later yet.", cx))
-        .child(preview(app, saved::List::Favorites, "No favorites saved yet.", cx));
+        .child(preview(app, List::WatchLater, "Nothing saved to Watch Later yet.", cx))
+        .child(preview(app, List::Favorites, "No favorites saved yet.", cx));
     narrow_page(cx.state(0.), column().gap(40.).items_stretch().child(header).child(parts).child(lists))
 }
 
@@ -122,7 +122,7 @@ fn entry(symbol: Icon, title: &'static str, about: &'static str, open: Box<dyn F
 }
 
 /// The last titles of a list, from this source only.
-fn preview(app: &App, list: saved::List, nothing: &'static str, cx: &mut Context) -> View {
+fn preview(app: &App, list: List, nothing: &'static str, cx: &mut Context) -> View {
     let kept: Signal<Load<Vec<Listed>>> = app.watch(
         cx,
         with!([app] move || {

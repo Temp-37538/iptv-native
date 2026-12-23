@@ -10,6 +10,7 @@ mod motion;
 mod native;
 mod playback;
 mod screens;
+mod toaster;
 mod ui;
 mod video;
 

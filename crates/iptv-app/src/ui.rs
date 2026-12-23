@@ -1,10 +1,10 @@
 //! The look of the site: its colours, its two typefaces, its small parts.
 use crate::{
-    app::{App, Key, Load},
+    app::{App, List, Load, key},
     motion::{Ease, QUICK, follow, on_hover, pulsing},
     with,
 };
-use iptv_core::Theme;
+use iptv_core::{Item, Theme};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -96,7 +96,7 @@ macro_rules! icons {
 }
 
 icons! {
-    Alert = "circle-alert", ArrowLeft = "arrow-left", File = "file-text", Globe = "globe", Link = "link-2",
+    Alert = "circle-alert", Done = "circle-check", Failed = "octagon-x", ArrowLeft = "arrow-left", File = "file-text", Globe = "globe", Link = "link-2",
     Lock = "lock", RadioTower = "radio-tower", User = "user",
     Check = "check", ChevronDown = "chevron-down",
     ChevronLeft = "chevron-left", ChevronRight = "chevron-right", ChevronsUpDown = "chevrons-up-down",
@@ -426,23 +426,19 @@ pub fn loaded_or<T: 'static>(
 }
 
 /// The heart and the clock of a title, orange once it is in the list.
-pub fn list_buttons(app: &App, key: Key) -> View {
-    let toggle = |symbol: Icon, on_label: &'static str, off_label: &'static str, favorite: bool| {
-        let (app, key) = (app.clone(), key.clone());
+pub fn list_buttons(app: &App, item: &Rc<Item>) -> View {
+    let toggle = |symbol: Icon, on_label: &'static str, off_label: &'static str, list: List| {
+        let (app, item, key) = (app.clone(), item.clone(), key(item));
         switch(
             with!([app, key] move || {
-                let list = if favorite { &app.favorites } else { &app.watch_later };
-                list.with(|keys| keys.contains(&key))
+                app.listed(list).with(|keys| keys.contains(&key))
             }),
             move |on, _| {
-                let click = with!([app, key] move || match favorite {
-                    true => app.toggle_favorite(&key),
-                    false => app.toggle_watch_later(&key),
-                });
+                let click = with!([app, item] move || app.put_in_list(&item, list, !on));
                 let label = if on { on_label } else { off_label };
                 let symbol = match on {
                     // The hands of a filled clock would not show.
-                    true if favorite => icon_filled(symbol, 16., PRIMARY),
+                    true if list == List::Favorites => icon_filled(symbol, 16., PRIMARY),
                     true => icon(symbol, 16., PRIMARY),
                     false => icon(symbol, 16., TEXT),
                 };
@@ -451,11 +447,11 @@ pub fn list_buttons(app: &App, key: Key) -> View {
             },
         )
     };
-    row().gap(8.).child(toggle(Icon::Clock, "Remove from Watch Later", "Watch Later", false)).child(toggle(
+    row().gap(8.).child(toggle(Icon::Clock, "Remove from Watch Later", "Watch Later", List::WatchLater)).child(toggle(
         Icon::Heart,
         "Remove from Favorites",
         "Add to Favorites",
-        true,
+        List::Favorites,
     ))
 }
 

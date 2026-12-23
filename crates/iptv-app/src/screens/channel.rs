@@ -62,9 +62,9 @@ pub fn screen(app: &App, first: Rc<Item>, category: Option<String>, cx: &mut Con
         Styles::new().w(width).h((width * 0.5625).round())
     }));
     let buttons = switch(
-        with!([app] move || app.channel.get().map(|item| key(&item))),
-        with!([app] move |mark, cx| match mark {
-            Some(mark) => row().gap(8.).child(share_buttons(&app, &mark, cx)).child(list_buttons(&app, mark)),
+        with!([app] move || app.channel.get()),
+        with!([app] move |item, cx| match item {
+            Some(item) => row().gap(8.).child(share_buttons(&app, &key(&item), cx)).child(list_buttons(&app, &item)),
             None => div(),
         }),
     );

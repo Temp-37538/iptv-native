@@ -239,7 +239,8 @@ fn cell(app: &App, kind: Kind, category: Named) -> View {
         let pin = with!([app, id] move || change(&app, kind, &id, Change::Pin(!pinned)));
         let hide = with!([app, id, name] move || {
             change(&app, kind, &id, Change::Hide(true));
-            app.tell(format!("{name} hidden. It stays at the bottom of the page."));
+            let undo = with!([app, id] move || change(&app, kind, &id, Change::Hide(false)));
+            app.tell_undoable(format!("{name} hidden"), undo);
         });
         let end = switch(with!([over] move || over.get()), move |over, _| match over {
             true => row()

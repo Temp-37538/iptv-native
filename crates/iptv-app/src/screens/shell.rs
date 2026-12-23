@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     app::{App, Peek, Route},
+    toaster,
     ui::{rgb, *},
     with,
 };
@@ -73,7 +74,7 @@ pub fn shell(app: &App) -> View {
         .child(form::edit_source(app))
         .child(form::delete_source(app))
         .child(player::player(app))
-        .child(zgx_components::toast_host())
+        .child(toaster::host(app))
 }
 
 fn inside(app: &App) -> View {

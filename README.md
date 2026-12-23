@@ -30,6 +30,7 @@ Windows peut afficher un avertissement, le programme n'étant pas signé : « In
 - `app.rs` : l'état partagé par les écrans. Tout ce qui attend le réseau ou la base passe par un fil de travail.
 - `screens/` : un fichier par écran, `ui.rs` : les couleurs, les polices et les petits éléments repris du site.
 - `media.rs` : les affiches, gardées dans `%LOCALAPPDATA%\iptv-native\images` (400 Mo au plus, les plus anciennes partent d'abord).
+- `toaster.rs` : les messages en bas à droite, avec « Undo » quand l'action s'annule.
 - `playback.rs` : ce qui est en cours de lecture. `screens/player.rs` : le lecteur et ses boutons, `video.rs` : l'image de mpv envoyée à la carte graphique.
 - `crates/iptv-player` : la lecture (reprise, épisode suivant, chaîne qui coupe), partagée avec l'outil en ligne de commande.
 
