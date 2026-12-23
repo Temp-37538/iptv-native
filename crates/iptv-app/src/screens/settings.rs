@@ -240,6 +240,5 @@ fn hidden(app: &App, cx: &mut Context) -> View {
     block()
         .child(toggle("Adult lock", "Removes adult categories everywhere, search included.", lock))
         .child(divider())
-        .child(text("Hidden categories").font_weight(500))
-        .child(lines)
+        .child(column().gap(12.).items_stretch().child(text("Hidden categories").font_weight(500)).child(lines))
 }
