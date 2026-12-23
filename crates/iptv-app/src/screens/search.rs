@@ -1,6 +1,6 @@
 //! One field for the whole catalogue.
 use super::{
-    cards::{kind_icon, kind_name, open},
+    cards::{content_width, kind_icon, kind_name, open},
     parts::page_header,
 };
 use crate::{
@@ -14,6 +14,8 @@ use std::{rc::Rc, time::Duration};
 use zgx::compose::prelude::*;
 
 const LIMIT: u64 = 60;
+/// From this width on, the results are on two columns.
+const TWO_COLUMNS: f32 = 720.;
 const KINDS: [Kind; 3] = [Kind::Live, Kind::Movie, Kind::Series];
 
 pub fn screen(app: &App, cx: &mut Context) -> View {
@@ -130,16 +132,21 @@ fn results(app: &App, found: &[Vec<Item>], wanted: &str) -> View {
             .child(text(kind_name(*kind)).text_size(18.).font_weight(600).letter_spacing(-0.45).heading(2))
             .child(muted(format!("({}{more})", items.len()), 14.));
         let items: Vec<Rc<Item>> = items.iter().cloned().map(Rc::new).collect();
-        let lines = items.chunks(2).map(|pair| {
-            let missing = 2 - pair.len();
-            row()
-                .w_full()
-                .gap(8.)
-                .children(pair.iter().map(|item| result(app, item)).collect::<Vec<_>>())
-                .children((0..missing).map(|_| div().flex_grow(1.).flex_basis(0.)).collect::<Vec<_>>())
-        });
-        let lines = column().w_full().gap(8.).items_stretch().children(lines.collect::<Vec<_>>());
-        column().w_full().gap(12.).items_stretch().child(title).child(lines)
+        let lines = switch(
+            with!([app] move || if content_width(&app) >= TWO_COLUMNS { 2 } else { 1 }),
+            with!([app] move |columns, _| {
+                let lines = items.chunks(columns).map(|line| {
+                    let missing = columns - line.len();
+                    row()
+                        .w_full()
+                        .gap(32.)
+                        .children(line.iter().map(|item| result(&app, item)).collect::<Vec<_>>())
+                        .children((0..missing).map(|_| div().flex_grow(1.).flex_basis(0.)).collect::<Vec<_>>())
+                });
+                column().w_full().items_stretch().children(lines.collect::<Vec<_>>())
+            }),
+        );
+        column().w_full().gap(12.).items_stretch().child(title).child(lines.w_full())
     });
     column().w_full().gap(32.).items_stretch().children(parts.collect::<Vec<_>>())
 }
@@ -166,15 +173,11 @@ fn result(app: &App, item: &Rc<Item>) -> View {
         .flex_grow(1.)
         .flex_basis(0.)
         .min_w(0.)
-        .p(12.)
-        .gap(12.)
+        .py(8.)
+        .gap(16.)
         .items_center()
         .justify_start()
-        .rounded(12.)
-        .bg(rgb(CARD))
-        .border_1()
-        .border_color(fade(BORDER, 0.5))
-        .hover(|s| s.bg(rgb(RAISED)).border_color(fade(PRIMARY, 0.3)).text_color(rgb(PRIMARY)))
+        .hover(|s| s.text_color(rgb(PRIMARY)))
         .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Outside))
         .child(thumbnail)
         .child(

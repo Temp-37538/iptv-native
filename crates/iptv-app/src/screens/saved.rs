@@ -4,53 +4,15 @@ use super::{
     parts::*,
 };
 use crate::{
-    app::{App, Load, Route, key},
+    app::{App, List, Load},
     clock,
     media::picture,
     ui::{rgb, *},
     with,
 };
 use iptv_core::{Engine, Item, Kind, Listed};
-use std::{rc::Rc, time::Duration};
+use std::rc::Rc;
 use zgx::compose::prelude::*;
-use zgx_components::{Toast, Toaster};
-
-/// Which of the two lists is shown.
-#[derive(Clone, Copy, PartialEq)]
-pub enum List {
-    Favorites,
-    WatchLater,
-}
-
-impl List {
-    pub fn title(self) -> &'static str {
-        match self {
-            List::Favorites => "Favorites",
-            List::WatchLater => "Watch Later",
-        }
-    }
-
-    pub fn route(self) -> Route {
-        match self {
-            List::Favorites => Route::Favorites,
-            List::WatchLater => Route::WatchLater,
-        }
-    }
-
-    pub fn read(self, engine: &Engine) -> Result<Vec<Listed>, iptv_core::Error> {
-        match self {
-            List::Favorites => engine.favorites(),
-            List::WatchLater => engine.watch_later(),
-        }
-    }
-
-    fn toggle(self, app: &App, item: &Item) {
-        match self {
-            List::Favorites => app.toggle_favorite(&key(item)),
-            List::WatchLater => app.toggle_watch_later(&key(item)),
-        }
-    }
-}
 
 pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
     let list = if favorites { List::Favorites } else { List::WatchLater };
@@ -140,14 +102,7 @@ pub fn line(app: &App, list: List, entry: &Listed) -> View {
     });
     let gone = (!available).then(|| "Removed by the provider".to_owned());
     let about = [Some(kind.to_owned()), added, source, gone].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-    let remove = with!([app, item] move || {
-        list.toggle(&app, &item);
-        let undo = with!([app, item] move || list.toggle(&app, &item));
-        let toast = Toast::new(format!("Removed {} from the list", item.name))
-            .duration(Duration::from_secs(6))
-            .action("Cancel", undo);
-        Toaster::of(&app.runtime).show(toast);
-    });
+    let remove = with!([app, item] move || app.put_in_list(&item, list, false));
     row()
         .w_full()
         .py(12.)

@@ -1,23 +1,29 @@
 //! What the screens share: the engine, where the user is, what is playing.
-use crate::{bridge, media::Images, playback::Playback};
-use iptv_core::{Engine, Error, Item, ItemQuery, Kind, Settings, Sort, Source, SourceType, Target};
+use crate::{
+    bridge,
+    media::Images,
+    playback::Playback,
+    screens::shell::{SIDEBAR_FOLDED, SIDEBAR_WIDTH},
+    toaster::{self, Toast, Toasts},
+};
+use iptv_core::{
+    Account, Before, Engine, Error, Item, ItemQuery, Kind, Listed, Settings, Sort, Source, SourceType, Target,
+};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     future::Future,
     ops::Deref,
     rc::Rc,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use zgx::{
     background::BackgroundPool,
     compose::Context,
     reactive::{Runtime, Signal},
-    scene::Rect,
 };
-use zgx_components::{Toast, ToastKind, Toaster};
-use zgx_desktop::{TaskSpawner, WindowHandle};
+use zgx_desktop::{TaskSpawner, WindowHandle, WindowInfo};
 
 /// Clones the named handles for a closure to own.
 #[macro_export]
@@ -26,9 +32,41 @@ macro_rules! with {
 }
 
 const PAGE: u64 = 240;
+/// How long what a provider said of an account is good for.
+const ACCOUNT_FRESH: Duration = Duration::from_secs(600);
 
 /// A title, wherever it is listed.
 pub type Key = (i64, Kind, String);
+
+/// The two lists the user keeps.
+#[derive(Clone, Copy, PartialEq)]
+pub enum List {
+    Favorites,
+    WatchLater,
+}
+
+impl List {
+    pub fn title(self) -> &'static str {
+        match self {
+            List::Favorites => "Favorites",
+            List::WatchLater => "Watch Later",
+        }
+    }
+
+    pub fn route(self) -> Route {
+        match self {
+            List::Favorites => Route::Favorites,
+            List::WatchLater => Route::WatchLater,
+        }
+    }
+
+    pub fn read(self, engine: &Engine) -> Result<Vec<Listed>, Error> {
+        match self {
+            List::Favorites => engine.favorites(),
+            List::WatchLater => engine.watch_later(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Route {
@@ -92,7 +130,6 @@ pub struct Shelf {
     pub kind: Kind,
     /// The one its titles are from, `None` until one is opened.
     pub category: Signal<Option<String>>,
-    pub sort: Signal<Sort>,
     pub items: Signal<Vec<Rc<Item>>>,
     pub offset: Signal<f32>,
     pub categories_offset: Signal<f32>,
@@ -113,20 +150,20 @@ pub struct Shared {
     pub runtime: Runtime,
     pub tasks: TaskSpawner,
     pub viewport: Signal<(f32, f32)>,
-    /// The window's own buttons, over the header.
-    pub controls: Signal<Option<Rect>>,
     pool: BackgroundPool,
 
     pub route: Signal<Route>,
     history: RefCell<Vec<Route>>,
     /// The screens left by going back.
     ahead: RefCell<Vec<Route>>,
-    pub can_go_back: Signal<bool>,
 
     /// The one its page plays: the page stays from one channel to the next.
     pub channel: Signal<Option<Rc<Item>>>,
 
     pub sources: Signal<Vec<Source>>,
+    /// What the provider last said of each account, and when it was asked.
+    accounts: Signal<HashMap<i64, Load<Option<Account>>>>,
+    accounts_asked: RefCell<HashMap<i64, Instant>>,
     pub source: Signal<Option<i64>>,
     /// The source being synchronised and how far it is.
     pub syncing: Signal<Option<(i64, String)>>,
@@ -136,8 +173,11 @@ pub struct Shared {
     pub deleting: Signal<Option<Source>>,
     /// The theme was just changed by its button, which turns once redrawn.
     pub theme_turns: Cell<bool>,
+    pub toasts: Toasts,
     pub settings: Signal<Settings>,
     pub sidebar_folded: Signal<bool>,
+    /// How wide it is now, between folded and unfolded as it moves.
+    pub sidebar_width: Signal<f32>,
     /// The parts whose links are unfolded in the sidebar.
     pub sidebar_parts: Signal<Vec<Kind>>,
     pub favorites: Signal<HashSet<Key>>,
@@ -170,8 +210,8 @@ impl App {
         runtime: Runtime,
         tasks: TaskSpawner,
         viewport: Signal<(f32, f32)>,
-        controls: Signal<Option<Rect>>,
         window: WindowHandle,
+        window_info: &WindowInfo,
     ) -> Result<Self, String> {
         let sources = engine.sources().map_err(say)?;
         let settings = engine.settings().map_err(say)?;
@@ -179,7 +219,6 @@ impl App {
         let shelf = |kind| Shelf {
             kind,
             category: r.signal(None),
-            sort: r.signal(Sort::default()),
             items: r.signal(Vec::new()),
             offset: r.signal(0.),
             categories_offset: r.signal(0.),
@@ -191,22 +230,25 @@ impl App {
             busy: Rc::default(),
             turn: Rc::default(),
         };
-        let playback = Playback::new(r, window, settings.volume as f32);
+        let playback = Playback::new(r, window, window_info.fullscreen.clone(), settings.volume as f32);
         let app = Self(Rc::new(Shared {
             pool: BackgroundPool::new(4, 256).map_err(|error| error.to_string())?,
             route: r.signal(Route::Home),
             channel: r.signal(None),
             history: RefCell::default(),
             ahead: RefCell::default(),
-            can_go_back: r.signal(false),
             source: r.signal(sources.first().map(|source| source.id)),
             sources: r.signal(sources),
+            accounts: r.signal(HashMap::new()),
+            accounts_asked: RefCell::default(),
             syncing: r.signal(None),
             editing: r.signal(None),
             deleting: r.signal(None),
             theme_turns: Cell::new(false),
             sidebar_folded: r.signal(settings.sidebar_folded),
+            sidebar_width: r.signal(if settings.sidebar_folded { SIDEBAR_FOLDED } else { SIDEBAR_WIDTH }),
             sidebar_parts: r.signal(settings.sidebar_parts.clone()),
+            toasts: Toasts::new(r),
             settings: r.signal(settings),
             favorites: r.signal(HashSet::new()),
             watch_later: r.signal(HashSet::new()),
@@ -220,7 +262,6 @@ impl App {
             images,
             tasks,
             viewport,
-            controls,
             runtime: runtime.clone(),
         }));
         app.refresh_lists();
@@ -305,13 +346,39 @@ impl App {
         self.tasks.spawn(async move { then(&app, job.await) });
     }
 
+    /// Like `act`, for a change the user may take back: `message` says it was
+    /// done, next to an "Undo" button. `after` runs either way.
+    pub fn act_undoable(
+        &self,
+        work: impl FnOnce(&Engine) -> Result<Before, Error> + Send + 'static,
+        message: String,
+        after: fn(&App),
+    ) {
+        self.act(work, move |app, before| {
+            after(app);
+            let undo = with!([app] move || {
+                let before = before.clone();
+                app.act(move |engine| engine.restore(before), move |app, ()| after(app));
+            });
+            app.tell_undoable(message, undo);
+        });
+    }
+
     pub fn warn(&self, title: &str, error: String) {
-        let toast = Toast::new(title).body(error).kind(ToastKind::Error).duration(Duration::from_secs(10));
-        Toaster::of(&self.runtime).show(toast);
+        self.toast(toaster::Kind::Failed, title.to_owned(), Some(error), None, 10);
     }
 
     pub fn tell(&self, message: impl Into<String>) {
-        Toaster::of(&self.runtime).show(Toast::new(message).duration(Duration::from_secs(4)));
+        self.toast(toaster::Kind::Done, message.into(), None, None, 4);
+    }
+
+    /// A little longer, for the time to press "Undo".
+    pub fn tell_undoable(&self, message: impl Into<String>, undo: impl Fn() + 'static) {
+        self.toast(toaster::Kind::Done, message.into(), None, Some(Rc::new(undo)), 6);
+    }
+
+    fn toast(&self, kind: toaster::Kind, title: String, about: Option<String>, undo: Option<Rc<dyn Fn()>>, stays: u64) {
+        self.toasts.show(self, Toast { kind, title, about, undo, stays: Duration::from_secs(stays) });
     }
 
     fn changed(&self) {
@@ -327,7 +394,6 @@ impl App {
         let current = self.left();
         self.ahead.borrow_mut().clear();
         self.history.borrow_mut().push(current);
-        self.can_go_back.set(true);
         self.show(route);
     }
 
@@ -366,15 +432,20 @@ impl App {
         self.playback.playing.with(Option::is_some) && (!self.plays_in_page() || self.playback.fullscreen.get())
     }
 
-    /// Closes the player, and the page it is in.
+    /// Leaves the full screen, then the player and the page it is in.
     pub fn leave_player(&self) {
-        if self.channel.with_untracked(Option::is_some) { self.back() } else { self.close_player() }
+        if self.playback.fullscreen.get_untracked() {
+            self.playback.set_fullscreen(false);
+        } else if self.channel.with_untracked(Option::is_some) {
+            self.back();
+        } else {
+            self.close_player();
+        }
     }
 
     pub fn back(&self) {
         let previous = self.history.borrow_mut().pop();
         if let Some(previous) = previous {
-            self.can_go_back.set(!self.history.borrow().is_empty());
             self.ahead.borrow_mut().push(self.left());
             self.show(previous);
         }
@@ -385,7 +456,6 @@ impl App {
         let next = self.ahead.borrow_mut().pop();
         if let Some(next) = next {
             self.history.borrow_mut().push(self.left());
-            self.can_go_back.set(true);
             self.show(next);
         }
     }
@@ -427,7 +497,6 @@ impl App {
     fn use_source(&self, id: Option<i64>) {
         self.history.borrow_mut().clear();
         self.ahead.borrow_mut().clear();
-        self.can_go_back.set(false);
         for shelf in &self.shelves {
             shelf.category.set(None);
             shelf.categories_offset.set(0.);
@@ -458,8 +527,47 @@ impl App {
         }
     }
 
+    /// The account of a source as last known, `None` for an M3U file.
+    pub fn account(&self, id: i64) -> Load<Option<Account>> {
+        self.accounts.with(|accounts| accounts.get(&id).cloned()).unwrap_or(Load::Wait)
+    }
+
+    /// Asks the provider about an account, unless it just did. What is known
+    /// stays in sight meanwhile.
+    pub fn check_account(&self, id: i64) {
+        if self.accounts_asked.borrow().get(&id).is_some_and(|asked| asked.elapsed() < ACCOUNT_FRESH) {
+            return;
+        }
+        let asked = Instant::now();
+        self.accounts_asked.borrow_mut().insert(id, asked);
+        self.attempt(
+            move |engine| engine.account(id),
+            move |app, answer| {
+                // The account changed since: another answer is to come.
+                if app.accounts_asked.borrow().get(&id) != Some(&asked) {
+                    return;
+                }
+                let answer = match answer {
+                    Ok(account) => Load::Ready(Rc::new(account)),
+                    Err(error) => {
+                        app.accounts_asked.borrow_mut().remove(&id);
+                        Load::Failed(error)
+                    }
+                };
+                app.accounts.update(|accounts| {
+                    accounts.insert(id, answer);
+                });
+            },
+        );
+    }
+
     /// After a source was added, or its account changed.
     pub fn source_ready(&self, id: i64) {
+        self.accounts.update(|accounts| {
+            accounts.remove(&id);
+        });
+        self.accounts_asked.borrow_mut().remove(&id);
+        self.check_account(id);
         self.refresh_sources();
         self.editing.set(None);
         if self.source.get_untracked() != Some(id) {
@@ -535,12 +643,6 @@ impl App {
         }
     }
 
-    pub fn choose_sort(&self, shelf: &Shelf, sort: Sort) {
-        if shelf.sort.set(sort) {
-            self.reload_shelf(shelf);
-        }
-    }
-
     fn reload_shelf(&self, shelf: &Shelf) {
         shelf.turn.set(shelf.turn.get() + 1);
         shelf.busy.set(false);
@@ -562,11 +664,11 @@ impl App {
             return;
         }
         shelf.busy.set(true);
-        let (kind, sort, category) = (shelf.kind, shelf.sort.get_untracked(), shelf.category.get_untracked());
+        let (kind, category) = (shelf.kind, shelf.category.get_untracked());
         let offset = shelf.items.with_untracked(Vec::len) as u64;
         let job = self.run(move |engine| {
             let category = category.as_deref();
-            engine.items(&ItemQuery { source_id, kind, category, sort, offset, limit: PAGE })
+            engine.items(&ItemQuery { source_id, kind, category, sort: Sort::Provider, offset, limit: PAGE })
         });
         let (shelf, turn) = (shelf.clone(), shelf.turn.get());
         self.tasks.spawn(async move {
@@ -605,24 +707,27 @@ impl App {
         );
     }
 
-    pub fn toggle_favorite(&self, key: &Key) {
-        self.toggle(key, true);
+    /// The titles in a list.
+    pub fn listed(&self, list: List) -> &Signal<HashSet<Key>> {
+        match list {
+            List::Favorites => &self.favorites,
+            List::WatchLater => &self.watch_later,
+        }
     }
 
-    pub fn toggle_watch_later(&self, key: &Key) {
-        self.toggle(key, false);
-    }
-
-    fn toggle(&self, key: &Key, favorite: bool) {
-        let list = if favorite { &self.favorites } else { &self.watch_later };
-        let on = !list.with_untracked(|keys| keys.contains(key));
-        let (source_id, kind, id) = key.clone();
-        self.act(
-            move |engine| match favorite {
-                true => engine.set_favorite(source_id, kind, &id, on),
-                false => engine.set_watch_later(source_id, kind, &id, on),
+    pub fn put_in_list(&self, item: &Item, list: List, on: bool) {
+        let (source_id, kind, id) = key(item);
+        let message = match on {
+            true => format!("Added {} to {}", item.name, list.title()),
+            false => format!("Removed {} from {}", item.name, list.title()),
+        };
+        self.act_undoable(
+            move |engine| match list {
+                List::Favorites => engine.set_favorite(source_id, kind, &id, on),
+                List::WatchLater => engine.set_watch_later(source_id, kind, &id, on),
             },
-            |app, ()| {
+            message,
+            |app| {
                 app.refresh_lists();
                 app.changed();
             },

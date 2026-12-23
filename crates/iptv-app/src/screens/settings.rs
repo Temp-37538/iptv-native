@@ -13,7 +13,7 @@ use zgx::{compose::prelude::*, reactive::Signal};
 pub fn screen(app: &App, cx: &mut Context) -> View {
     let sources = keyed(
         with!([app] move || app.sources.with(|all| all.iter().cloned().map(ById).collect())),
-        with!([app] move |ById(source), cx| source_card(&app, source, cx)),
+        with!([app] move |ById(source), _| source_card(&app, source)),
     )
     .flex_col()
     .w_full()
@@ -48,15 +48,15 @@ fn block() -> View {
     column().w_full().gap(20.).items_stretch()
 }
 
-fn source_card(app: &App, source: Source, cx: &mut Context) -> View {
+fn source_card(app: &App, source: Source) -> View {
     let id = source.id;
-    let account = app.watch(cx, move || move |engine: &iptv_core::Engine| engine.account(id));
+    app.check_account(id);
     let kind = if source.source_type == SourceType::Xtream { "Xtream account" } else { "M3U playlist" };
     let synced = match source.synced_at.and_then(clock::date) {
         Some(day) => format!("catalog from {day} at {}", clock::hour(source.synced_at.unwrap_or_default())),
         None => "catalog not downloaded yet".into(),
     };
-    let status = text_signal(move || match account.get() {
+    let status = text_signal(with!([app] move || match app.account(id) {
         crate::app::Load::Ready(account) => match account.as_ref() {
             Some(account) => {
                 let limit = account.max_connections.map(|most| match most {
@@ -69,7 +69,7 @@ fn source_card(app: &App, source: Source, cx: &mut Context) -> View {
         },
         crate::app::Load::Wait => "Checking the account".into(),
         crate::app::Load::Failed(error) => error,
-    });
+    }));
     let remove = icon_button(Icon::Trash, "Delete").on_click(with!([app, source] move || {
         app.deleting.set(Some(source.clone()));
     }));

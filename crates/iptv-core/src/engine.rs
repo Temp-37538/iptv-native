@@ -109,6 +109,19 @@ pub struct Listed {
     pub saved_at: i64,
 }
 
+/// What a change to the user's lists or progress replaced, for
+/// [`Engine::restore`] to put back.
+#[derive(Debug, Clone)]
+pub struct Before(Replaced);
+
+#[derive(Debug, Clone)]
+enum Replaced {
+    /// An entry of a list and when it was saved, `None` when it was not there.
+    Saved { list: i64, source_id: i64, kind: Kind, id: String, entry: Option<(Item, i64)> },
+    /// What was known of these films or episodes.
+    Progress { source_id: i64, series_id: String, ids: Vec<String>, rows: Vec<ProgressRow> },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct SyncReport {
     pub live: usize,
@@ -606,7 +619,7 @@ impl Engine {
 
     // --------------------------------------------- favourites, watch later --
 
-    pub fn set_favorite(&self, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<()> {
+    pub fn set_favorite(&self, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<Before> {
         self.set_saved(FAVORITES, source_id, kind, id, on)
     }
 
@@ -614,7 +627,7 @@ impl Engine {
         self.saved(FAVORITES)
     }
 
-    pub fn set_watch_later(&self, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<()> {
+    pub fn set_watch_later(&self, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<Before> {
         self.set_saved(WATCH_LATER, source_id, kind, id, on)
     }
 
@@ -622,13 +635,36 @@ impl Engine {
         self.saved(WATCH_LATER)
     }
 
-    fn set_saved(&self, list: i64, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<()> {
+    fn set_saved(&self, list: i64, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<Before> {
         let store = self.store();
-        if !on {
-            return store.unsave(list, source_id, kind, id);
+        let entry = store.saved(list)?.into_iter().find_map(|(item, _, saved_at)| {
+            let same = (item.source_id, item.kind, item.id.as_str()) == (source_id, kind, id);
+            same.then_some((item, saved_at))
+        });
+        if on {
+            let (item, _) = store.item(source_id, kind, id)?.ok_or(Error::NotFound)?;
+            store.save(list, &item, now_ms())?;
+        } else {
+            store.unsave(list, source_id, kind, id)?;
         }
-        let (item, _) = store.item(source_id, kind, id)?.ok_or(Error::NotFound)?;
-        store.save(list, &item, now_ms())
+        Ok(Before(Replaced::Saved { list, source_id, kind, id: id.to_owned(), entry }))
+    }
+
+    /// Takes back a change to a list or to what was watched.
+    pub fn restore(&self, before: Before) -> Result<()> {
+        let mut store = self.store();
+        match before.0 {
+            Replaced::Saved { list, source_id, kind, id, entry } => {
+                store.unsave(list, source_id, kind, &id)?;
+                entry.map_or(Ok(()), |(item, saved_at)| store.save(list, &item, saved_at))
+            }
+            Replaced::Progress { source_id, series_id, ids, rows } => {
+                for id in &ids {
+                    store.forget_progress(source_id, &series_id, Some(id))?;
+                }
+                store.save_progress(&rows)
+            }
+        }
     }
 
     fn saved(&self, list: i64) -> Result<Vec<Listed>> {
@@ -710,10 +746,10 @@ impl Engine {
 
     /// Marks episodes watched or not. Those that are not in the series are
     /// ignored.
-    pub fn mark_episodes(&self, source_id: i64, series_id: &str, ids: &[&str], watched: bool) -> Result<()> {
+    pub fn mark_episodes(&self, source_id: i64, series_id: &str, ids: &[&str], watched: bool) -> Result<Before> {
         let mut store = self.store();
         let series = kept_series(&store, source_id, series_id)?.ok_or(Error::NotFound)?;
-        let known = store.progress(source_id, series_id, None)?;
+        let known = store.progress_rows(source_id, series_id, None)?;
         let (name, image) = name_and_image(&store, source_id, &series)?;
         let chosen: Vec<_> = series.episodes().filter(|(_, episode)| ids.contains(&episode.id.as_str())).collect();
         let (now, count) = (now_ms(), chosen.len() as i64);
@@ -721,7 +757,7 @@ impl Engine {
             .into_iter()
             .enumerate()
             .map(|(at, (season, episode))| {
-                let duration = known.get(&episode.id).map_or(0, |entry| entry.duration);
+                let duration = known.iter().find(|row| row.item_id == episode.id).map_or(0, |row| row.resume.duration);
                 let duration = if duration > 0 { duration } else { episode.duration };
                 // The latest decides what is offered next: the last one when
                 // marking watched, the first when starting again.
@@ -742,7 +778,10 @@ impl Engine {
                 }
             })
             .collect();
-        store.save_progress(&rows)
+        store.save_progress(&rows)?;
+        let ids: Vec<String> = rows.into_iter().map(|row| row.item_id).collect();
+        let rows = known.into_iter().filter(|row| ids.contains(&row.item_id)).collect();
+        Ok(Before(Replaced::Progress { source_id, series_id: series_id.to_owned(), ids, rows }))
     }
 
     /// Unfinished films, and each series at the episode to watch, latest
@@ -817,12 +856,18 @@ impl Engine {
 
     /// Takes a title off "continue watching": a film loses its position, a
     /// series the progress of all its episodes.
-    pub fn forget_progress(&self, source_id: i64, kind: Kind, id: &str) -> Result<()> {
-        match kind {
-            Kind::Live => Ok(()),
-            Kind::Movie => self.store().forget_progress(source_id, "", Some(id)),
-            Kind::Series => self.store().forget_progress(source_id, id, None),
-        }
+    pub fn forget_progress(&self, source_id: i64, kind: Kind, id: &str) -> Result<Before> {
+        let (series_id, item_id) = match kind {
+            Kind::Series => (id, None),
+            Kind::Movie => ("", Some(id)),
+            // A channel has no progress, and no film an empty id.
+            Kind::Live => ("", Some("")),
+        };
+        let store = self.store();
+        let rows = store.progress_rows(source_id, series_id, item_id)?;
+        store.forget_progress(source_id, series_id, item_id)?;
+        let ids = rows.iter().map(|row| row.item_id.clone()).collect();
+        Ok(Before(Replaced::Progress { source_id, series_id: series_id.to_owned(), ids, rows }))
     }
 
     // ------------------------------------------------------------ settings --

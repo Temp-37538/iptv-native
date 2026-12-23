@@ -10,10 +10,9 @@ use crate::{
     ui::{rgb, *},
     with,
 };
-use iptv_core::{Category, Item, Kind, Sort};
+use iptv_core::{Category, Item, Kind};
 use std::{rc::Rc, time::Duration};
 use zgx::{compose::prelude::*, reactive::Signal, theme::mix};
-use zgx_components::{SelectOption, select};
 
 const LINE: f32 = 44.;
 const COLUMN_GAP: f32 = 40.;
@@ -240,7 +239,8 @@ fn cell(app: &App, kind: Kind, category: Named) -> View {
         let pin = with!([app, id] move || change(&app, kind, &id, Change::Pin(!pinned)));
         let hide = with!([app, id, name] move || {
             change(&app, kind, &id, Change::Hide(true));
-            app.tell(format!("{name} hidden. It stays at the bottom of the page."));
+            let undo = with!([app, id] move || change(&app, kind, &id, Change::Hide(false)));
+            app.tell_undoable(format!("{name} hidden"), undo);
         });
         let end = switch(with!([over] move || over.get()), move |over, _| match over {
             true => row()
@@ -378,16 +378,7 @@ pub fn category(app: &App, kind: Kind, id: String, name: String, cx: &mut Contex
         .gap(24.)
         .items_stretch()
         .child(page_header(name, text_signal(about)).px(40.))
-        .child(
-            row()
-                .w_full()
-                .px(40.)
-                .gap(16.)
-                .items_center()
-                .justify_between()
-                .child(page_search(placeholder, query, 40.).flex_grow(1.).flex_basis(0.).max_w(448.))
-                .child(sorting(app, &shelf, cx)),
-        )
+        .child(row().w_full().px(40.).child(page_search(placeholder, query, 40.).flex_grow(1.).max_w(448.)))
         .child(filling(body))
 }
 
@@ -440,33 +431,6 @@ fn titles(app: &App, shelf: &Shelf) -> View {
             }
         }),
     )
-}
-
-fn sort_value(sort: Sort) -> &'static str {
-    match sort {
-        Sort::Provider => "provider",
-        Sort::Name => "name",
-        Sort::Recent => "recent",
-        Sort::Rating => "rating",
-    }
-}
-
-fn sorting(app: &App, shelf: &Shelf, cx: &mut Context) -> View {
-    let sort = cx.state(sort_value(shelf.sort.get_untracked()).to_owned());
-    let effect = app.runtime.effect(with!([app, shelf, sort] move || {
-        let chosen = sort.get();
-        let all = [Sort::Provider, Sort::Name, Sort::Recent, Sort::Rating];
-        if let Some(sort) = all.into_iter().find(|sort| sort_value(*sort) == chosen) {
-            app.choose_sort(&shelf, sort);
-        }
-    }));
-    cx.retain(effect);
-    let mut options = vec![SelectOption::new("provider", "Provider order"), SelectOption::new("name", "A to Z")];
-    if shelf.kind != Kind::Live {
-        options.push(SelectOption::new("recent", "Recently added"));
-        options.push(SelectOption::new("rating", "Top rated"));
-    }
-    select("Sort", sort, options, "Sort").w(196.).rounded(6.).shrink_0()
 }
 
 #[cfg(test)]

@@ -2,7 +2,9 @@
 //! player to show.
 use crate::{
     app::{App, Peek},
-    bridge, native,
+    bridge,
+    native::Place,
+    with,
 };
 use iptv_core::{
     Target,
@@ -19,7 +21,7 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use zgx::reactive::{Runtime, Signal};
+use zgx::reactive::{Effect, Runtime, Signal};
 use zgx_desktop::WindowHandle;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,7 +72,8 @@ pub struct Playback {
     pub fullscreen: Signal<bool>,
     window: WindowHandle,
     /// Before the full screen, for the window to come back to it.
-    was_maximized: Cell<bool>,
+    place: Rc<RefCell<Option<Place>>>,
+    _place_restored: Effect,
     remote: RefCell<Arc<Remote>>,
     thread: RefCell<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
     /// What an earlier playback still says is dropped.
@@ -79,7 +82,19 @@ pub struct Playback {
 }
 
 impl Playback {
-    pub fn new(r: &Runtime, window: WindowHandle, volume: f32) -> Self {
+    /// `window_fullscreen` is what the window did, after `fullscreen` asked.
+    pub fn new(r: &Runtime, window: WindowHandle, window_fullscreen: Signal<bool>, volume: f32) -> Self {
+        let fullscreen = r.signal(false);
+        let place: Rc<RefCell<Option<Place>>> = Rc::default();
+        let place_restored = r.effect(with!([fullscreen, place] move || {
+            if window_fullscreen.get() || fullscreen.get_untracked() {
+                return;
+            }
+            let before = place.take();
+            if let Some(before) = before {
+                before.restore();
+            }
+        }));
         Self {
             playing: r.signal(None),
             stage: r.signal(Stage::Loading),
@@ -91,9 +106,10 @@ impl Playback {
             around: r.signal(Around::default()),
             volume: r.signal(volume),
             muted: r.signal(false),
-            fullscreen: r.signal(false),
+            fullscreen,
             window,
-            was_maximized: Cell::new(false),
+            place,
+            _place_restored: place_restored,
             remote: RefCell::default(),
             thread: RefCell::default(),
             turn: Cell::new(0),
@@ -109,17 +125,16 @@ impl Playback {
         if !self.fullscreen.set(on) {
             return;
         }
-        // A window left maximized keeps the taskbar's room in full screen.
-        if on {
-            self.was_maximized.set(native::is_maximized());
-            if self.was_maximized.get() {
-                self.window.set_maximized(false);
-            }
+        // Still there when the full screen was left an instant ago.
+        if on && self.place.borrow().is_none() {
+            let place = Place::leave();
+            self.place.replace(place);
         }
+        // The shadow takes a line of pixels at the top.
+        self.window.set_shadow(!on);
         self.window.set_fullscreen(on);
-        if !on && self.was_maximized.take() {
-            self.window.set_maximized(true);
-        }
+        // Its size may not change on the way out: nothing else would tell.
+        self.window.refresh_window_info();
     }
 
     pub fn seek_to(&self, seconds: f32) {

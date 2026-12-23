@@ -584,11 +584,17 @@ impl Store {
     /// Every episode watched of a series, or a film's own entry with an empty
     /// `series_id` and its id.
     pub fn progress(&self, source_id: i64, series_id: &str, item_id: Option<&str>) -> Result<HashMap<String, Resume>> {
+        let rows = self.progress_rows(source_id, series_id, item_id)?;
+        Ok(rows.into_iter().map(|row| (row.item_id, row.resume)).collect())
+    }
+
+    /// The same, whole.
+    pub fn progress_rows(&self, source_id: i64, series_id: &str, item_id: Option<&str>) -> Result<Vec<ProgressRow>> {
         let mut query = self.db.prepare_cached(&format!(
             "SELECT {PROGRESS} FROM progress WHERE source_id = ?1 AND series_id = ?2 AND (?3 IS NULL OR item_id = ?3)"
         ))?;
         let rows = query.query_map(params![source_id, series_id, item_id], read_progress)?;
-        rows.map(|row| Ok(row.map(|row| (row.item_id, row.resume))?)).collect()
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Unfinished films and the latest episode of each series, latest first.

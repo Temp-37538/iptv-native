@@ -41,7 +41,7 @@ pub fn sidebar(app: &App) -> View {
             (Kind::Series, Icon::Movies, "Series", ["Browse categories", "Search series"]),
         ];
         let browse = group("Browse", &open)
-            .children(parts.map(|(kind, symbol, label, links)| part(&app, kind, symbol, label, links)));
+            .children(parts.map(|(kind, symbol, label, links)| part(&app, &open, kind, symbol, label, links)));
         let search = link(&app, Icon::Search, "Search", Some("Ctrl K"), Route::Search)
             .on_click(with!([app] move || app.search_in(None)));
         let list = |symbol, label, route: Route| {
@@ -52,16 +52,20 @@ pub fn sidebar(app: &App) -> View {
             .child(hint(&app, search, "Search (Ctrl K)"))
             .child(list(Icon::History, "Watch Later", Route::WatchLater))
             .child(list(Icon::Heart, "Favorites", Route::Favorites));
-        column()
+        let width = app.sidebar_width.clone();
+        cx.retain(app.runtime.effect(with!([open, width] move || {
+            width.set(SIDEBAR_FOLDED + (SIDEBAR_WIDTH - SIDEBAR_FOLDED) * open.get());
+        })));
+        // As it moves its edge uncovers what it holds, which stays in place.
+        let inside = with!([open] move || {
+            Styles::new().w(if open.get() > 0. { SIDEBAR_WIDTH } else { SIDEBAR_FOLDED })
+        });
+        let content = column()
             .h_full()
             .shrink_0()
-            .overflow_hidden()
             .items_stretch()
-            .bg(rgb(SIDEBAR))
-            .reactive_style(with!([open] move || {
-                Styles::new().w(SIDEBAR_FOLDED + (SIDEBAR_WIDTH - SIDEBAR_FOLDED) * open.get())
-            }))
-            .child(top(&app))
+            .reactive_style(inside)
+            .child(top(&app, &open))
             .child(
                 scroll(cx.state(0.))
                     .scrollbar_style(edge_bar())
@@ -71,15 +75,23 @@ pub fn sidebar(app: &App) -> View {
                     .child(column().w_full().gap(8.).items_stretch().child(browse).child(library)),
             )
             .child(progress_of_sync(&app))
-            .child(foot(&app, &open))
+            .child(foot(&app, &open));
+        row()
+            .h_full()
+            .shrink_0()
+            .overflow_hidden()
+            .items_stretch()
+            .bg(rgb(SIDEBAR))
+            .reactive_style(move || Styles::new().w(width.get()))
+            .child(content)
     })
 }
 
 /// The source, and the button that folds the sidebar.
-fn top(app: &App) -> View {
+fn top(app: &App, open: &Signal<f32>) -> View {
     let content = switch(
-        with!([app] move || app.sidebar_folded.get()),
-        with!([app] move |folded, _| {
+        with!([open] move || open.get() == 0.),
+        with!([app, open] move |folded, _| {
             if folded {
                 let unfold = plain("Expand sidebar").rounded(8.).child(tile()).on_click(with!([app] move || app.fold_sidebar(false)));
                 return hint(&app, unfold, "Expand (Ctrl B)");
@@ -91,6 +103,8 @@ fn top(app: &App) -> View {
                 .w_full()
                 .gap(4.)
                 .items_center()
+                // The mark goes where it is once folded.
+                .reactive_style(with!([open] move || Styles::new().translate(-8. * (1. - open.get()), 0.)))
                 .child(column().flex_grow(1.).flex_basis(0.).min_w(0.).items_stretch().child(source_menu(&app)))
                 .child(fold)
         }),
@@ -160,8 +174,15 @@ fn hint(app: &App, view: View, label: &str) -> View {
 }
 
 /// A part of the catalogue: its links unfold under it.
-fn part(app: &App, kind: Kind, symbol: Icon, label: &'static str, links: [&'static str; 2]) -> View {
-    let app = app.clone();
+fn part(
+    app: &App,
+    open: &Signal<f32>,
+    kind: Kind,
+    symbol: Icon,
+    label: &'static str,
+    links: [&'static str; 2],
+) -> View {
+    let (app, open) = (app.clone(), open.clone());
     component(move |cx| {
         let unfolded = with!([app] move || app.sidebar_parts.with(|parts| parts.contains(&kind)));
         let turn = glide(&app, cx, with!([unfolded] move || if unfolded() { 1. } else { 0. }));
@@ -189,15 +210,15 @@ fn part(app: &App, kind: Kind, symbol: Icon, label: &'static str, links: [&'stat
         );
         // Built while some of it is in sight.
         let sub = switch_or_none(
-            with!([app, height] move || height.get() > 0. && !app.sidebar_folded.get()),
+            with!([open, height] move || height.get() > 0. && open.get() > 0.),
             with!([app] move |shown, _| {
-                let height = height.clone();
+                let (height, open) = (height.clone(), open.clone());
                 shown.then(|| {
                     column()
                         .w_full()
                         .items_stretch()
                         .overflow_hidden()
-                        .reactive_style(move || Styles::new().h(LINKS_HEIGHT * height.get()))
+                        .reactive_style(move || Styles::new().h(LINKS_HEIGHT * height.get() * open.get()))
                         .child(part_links(&app, kind, links).shrink_0())
                 })
             }),
