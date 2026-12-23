@@ -342,7 +342,8 @@ impl App {
         self.change_settings(move |settings| settings.subtitle = choice, false);
     }
 
-    /// Heard at once, kept once it settles.
+    /// Heard at once, kept once it settles: for the next title, and the next
+    /// start of the app.
     pub fn volume_changed(&self) {
         let playback = &self.playback;
         let volume = f64::from(playback.volume.get_untracked());
@@ -352,7 +353,8 @@ impl App {
         let app = self.clone();
         self.tasks.spawn(async move {
             zgx::timer::sleep(Duration::from_millis(500)).await;
-            if app.playback.volume_turn.get() == turn {
+            let kept = app.settings.with_untracked(|settings| settings.volume);
+            if app.playback.volume_turn.get() == turn && kept != volume {
                 app.change_settings(move |settings| settings.volume = volume, false);
             }
         });
@@ -367,8 +369,14 @@ impl App {
         self.playback.playing.set(None);
     }
 
-    /// Before the program ends: the position of what plays is saved.
+    /// Before the program ends: the volume and the position of what plays are
+    /// saved.
     pub fn finish(&self) {
+        // Changed an instant ago, it was not kept yet.
+        let volume = f64::from(self.playback.volume.get_untracked());
+        if self.settings.with_untracked(|settings| settings.volume) != volume {
+            let _ = self.engine.update_settings(|settings| settings.volume = volume);
+        }
         let Some((stop, thread)) = self.playback.thread.take() else { return };
         stop.store(true, Relaxed);
         let limit = Instant::now() + Duration::from_secs(3);

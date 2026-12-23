@@ -10,9 +10,12 @@ use crate::{
     ui::{rgb, *},
     with,
 };
-use iptv_core::{Category, Kind, Source, SourceType, Theme};
-use std::{rc::Rc, time::Duration};
+use iptv_core::{Category, Kind, Source, SourceType};
+use std::rc::Rc;
 use zgx::{compose::prelude::*, reactive::Signal};
+
+/// What sets a part apart from the next.
+const BETWEEN_PARTS: f32 = 72.;
 
 pub fn screen(app: &App, cx: &mut Context) -> View {
     let sources = keyed(
@@ -23,23 +26,27 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
     .w_full()
     .items_stretch();
     let add = outline(Icon::Plus, "Add playlist").on_click(with!([app] move || app.go(Route::AddSource(None))));
-    let half = |first: View, second: View| {
-        column().gap(40.).items_stretch().child(first).child(second).reactive_style(with!([app] move || {
-            match in_two(&app) {
-                true => Styles::new().flex_grow(1.).flex_basis(0.).min_w(0.),
-                false => Styles::new().w_full(),
-            }
+    let half = |content: View| {
+        content.reactive_style(with!([app] move || match in_two(&app) {
+            true => Styles::new().flex_grow(1.).flex_basis(0.).min_w(0.),
+            false => Styles::new().w_full(),
         }))
     };
     let sources = column().w_full().gap(16.).items_stretch().child(sources).child(row().child(add));
     let parts = div()
-        .child(half(part("Appearance", appearance(app)), part("Playlists", sources)))
-        .child(half(part("Playback", playback(app, cx)), part("Content", hidden(app, cx))))
+        .child(half(part("Playlists", sources)))
+        .child(half(
+            column()
+                .gap(BETWEEN_PARTS)
+                .items_stretch()
+                .child(part("Playback", playback(app, cx)))
+                .child(part("Content", hidden(app, cx))),
+        ))
         .reactive_style(with!([app] move || match in_two(&app) {
-            true => Styles::new().w_full().flex_row().items_start().gap(80.),
-            false => Styles::new().w_full().max_w(820.).flex_col().items_stretch().gap(40.),
+            true => Styles::new().w_full().flex_row().items_start().gap(120.),
+            false => Styles::new().w_full().max_w(820.).flex_col().items_stretch().gap(BETWEEN_PARTS),
         }));
-    page(cx.state(0.), column().gap(40.).items_start().child(page_title("Settings")).child(parts))
+    page(cx.state(0.), column().gap(56.).items_start().child(page_title("Settings")).child(parts))
 }
 
 /// The parts are side by side where one column would leave half the window
@@ -58,11 +65,11 @@ impl std::hash::Hash for ById {
 }
 
 fn part(title: &str, content: View) -> View {
-    column().w_full().gap(16.).items_stretch().child(section_title(title)).child(content)
+    column().w_full().gap(24.).items_stretch().child(section_title(title)).child(content)
 }
 
 fn block() -> View {
-    column().w_full().gap(20.).items_stretch()
+    column().w_full().gap(32.).items_stretch()
 }
 
 fn source_card(app: &App, source: Source) -> View {
@@ -93,7 +100,7 @@ fn source_card(app: &App, source: Source) -> View {
     column().w_full().items_stretch().child(divider()).child(
         row()
             .w_full()
-            .py(16.)
+            .py(20.)
             .gap(14.)
             .items_center()
             .child(
@@ -147,56 +154,16 @@ fn toggle(title: &str, about: &str, on: Signal<bool>) -> View {
         })
 }
 
-fn appearance(app: &App) -> View {
-    let theme = |label: &str, theme: Theme| {
-        choice(label, with!([app] move || app.settings.with(|settings| settings.theme == theme)))
-            .on_click(with!([app] move || app.change_settings(move |settings| settings.theme = theme, false)))
-    };
-    block().child(
-        row()
-            .w_full()
-            .gap(8.)
-            .items_center()
-            .child(text("Theme").font_weight(500).flex_grow(1.).flex_basis(0.))
-            .child(theme("Dark", Theme::Dark))
-            .child(theme("Light", Theme::Light)),
-    )
-}
-
 fn playback(app: &App, cx: &mut Context) -> View {
-    let now = app.settings.get_untracked();
-    let volume = cx.state(now.volume as f32);
-    let auto_next = cx.state(now.auto_next);
-    let tasks = cx.tasks();
-    let effect = app.runtime.effect(with!([app, volume, auto_next] move || {
-        let (level, next) = (volume.get(), auto_next.get());
-        // Saved once the slider rests.
-        let (app, volume) = (app.clone(), volume.clone());
-        tasks.spawn(async move {
-            zgx::timer::sleep(Duration::from_millis(250)).await;
-            let same = app.settings.with_untracked(|s| s.volume as f32 == level && s.auto_next == next);
-            if volume.get_untracked() == level && !same {
-                app.change_settings(move |s| (s.volume, s.auto_next) = (level.round().into(), next), false);
-            }
-        });
+    let auto_next = cx.state(app.settings.with_untracked(|settings| settings.auto_next));
+    let effect = app.runtime.effect(with!([app, auto_next] move || {
+        let on = auto_next.get();
+        if app.settings.with_untracked(|settings| settings.auto_next) != on {
+            app.change_settings(move |settings| settings.auto_next = on, false);
+        }
     }));
     cx.retain(effect);
-    block()
-        .child(
-            row()
-                .w_full()
-                .gap(24.)
-                .items_center()
-                .child(text("Starting volume").font_weight(500).flex_grow(1.).flex_basis(0.))
-                .child(bare_slider("Volume", volume.clone()).w(220.))
-                .child(text_signal(move || format!("{:.0}%", volume.get())).text_color(rgb(MUTED)).w(48.)),
-        )
-        .child(toggle("Auto next", "The next episode starts when the previous one ends.", auto_next))
-}
-
-/// zgx's slider without the box around it.
-fn bare_slider(label: &str, value: Signal<f32>) -> View {
-    slider(label, value, 0. ..=100.).h(20.).p(0.).bg(rgba(0)).border(0.).cursor(Cursor::Pointer)
+    toggle("Auto next", "The next episode starts when the previous one ends.", auto_next)
 }
 
 fn hidden(app: &App, cx: &mut Context) -> View {
@@ -251,6 +218,5 @@ fn hidden(app: &App, cx: &mut Context) -> View {
     block()
         .child(toggle("Adult lock", "Removes adult categories everywhere, search included.", lock))
         .child(divider())
-        .child(text("Hidden categories").font_weight(500))
-        .child(lines)
+        .child(column().gap(12.).items_stretch().child(text("Hidden categories").font_weight(500)).child(lines))
 }

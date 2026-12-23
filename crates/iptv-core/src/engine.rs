@@ -1,6 +1,9 @@
 use crate::{
-    Error, Result, categories,
+    Error, Result,
+    catalog::Catalog,
+    categories,
     http::{Http, HttpOptions},
+    loading::{Meter, Progress, Step},
     m3u,
     model::{Account, Category, Details, Item, Kind, Movie, Programme, SecretUrl, Series, Source, SourceType, Target},
     playback::TrackChoice,
@@ -19,8 +22,10 @@ use ring::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::{HashMap, HashSet},
+    ops::ControlFlow,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 use url::Url;
 
@@ -28,6 +33,9 @@ use url::Url;
 const FRESH_SECONDS: i64 = 6 * 3600;
 /// A film's or a series' page: new episodes must show up the same day.
 const DETAILS_SECONDS: i64 = 6 * 3600;
+/// How long the M3U file read to check an address serves the `sync` that
+/// follows.
+const DOWNLOADED_FOR: Duration = Duration::from_secs(60);
 
 const FAVORITES: i64 = 0;
 const WATCH_LATER: i64 = 1;
@@ -40,6 +48,14 @@ pub struct Engine {
     vault: Arc<dyn Vault>,
     http: Http,
     syncing: Mutex<HashSet<i64>>,
+    downloaded: Mutex<Option<Downloaded>>,
+}
+
+/// The M3U file read when its address was checked, for the first `sync`.
+struct Downloaded {
+    address: String,
+    at: Instant,
+    catalog: Box<Catalog>,
 }
 
 /// A source's credentials, as the vault keeps them.
@@ -50,9 +66,11 @@ struct Secret {
     access: Access,
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+/// How a source is reached, as it was typed. Not to be shown or logged: it
+/// has no `Debug`.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-enum Access {
+pub enum Access {
     Xtream { server: String, username: String, password: String },
     M3u { url: String },
 }
@@ -190,6 +208,7 @@ impl Engine {
             vault,
             http: Http::new(http),
             syncing: Mutex::default(),
+            downloaded: Mutex::default(),
         })
     }
 
@@ -209,11 +228,19 @@ impl Engine {
         self.add(name, access, &formats)
     }
 
-    /// Reads the file once to check it. A provider that wants the Xtream API
-    /// instead (HTTP 884) gives an Xtream source.
-    pub fn add_m3u(&self, name: &str, address: &str) -> Result<Source> {
-        let (access, formats) = self.check_m3u(address)?;
-        self.add(name, access, &formats)
+    /// Reads the file to check it, and keeps it for the `sync` that follows. A
+    /// provider that wants the Xtream API
+    /// instead (HTTP 884) gives an Xtream source. `progress` as for `sync`.
+    pub fn add_m3u(
+        &self,
+        name: &str,
+        address: &str,
+        mut progress: impl FnMut(Progress) -> ControlFlow<()>,
+    ) -> Result<Source> {
+        let (access, formats, downloaded) = self.check_m3u(address, &mut Meter::new(&mut progress))?;
+        let source = self.add(name, access, &formats)?;
+        *lock(&self.downloaded) = downloaded;
+        Ok(source)
     }
 
     /// New address or account for a source; favourites and progress stay.
@@ -223,8 +250,11 @@ impl Engine {
     }
 
     pub fn change_m3u(&self, id: i64, address: &str) -> Result<()> {
-        let (access, formats) = self.check_m3u(address)?;
-        self.change(id, access, &formats)
+        let mut progress = |_| ControlFlow::Continue(());
+        let (access, formats, downloaded) = self.check_m3u(address, &mut Meter::new(&mut progress))?;
+        self.change(id, access, &formats)?;
+        *lock(&self.downloaded) = downloaded;
+        Ok(())
     }
 
     pub fn rename_source(&self, id: i64, name: &str) -> Result<()> {
@@ -250,6 +280,12 @@ impl Engine {
         Ok(Some(login.account))
     }
 
+    /// What was typed to add a source, for a form to offer it again.
+    pub fn access(&self, id: i64) -> Result<Access> {
+        let row = self.store().source(id)?;
+        Ok(self.secret(&row)?.access)
+    }
+
     fn xtream(&self, server: &str, username: &str, password: &str) -> Result<Xtream> {
         Xtream::new(self.http.clone(), server, username, password)
     }
@@ -265,14 +301,26 @@ impl Engine {
         Ok((access, login.live_formats))
     }
 
-    fn check_m3u(&self, address: &str) -> Result<(Access, Vec<String>)> {
+    fn check_m3u(&self, address: &str, meter: &mut Meter) -> Result<(Access, Vec<String>, Option<Downloaded>)> {
         let url = m3u::parse_address(address)?;
-        match m3u::fetch(&self.http, &url)? {
-            m3u::Fetched::Catalog(_) => Ok((Access::M3u { url: url.into() }, Vec::new())),
+        match m3u::fetch(&self.http, &url, meter)? {
+            m3u::Fetched::Catalog(catalog) => {
+                let address = String::from(url);
+                let downloaded = Downloaded { address: address.clone(), at: Instant::now(), catalog };
+                Ok((Access::M3u { url: address }, Vec::new(), Some(downloaded)))
+            }
             m3u::Fetched::UseXtream(account) => {
-                self.check_xtream(&account.server, &account.username, &account.password)
+                let (access, formats) = self.check_xtream(&account.server, &account.username, &account.password)?;
+                Ok((access, formats, None))
             }
         }
+    }
+
+    /// The file read just now at this address, once.
+    fn take_downloaded(&self, address: &str) -> Option<Box<Catalog>> {
+        let downloaded = lock(&self.downloaded).take()?;
+        let usable = downloaded.address == address && downloaded.at.elapsed() < DOWNLOADED_FOR;
+        usable.then_some(downloaded.catalog)
     }
 
     fn refuse_duplicate(&self, access: &Access, except: Option<i64>) -> Result<()> {
@@ -322,7 +370,7 @@ impl Engine {
     }
 
     fn write_secret(&self, name: &str, secret: &Secret) -> Result<()> {
-        let bytes = serde_json::to_vec(secret).map_err(|_| Error::Vault("identifiants illisibles".into()))?;
+        let bytes = serde_json::to_vec(secret).map_err(|_| Error::Vault("unreadable credentials".into()))?;
         self.vault.set(name, &bytes)
     }
 
@@ -334,10 +382,16 @@ impl Engine {
         Ok(synced_at.is_none_or(|at| !(0..FRESH_SECONDS).contains(&(now_ms() / 1000 - at))))
     }
 
+    /// Whether a catalogue was ever put in place, however old.
+    pub fn has_catalog(&self, id: i64) -> Result<bool> {
+        self.store().has_items(id)
+    }
+
     /// Downloads the whole catalogue and puts it in place of the current one,
     /// which stays usable meanwhile and if anything fails. `progress` is told
-    /// each part as it starts, for an Xtream source.
-    pub fn sync(&self, id: i64, progress: impl FnMut(Kind)) -> Result<SyncReport> {
+    /// each step as it starts, and how many titles were read many times a
+    /// second; it stops everything by answering `Break`.
+    pub fn sync(&self, id: i64, mut progress: impl FnMut(Progress) -> ControlFlow<()>) -> Result<SyncReport> {
         if !lock(&self.syncing).insert(id) {
             return Err(Error::Busy);
         }
@@ -348,6 +402,8 @@ impl Engine {
             }
         }
         let _done = Done(self, id);
+        let mut meter = Meter::new(&mut progress);
+        meter.tell(Progress::default())?;
 
         let row = self.store().source(id)?;
         let secret = self.secret(&row)?;
@@ -357,16 +413,20 @@ impl Engine {
                 // Panels answer a wrong password with empty lists: ask first.
                 let login = client.login()?;
                 self.store().set_live_formats(id, &login.live_formats)?;
-                Box::new(client.catalog(progress)?)
+                Box::new(client.catalog(&mut meter)?)
             }
-            Access::M3u { url } => match m3u::fetch(&self.http, &m3u::parse_address(url)?)? {
-                m3u::Fetched::Catalog(catalog) => catalog,
-                m3u::Fetched::UseXtream(_) => return Err(Error::PlaylistRefused),
+            Access::M3u { url } => match self.take_downloaded(url) {
+                Some(catalog) => catalog,
+                None => match m3u::fetch(&self.http, &m3u::parse_address(url)?, &mut meter)? {
+                    m3u::Fetched::Catalog(catalog) => catalog,
+                    m3u::Fetched::UseXtream(_) => return Err(Error::PlaylistRefused),
+                },
             },
         };
         if catalog.is_empty() {
             return Err(Error::EmptyCatalog);
         }
+        meter.tell(Progress::of(Step::Saving, &catalog))?;
         let key = cipher(&secret.key)?;
         // A connection of its own: the application goes on reading meanwhile.
         Store::open(&self.path)?
@@ -508,31 +568,36 @@ impl Engine {
                 extension: extension.unwrap_or_default(),
             });
         }
-        self.page(&row, Kind::Movie, id, |client| client.movie(id))
+        Ok(self.page(&row, Kind::Movie, id, |client| client.movie(id))?.0)
     }
 
     pub fn series(&self, source_id: i64, id: &str) -> Result<Series> {
+        Ok(self.series_page(source_id, id)?.0)
+    }
+
+    /// As `page` answers.
+    fn series_page(&self, source_id: i64, id: &str) -> Result<(Series, Option<Error>)> {
         self.check_open(&self.store(), source_id, Kind::Series, id)?;
         let row = self.store().source(source_id)?;
         self.page(&row, Kind::Series, id, |client| client.series(id))
     }
 
     /// A page from the database while it is recent, from the provider
-    /// otherwise, and the old one again when the provider does not answer.
+    /// otherwise. When the provider fails, the old one again, with the error.
     fn page<T: Serialize + DeserializeOwned>(
         &self,
         row: &SourceRow,
         kind: Kind,
         id: &str,
         fetch: impl FnOnce(&Xtream) -> Result<T>,
-    ) -> Result<T> {
+    ) -> Result<(T, Option<Error>)> {
         let source_id = row.source.id;
         let kept = self.store().details(source_id, kind, id)?;
         let kept = kept.and_then(|(json, at)| Some((serde_json::from_str::<T>(&json).ok()?, at)));
         let now = now_ms() / 1000;
         let is_m3u = row.source.source_type == SourceType::M3u;
         let kept = match kept {
-            Some((page, at)) if is_m3u || (0..DETAILS_SECONDS).contains(&(now - at)) => return Ok(page),
+            Some((page, at)) if is_m3u || (0..DETAILS_SECONDS).contains(&(now - at)) => return Ok((page, None)),
             other => other.map(|(page, _)| page),
         };
         let Access::Xtream { server, username, password } = self.secret(row)?.access else {
@@ -543,9 +608,12 @@ impl Engine {
                 if let Ok(json) = serde_json::to_string(&page) {
                     self.store().set_details(source_id, kind, id, &json, now)?;
                 }
-                Ok(page)
+                Ok((page, None))
             }
-            Err(error) => kept.ok_or(error),
+            Err(error) => match kept {
+                Some(page) => Ok((page, Some(error))),
+                None => Err(error),
+            },
         }
     }
 
@@ -788,6 +856,16 @@ impl Engine {
     /// first. After a finished episode this is the next one, which may need
     /// the provider: call it off the interface's thread.
     pub fn continue_watching(&self, limit: usize) -> Result<Vec<Continue>> {
+        self.started(limit, true)
+    }
+
+    /// The same from the database alone, for an answer that waits for no
+    /// provider. An episode added since the series was last read is missing.
+    pub fn continue_watching_kept(&self, limit: usize) -> Result<Vec<Continue>> {
+        self.started(limit, false)
+    }
+
+    fn started(&self, limit: usize, ask_providers: bool) -> Result<Vec<Continue>> {
         let recent = self.store().recent()?;
         let mut unreachable = HashSet::new();
         let mut entries = Vec::new();
@@ -825,19 +903,18 @@ impl Engine {
                 continue;
             }
             // One provider that does not answer must not be waited for twice.
-            let series = if unreachable.contains(&row.source_id) {
+            let series = if !ask_providers || unreachable.contains(&row.source_id) {
                 kept_series(&self.store(), row.source_id, &id)?
             } else {
-                match self.series(row.source_id, &id) {
-                    Ok(series) => Some(series),
+                let (series, error) = match self.series_page(row.source_id, &id) {
+                    Ok((series, error)) => (Some(series), error),
                     Err(Error::Database(error)) => return Err(error.into()),
-                    Err(error) => {
-                        if matches!(error, Error::Unreachable | Error::Timeout) {
-                            unreachable.insert(row.source_id);
-                        }
-                        None
-                    }
+                    Err(error) => (None, Some(error)),
+                };
+                if matches!(error, Some(Error::Unreachable | Error::Timeout)) {
+                    unreachable.insert(row.source_id);
                 }
+                series
             };
             let Some(series) = series else { continue };
             let progress = self.series_progress(row.source_id, &id)?;
@@ -978,13 +1055,13 @@ fn seal(key: &LessSafeKey, item_id: &str, address: &str) -> Result<Vec<u8>> {
     let nonce = random::<NONCE_LEN>()?;
     let mut data = address.as_bytes().to_vec();
     key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::from(item_id), &mut data)
-        .map_err(|_| Error::Vault("chiffrement impossible".into()))?;
+        .map_err(|_| Error::Vault("unable to encrypt".into()))?;
     Ok([&nonce[..], &data].concat())
 }
 
 fn unseal(key: &LessSafeKey, item_id: &str, mut sealed: Vec<u8>) -> Result<String> {
     // The key changed or the row was altered: a new synchronisation fixes both.
-    let bad = || Error::Vault("adresse illisible, il faut synchroniser la source".into());
+    let bad = || Error::Vault("unreadable address, refresh the catalog".into());
     if sealed.len() < NONCE_LEN {
         return Err(bad());
     }

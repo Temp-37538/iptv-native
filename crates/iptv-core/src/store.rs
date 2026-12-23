@@ -360,6 +360,10 @@ impl Store {
         Ok(())
     }
 
+    pub fn has_items(&self, source_id: i64) -> Result<bool> {
+        Ok(self.db.prepare_cached("SELECT 1 FROM items WHERE source_id = ?1")?.exists([source_id])?)
+    }
+
     /// Id and name, in the provider's order.
     pub fn category_names(&self, source_id: i64, kind: Kind) -> Result<Vec<(String, String)>> {
         let mut query = self

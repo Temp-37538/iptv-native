@@ -15,5 +15,6 @@ pub mod shell;
 pub mod sidebar;
 pub mod source;
 pub mod title;
+mod welcome;
 
 pub use shell::TITLE_BAR;

@@ -1,13 +1,16 @@
 mod support;
 use iptv_core::{
-    Engine, Error, Item, ItemQuery, Kind, Sort, SourceType, Target, Theme,
+    Engine, Error, Item, ItemQuery, Kind, Progress, Sort, SourceType, Step, Target, Theme,
     playback::TrackChoice,
     progress::NextKind,
     time::now_ms,
     vault::{MemoryVault, Vault},
 };
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{
+    ops::ControlFlow::{Break, Continue},
+    sync::Arc,
+};
 use support::*;
 
 fn ids(items: &[Item]) -> Vec<&str> {
@@ -35,8 +38,21 @@ fn a_source_is_added_synchronised_and_browsed() {
     assert!(engine.needs_sync(source.id).unwrap());
 
     let mut steps = Vec::new();
-    let report = engine.sync(source.id, |kind| steps.push(kind)).unwrap();
-    assert_eq!(steps, Kind::ALL);
+    let report = engine
+        .sync(source.id, |progress| {
+            steps.push((progress.step, progress.live, progress.movies, progress.series));
+            Continue(())
+        })
+        .unwrap();
+    // Only the titles kept are counted.
+    let expected = [
+        (Step::Connecting, 0, 0, 0),
+        (Step::Part(Kind::Live), 0, 0, 0),
+        (Step::Part(Kind::Movie), 2, 0, 0),
+        (Step::Part(Kind::Series), 2, 4, 0),
+        (Step::Saving, 2, 4, 1),
+    ];
+    assert_eq!(steps, expected);
     assert_eq!((report.live, report.movies, report.series, report.skipped), (2, 4, 1, 1));
     assert!(!engine.needs_sync(source.id).unwrap());
 
@@ -71,6 +87,10 @@ fn a_wrong_password_or_a_dead_server_adds_nothing() {
     assert!(matches!(add(&bench.provider.address, PASSWORD), Error::InvalidResponse));
     bench.provider.set("login", Reply::Raw(503, String::new()));
     assert!(matches!(add(&bench.provider.address, PASSWORD), Error::Http(503)));
+    bench.provider.set("login", Reply::Raw(404, String::new()));
+    assert!(matches!(add(&bench.provider.address, PASSWORD), Error::NothingThere));
+    bench.provider.set("login", Reply::Cut);
+    assert!(matches!(add(&bench.provider.address, PASSWORD), Error::Lost));
     bench.provider.set("login", Reply::Silence);
     assert!(matches!(add(&bench.provider.address, PASSWORD), Error::Timeout));
     assert!(engine.sources().unwrap().is_empty());
@@ -107,7 +127,7 @@ fn the_same_account_is_only_added_once() {
 fn a_failed_synchronisation_keeps_the_catalogue() {
     let bench = bench();
     let id = bench.source();
-    let sync = || bench.engine.sync(id, |_| {});
+    let sync = || bench.engine.sync(id, |_| Continue(()));
     for (key, reply) in [
         ("get_series", Reply::Cut),
         ("get_series", Reply::Raw(500, String::new())),
@@ -133,7 +153,7 @@ fn a_provider_without_some_parts_is_accepted() {
     bench.provider.json("get_series", json!(false));
     // Some panels send an object instead of a list.
     bench.provider.json("get_live_streams", json!({"0": {"stream_id": 101, "name": "Une", "category_id": "1"}}));
-    let report = bench.engine.sync(source.id, |_| {}).unwrap();
+    let report = bench.engine.sync(source.id, |_| Continue(())).unwrap();
     assert_eq!((report.live, report.movies, report.series), (1, 4, 0));
 }
 
@@ -147,7 +167,7 @@ fn a_new_catalogue_replaces_the_old_one_and_keeps_the_user_s_own() {
     bench
         .provider
         .json("get_vod_streams", json!([{"stream_id": 203, "name": "Spider-Man (2002)", "category_id": "10"}]));
-    engine.sync(id, |_| {}).unwrap();
+    engine.sync(id, |_| Continue(())).unwrap();
     assert_eq!(ids(&engine.items(&all(id, Kind::Movie)).unwrap()), ["203"]);
     let mut favorites: Vec<_> =
         engine.favorites().unwrap().into_iter().map(|entry| (entry.item.name, entry.available)).collect();
@@ -160,18 +180,67 @@ fn a_new_catalogue_replaces_the_old_one_and_keeps_the_user_s_own() {
 fn changing_the_source_during_a_synchronisation_discards_it() {
     let bench = bench();
     let id = bench.source();
-    let result = bench.engine.sync(id, |kind| {
-        if kind == Kind::Series {
+    let result = bench.engine.sync(id, |progress| {
+        if progress.step == Step::Part(Kind::Series) {
             bench.engine.change_xtream(id, &bench.provider.address, USER, PASSWORD).unwrap();
         }
+        Continue(())
     });
     assert!(matches!(result, Err(Error::SourceChanged)));
-    let result = bench.engine.sync(id, |kind| {
-        if kind == Kind::Live {
-            assert!(matches!(bench.engine.sync(id, |_| {}), Err(Error::Busy)));
+    let result = bench.engine.sync(id, |progress| {
+        if progress.step == Step::Part(Kind::Live) {
+            assert!(matches!(bench.engine.sync(id, |_| Continue(())), Err(Error::Busy)));
         }
+        Continue(())
     });
     assert!(result.is_ok());
+}
+
+#[test]
+fn a_long_catalogue_is_counted_as_it_is_read_and_can_be_stopped() {
+    let bench = bench();
+    let engine = &bench.engine;
+    let films: Vec<_> =
+        (0..60_000).map(|n| json!({"stream_id": n, "name": format!("Film {n}"), "category_id": "10"})).collect();
+    bench.provider.json("get_vod_streams", json!(films));
+    let id = engine.add_xtream("x", &bench.provider.address, USER, PASSWORD).unwrap().id;
+    assert!(!engine.has_catalog(id).unwrap());
+
+    let result = engine.sync(id, |progress| if progress.movies > 0 { Break(()) } else { Continue(()) });
+    assert!(matches!(result, Err(Error::Stopped)));
+    assert!(!engine.has_catalog(id).unwrap() && engine.needs_sync(id).unwrap());
+
+    let mut counts = Vec::new();
+    let mut count = |progress: Progress| {
+        counts.push(progress.movies);
+        Continue(())
+    };
+    engine.sync(id, &mut count).unwrap();
+    assert!(counts.is_sorted() && counts.iter().any(|count| (1..60_000).contains(count)), "{counts:?}");
+    assert_eq!(counts.last(), Some(&60_000));
+    assert!(engine.has_catalog(id).unwrap());
+}
+
+#[test]
+fn a_long_m3u_file_is_counted_while_it_is_checked() {
+    let bench = bench();
+    let line = |n| {
+        format!("#EXTINF:-1 group-title=\"Drames\",Show {} S01E0{}\nhttp://cdn.example/{n}.mkv\n", n / 9, n % 9 + 1)
+    };
+    bench.provider.set("/list.m3u", Reply::Raw(200, (0..45_000).map(line).collect()));
+    let address = format!("{}/list.m3u", bench.provider.address);
+    let mut counts = Vec::new();
+    let source = bench.engine.add_m3u("", &address, |progress| {
+        counts.push(progress.series);
+        Continue(())
+    });
+    let id = source.unwrap().id;
+    assert!(counts.is_sorted() && counts.iter().any(|count| (1..5_000).contains(count)), "{counts:?}");
+    assert_eq!(bench.engine.sync(id, |_| Continue(())).unwrap().series, 5_000);
+
+    let stopped = bench.engine.add_m3u("", &format!("{address}?again"), |_| Break(()));
+    assert!(matches!(stopped, Err(Error::Stopped)));
+    assert_eq!(bench.engine.sources().unwrap().len(), 1);
 }
 
 #[test]
@@ -239,7 +308,7 @@ fn a_change_to_a_list_can_be_taken_back() {
     // Back at its place, even when the provider dropped it meanwhile.
     let removed = engine.set_favorite(id, Kind::Movie, "203", false).unwrap();
     bench.provider.json("get_vod_streams", json!([{"stream_id": 201, "name": "Alone", "category_id": "10"}]));
-    engine.sync(id, |_| {}).unwrap();
+    engine.sync(id, |_| Continue(())).unwrap();
     engine.restore(removed).unwrap();
     let back: Vec<_> = engine.favorites().unwrap().into_iter().map(|entry| (entry.item.id, entry.available)).collect();
     assert_eq!(all.iter().map(|entry| entry.item.id.as_str()).collect::<Vec<_>>(), ["201", "203"]);
@@ -302,7 +371,7 @@ fn the_home_page_has_what_was_watched_and_what_is_new() {
     engine.hide_category(id, Kind::Movie, "10", true).unwrap();
     assert_eq!(ids(&engine.recent_channels(10).unwrap()), ["102"]);
     assert!(engine.recently_added(Kind::Movie, 10).unwrap().is_empty());
-    engine.sync(id, |_| {}).unwrap();
+    engine.sync(id, |_| Continue(())).unwrap();
     engine.hide_category(id, Kind::Live, "1", false).unwrap();
     assert_eq!(ids(&engine.recent_channels(10).unwrap()), ["101", "102"]);
 }
@@ -363,6 +432,8 @@ fn a_series_goes_from_one_episode_to_the_next() {
     engine.save_progress(id, &episode("403"), 990., 1000.).unwrap();
     assert_eq!(next(), ("501".into(), NextKind::Next));
     assert_eq!(shelf(), one("S2 E01", 0));
+    let kept = engine.continue_watching_kept(10).unwrap().remove(0);
+    assert_eq!(kept.episode.unwrap().1, "S2 E01", "known without asking the provider");
 
     engine.mark_episodes(id, "301", &["501", "ignored"], true).unwrap();
     assert!(shelf().is_empty(), "nothing is left after the last episode");
@@ -383,6 +454,33 @@ fn a_series_goes_from_one_episode_to_the_next() {
     assert!(engine.series_progress(id, "301").unwrap().is_empty());
     engine.restore(forgotten).unwrap();
     assert_eq!(engine.series_progress(id, "301").unwrap(), watched);
+}
+
+#[test]
+fn a_silent_provider_is_waited_for_once() {
+    let bench = bench();
+    bench.provider.json(
+        "get_series",
+        json!([
+            {"series_id": 301, "name": "Le Bureau", "category_id": "20"},
+            {"series_id": 302, "name": "Engrenages", "category_id": "20"}
+        ]),
+    );
+    let (id, engine) = (bench.source(), &bench.engine);
+    for series in ["301", "302"] {
+        engine.series(id, series).unwrap();
+        engine.mark_episodes(id, series, &["401"], true).unwrap();
+    }
+    // The pages kept are old enough to be asked for again.
+    let database = rusqlite::Connection::open(bench.folder.path().join("iptv.db")).unwrap();
+    assert_eq!(database.execute("UPDATE details SET fetched_at = 0", []).unwrap(), 2);
+    bench.provider.requests();
+    bench.provider.set("get_series_info", Reply::Silence);
+
+    let entries = engine.continue_watching(10).unwrap();
+    let labels: Vec<_> = entries.into_iter().map(|entry| entry.episode.unwrap().1).collect();
+    assert_eq!(labels, ["S1 E02", "S1 E02"]);
+    assert_eq!(bench.provider.requests(), ["get_series_info"]);
 }
 
 #[test]
@@ -452,8 +550,8 @@ fn the_password_never_reaches_the_disk() {
     );
     bench.provider.set("/get.php", Reply::Raw(200, text));
     let url = format!("{}/get.php?username={USER}&password={PASSWORD}", bench.provider.address);
-    let m3u = bench.engine.add_m3u("Fichier", &url).unwrap();
-    bench.engine.sync(m3u.id, |_| {}).unwrap();
+    let m3u = bench.engine.add_m3u("Fichier", &url, |_| Continue(())).unwrap();
+    bench.engine.sync(m3u.id, |_| Continue(())).unwrap();
     for target in [Target::Live { id: "101".into() }, episode("401")] {
         bench.engine.address(id, &target).unwrap();
     }
@@ -479,10 +577,13 @@ fn an_m3u_file_is_browsed_and_played() {
                 .into(),
         ),
     );
-    let source = engine.add_m3u("", &format!("{}/list.m3u", bench.provider.address)).unwrap();
+    let source = engine.add_m3u("", &format!("{}/list.m3u", bench.provider.address), |_| Continue(())).unwrap();
     assert_eq!((source.name.as_str(), source.source_type), ("127.0.0.1", SourceType::M3u));
     let id = source.id;
-    engine.sync(id, |_| {}).unwrap();
+    engine.sync(id, |_| Continue(())).unwrap();
+    assert_eq!(bench.provider.requests(), ["/list.m3u"], "adding and synchronising read the file once");
+    engine.sync(id, |_| Continue(())).unwrap();
+    assert_eq!(bench.provider.requests(), ["/list.m3u"], "a refresh reads it again");
     let first = |kind| engine.items(&all(id, kind)).unwrap().remove(0);
 
     let channel = Target::Live { id: first(Kind::Live).id };
@@ -507,12 +608,12 @@ fn a_file_refused_with_884_becomes_an_xtream_source() {
     bench.provider.set("/get.php", refused.clone());
     bench.provider.set("/list.m3u", refused);
     let base = &bench.provider.address;
-    let add = |address: String| bench.engine.add_m3u("x", &address);
+    let add = |address: String| bench.engine.add_m3u("x", &address, |_| Continue(()));
     assert!(matches!(add(format!("{base}/list.m3u")), Err(Error::PlaylistRefused)));
     assert!(matches!(add(format!("{base}/get.php?username={USER}&password=wrong")), Err(Error::Rejected)));
     let source = add(format!("{base}/get.php?username={USER}&password={PASSWORD}&type=m3u_plus")).unwrap();
     assert_eq!(source.source_type, SourceType::Xtream);
-    assert_eq!(bench.engine.sync(source.id, |_| {}).unwrap().movies, 4);
+    assert_eq!(bench.engine.sync(source.id, |_| Continue(())).unwrap().movies, 4);
 }
 
 #[test]
@@ -525,7 +626,7 @@ fn removing_a_source_forgets_everything_about_it() {
     assert!(bench.engine.sources().unwrap().is_empty());
     assert!(bench.engine.favorites().unwrap().is_empty());
     assert!(bench.engine.continue_watching(5).unwrap().is_empty());
-    assert!(matches!(bench.engine.sync(id, |_| {}), Err(Error::NotFound)));
+    assert!(matches!(bench.engine.sync(id, |_| Continue(())), Err(Error::NotFound)));
 }
 
 #[test]
@@ -534,10 +635,10 @@ fn a_lost_vault_is_explained_and_repaired_by_typing_the_account_again() {
     let id = bench.source();
     let path = bench.folder.path().join("iptv.db");
     let engine = Engine::open(&path, Arc::new(MemoryVault::default()), options()).unwrap();
-    assert!(matches!(engine.sync(id, |_| {}), Err(Error::Vault(_))));
+    assert!(matches!(engine.sync(id, |_| Continue(())), Err(Error::Vault(_))));
     assert_eq!(engine.items(&all(id, Kind::Movie)).unwrap().len(), 4);
     engine.change_xtream(id, &bench.provider.address, USER, PASSWORD).unwrap();
-    engine.sync(id, |_| {}).unwrap();
+    engine.sync(id, |_| Continue(())).unwrap();
 }
 
 #[test]
@@ -569,7 +670,7 @@ fn the_catalogue_stays_readable_during_a_synchronisation() {
         (0..30_000).map(|n| json!({"stream_id": n, "name": format!("Film {n}"), "category_id": "10"})).collect();
     bench.provider.json("get_vod_streams", json!(many));
     std::thread::scope(|scope| {
-        let sync = scope.spawn(|| bench.engine.sync(id, |_| {}));
+        let sync = scope.spawn(|| bench.engine.sync(id, |_| Continue(())));
         while !sync.is_finished() {
             let count = bench.engine.items(&ItemQuery { limit: 5, ..all(id, Kind::Movie) }).unwrap().len();
             assert!(count == 4 || count == 5, "never empty, never half done: {count}");

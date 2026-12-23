@@ -8,6 +8,7 @@ pub mod categories;
 mod engine;
 mod error;
 pub mod http;
+mod loading;
 mod m3u;
 mod model;
 pub mod playback;
@@ -18,7 +19,8 @@ pub mod time;
 pub mod vault;
 mod xtream;
 
-pub use engine::{Before, Engine, ItemQuery, Listed, Settings, Sort, SyncReport, Theme};
+pub use engine::{Access, Before, Engine, ItemQuery, Listed, Settings, Sort, SyncReport, Theme};
 pub use error::{Error, Result};
+pub use loading::{Progress, Step};
 pub use model::*;
 pub use progress::{Continue, Resume};

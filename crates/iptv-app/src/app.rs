@@ -4,16 +4,18 @@ use crate::{
     media::Images,
     playback::Playback,
     screens::shell::{SIDEBAR_FOLDED, SIDEBAR_WIDTH},
+    setup::Setup,
     toaster::{self, Toast, Toasts},
 };
 use iptv_core::{
-    Account, Before, Engine, Error, Item, ItemQuery, Kind, Listed, Settings, Sort, Source, SourceType, Target,
+    Account, Before, Continue, Engine, Error, Item, ItemQuery, Kind, Listed, Settings, Sort, Source, SourceType, Step,
+    Target,
 };
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     future::Future,
-    ops::Deref,
+    ops::{ControlFlow, Deref},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -98,6 +100,25 @@ pub enum Route {
     AddSource(Option<SourceType>),
 }
 
+/// How many titles a row of the home page holds at most.
+const HOME_ROW: usize = 20;
+
+/// The rows of the home page, read ahead of it: it opens whole, with nothing
+/// to wait for.
+pub struct Home {
+    /// Whether they were read once.
+    pub ready: Signal<bool>,
+    pub continued: Signal<Vec<Continue>>,
+    pub channels: Signal<Vec<Item>>,
+    pub favorites: Signal<Vec<Item>>,
+    pub films: Signal<Vec<Item>>,
+    pub series: Signal<Vec<Item>>,
+    /// Answers to an earlier read are dropped.
+    turn: Cell<u64>,
+    /// The providers are being asked for new episodes.
+    asking: Cell<bool>,
+}
+
 /// What a worker answers, for a screen to show.
 pub enum Load<T> {
     Wait,
@@ -149,6 +170,7 @@ pub struct Shelf {
 
 pub struct Shared {
     pub engine: Arc<Engine>,
+    pub setup: Setup,
     pub images: Images,
     pub runtime: Runtime,
     pub tasks: TaskSpawner,
@@ -188,6 +210,7 @@ pub struct Shared {
     /// Bumped when the catalogue or what was watched changes.
     pub version: Signal<u64>,
 
+    pub home: Home,
     shelves: [Shelf; 3],
     pub query: Signal<String>,
     pub query_kind: Signal<Option<Kind>>,
@@ -251,12 +274,23 @@ impl App {
             favorites: r.signal(HashSet::new()),
             watch_later: r.signal(HashSet::new()),
             version: r.signal(0),
+            home: Home {
+                ready: r.signal(false),
+                continued: r.signal(Vec::new()),
+                channels: r.signal(Vec::new()),
+                favorites: r.signal(Vec::new()),
+                films: r.signal(Vec::new()),
+                series: r.signal(Vec::new()),
+                turn: Cell::new(0),
+                asking: Cell::new(false),
+            },
             shelves: [shelf(Kind::Live), shelf(Kind::Movie), shelf(Kind::Series)],
             query: r.signal(String::new()),
             query_kind: r.signal(None),
             search_offset: r.signal(0.),
             playback,
             title_asked: r.signal(0),
+            setup: Setup::new(r),
             engine,
             images,
             tasks: cx.tasks.clone(),
@@ -264,7 +298,9 @@ impl App {
             runtime: r.clone(),
         }));
         app.refresh_lists();
-        if let Some(id) = app.source.get()
+        app.refresh_home();
+        if !app.set_up_if_needed()
+            && let Some(id) = app.source.get()
             && app.engine.needs_sync(id).unwrap_or(false)
         {
             app.sync(id);
@@ -279,7 +315,7 @@ impl App {
     // ------------------------------------------------------------- working --
 
     /// Runs `work` on a worker thread.
-    fn run<T: Send + 'static>(
+    pub fn run<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Engine) -> Result<T, Error> + Send + 'static,
     ) -> impl Future<Output = Result<T, String>> + 'static {
@@ -382,6 +418,67 @@ impl App {
 
     fn changed(&self) {
         self.version.update(|version| *version += 1);
+        self.refresh_home();
+    }
+
+    // ----------------------------------------------------------- home page --
+
+    /// Reads the rows of the home page again, all in one answer. Each is drawn
+    /// again only when it changed.
+    fn refresh_home(&self) {
+        let turn = self.home.turn.get() + 1;
+        self.home.turn.set(turn);
+        self.attempt(
+            |engine| {
+                let favorites = engine.favorites()?.into_iter().filter(|entry| entry.available);
+                Ok((
+                    engine.continue_watching_kept(HOME_ROW)?,
+                    engine.recent_channels(HOME_ROW)?,
+                    favorites.map(|entry| entry.item).take(HOME_ROW).collect(),
+                    engine.recently_added(Kind::Movie, HOME_ROW)?,
+                    engine.recently_added(Kind::Series, HOME_ROW)?,
+                ))
+            },
+            move |app, answer| {
+                let home = &app.home;
+                if home.turn.get() != turn {
+                    return;
+                }
+                match answer {
+                    Ok((continued, channels, favorites, films, series)) => {
+                        home.continued.set(continued);
+                        home.channels.set(channels);
+                        home.favorites.set(favorites);
+                        home.films.set(films);
+                        home.series.set(series);
+                        app.look_for_episodes();
+                    }
+                    Err(error) => app.warn("Unable to read the home page", error),
+                }
+                home.ready.set(true);
+            },
+        );
+    }
+
+    /// Asks the providers for the episodes that follow those watched. They may
+    /// be slow to answer: what is known shows meanwhile, and only one worker
+    /// waits for them.
+    fn look_for_episodes(&self) {
+        if self.home.asking.replace(true) {
+            return;
+        }
+        let turn = self.home.turn.get();
+        self.attempt(
+            |engine| engine.continue_watching(HOME_ROW),
+            move |app, answer| {
+                app.home.asking.set(false);
+                if app.home.turn.get() != turn {
+                    app.look_for_episodes();
+                } else if let Ok(continued) = answer {
+                    app.home.continued.set(continued);
+                }
+            },
+        );
     }
 
     // ---------------------------------------------------------- navigation --
@@ -407,7 +504,7 @@ impl App {
 
     /// What plays stops with its page, unless it is in picture in picture. A
     /// channel starts with its page too.
-    fn show(&self, route: Route) {
+    pub fn show(&self, route: Route) {
         self.keep_pip(&route);
         match &route {
             Route::Channel { item, .. } => self.watch_channel(item.clone()),
@@ -461,7 +558,7 @@ impl App {
             zgx::timer::sleep(CHANNEL_WATCHED).await;
             if app.plays(&item) {
                 let (source, id) = (item.source_id, item.id.clone());
-                app.attempt(move |engine| engine.channel_watched(source, &id), |_, _| {});
+                app.attempt(move |engine| engine.channel_watched(source, &id), |app, _| app.refresh_home());
             }
         });
     }
@@ -545,7 +642,7 @@ impl App {
         }
     }
 
-    fn use_source(&self, id: Option<i64>) {
+    pub fn use_source(&self, id: Option<i64>) {
         self.history.borrow_mut().clear();
         self.ahead.borrow_mut().clear();
         for shelf in &self.shelves {
@@ -637,6 +734,7 @@ impl App {
                 } else {
                     app.reload();
                 }
+                app.set_up_if_needed();
             },
         );
     }
@@ -649,12 +747,16 @@ impl App {
         self.syncing.set(Some((id, "Connecting to the provider".into())));
         let (sender, receiver) = bridge::channel();
         let job = self.run(move |engine| {
-            engine.sync(id, |kind| {
-                sender.send(match kind {
-                    Kind::Live => "Downloading channels",
-                    Kind::Movie => "Downloading movies",
-                    Kind::Series => "Downloading series",
-                })
+            engine.sync(id, |progress| {
+                sender.send(match progress.step {
+                    Step::Connecting => "Connecting to the provider",
+                    Step::Part(Kind::Live) => "Downloading channels",
+                    Step::Part(Kind::Movie) => "Downloading movies",
+                    Step::Part(Kind::Series) => "Downloading series",
+                    Step::File => "Downloading the playlist",
+                    Step::Saving => "Saving the catalog",
+                });
+                ControlFlow::Continue(())
             })
         });
         let app = self.clone();

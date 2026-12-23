@@ -2,7 +2,7 @@
 use super::add_source;
 use crate::{
     app::{App, Route},
-    motion::{on_hover, opening},
+    motion::opening,
     ui::{rgb, *},
     with,
 };
@@ -85,7 +85,11 @@ pub fn header(app: &App) -> View {
         };
         (crumbs(&route, source), room)
     });
-    let home = framed(Icon::Home, "Home").on_click(with!([app] move || app.go(Route::Home))).tooltip("Home");
+    // Reversed under the pointer, as a choice made.
+    let home = solid(Some(Icon::Home), "Home", |over| {
+        Styles::new().bg(mix(rgb(RAISED), rgb(TEXT), over)).text_color(mix(rgb(TEXT), rgb(BACKGROUND), over))
+    })
+    .on_click(with!([app] move || app.go(Route::Home)));
     row()
         .w_full()
         .h(HEIGHT)
@@ -103,27 +107,6 @@ pub fn header(app: &App) -> View {
                 .min_w(0.),
         )
         .child(home)
-}
-
-/// A square button whose outline shows where to click, orange under the
-/// pointer.
-fn framed(symbol: Icon, label: &str) -> View {
-    let view = plain(label)
-        .size(36., 36.)
-        .shrink_0()
-        .rounded(8.)
-        .items_center()
-        .justify_center()
-        .border_1()
-        .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Outside))
-        .child(icon_plain(symbol, 16.));
-    on_hover(view, |part| {
-        Styles::new().border_color(mix(fade(TEXT, 0.45), rgb(PRIMARY), part)).text_color(mix(
-            rgb(TEXT),
-            rgb(PRIMARY),
-            part,
-        ))
-    })
 }
 
 /// A square button with an icon, as the site's in its header and sidebar.

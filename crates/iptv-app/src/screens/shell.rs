@@ -1,14 +1,17 @@
 //! The window around the screens: what it holds and its keys.
 use super::{
     add_source, browse, channel, form, header::header, home, player, saved, search, settings, sidebar::sidebar, source,
-    title,
+    title, welcome,
 };
 use crate::{
     app::{App, Peek, Route},
+    motion::{Ease, follow},
+    setup::Stage,
     toaster,
     ui::{rgb, *},
     with,
 };
+use std::time::Duration;
 use zgx::{
     compose::prelude::*,
     input::{InputEvent, Key, PointerButton},
@@ -34,6 +37,10 @@ pub fn shell(app: &App) -> View {
     let watching = with!([app] move || app.player_covers());
     // Heard by the document: a key counts even with nothing focused.
     let keys = with!([app] move |event: &InputEvent| {
+        // There is nothing to go to yet.
+        if app.setup.open.get_untracked() {
+            return;
+        }
         if app.editing.with_untracked(Option::is_some) || app.deleting.with_untracked(Option::is_some) {
             return;
         }
@@ -67,7 +74,7 @@ pub fn shell(app: &App) -> View {
         .font_family(SANS)
         .text_size(14.)
         .on_document_event(keys)
-        .child(inside(app).w_full().h_full().reactive_style(move || match watching() {
+        .child(content(app).w_full().h_full().reactive_style(move || match watching() {
             true => Styles::new().invisible(),
             false => Styles::new().visible(),
         }))
@@ -75,6 +82,22 @@ pub fn shell(app: &App) -> View {
         .child(form::delete_source(app))
         .child(player::player(app))
         .child(toaster::host(app))
+}
+
+/// The app, or what comes before it while no playlist can be browsed.
+fn content(app: &App) -> View {
+    switch(
+        with!([app] move || app.setup.open.get()),
+        with!([app] move |setup, cx| match setup {
+            true => welcome::screen(&app, cx),
+            // It takes over from the setup softly, and is there at once otherwise.
+            false => {
+                let from = if app.setup.stage.get_untracked() == Stage::Ready { 0. } else { 1. };
+                let part = follow(cx, from, Duration::from_millis(350), Ease::Out, || 1.);
+                inside(&app).w_full().h_full().reactive_style(move || Styles::new().opacity(part.get()))
+            }
+        }),
+    )
 }
 
 fn inside(app: &App) -> View {
@@ -102,13 +125,9 @@ fn inside(app: &App) -> View {
         .flex_basis(0.),
     );
     let screens = row().w_full().flex_grow(1.).flex_basis(0.).min_h(0.).items_stretch().child(sidebar(app)).child(main);
-    // A line under it sets the window's own buttons apart from the app.
     let strip = switch(with!([app] move || app.playback.fullscreen.get()), |fullscreen, _| match fullscreen {
         true => div(),
-        false => column()
-            .w_full()
-            .child(div().w_full().h(TITLE_BAR).bg(rgb(SIDEBAR)).window_drag())
-            .child(div().w_full().h(1.).bg(rgb(BORDER))),
+        false => div().w_full().h(TITLE_BAR).bg(rgb(SIDEBAR)).window_drag(),
     });
     column().items_stretch().child(strip.w_full().shrink_0()).child(screens)
 }

@@ -43,6 +43,8 @@ Fait pour tous les écrans : barre latérale, accueil, page d'une source, catég
 
 Écarts voulus par le propriétaire : les réglages n'ont pas de cartes, le message d'une liste vide est au milieu de toute la page, et le guide (EPG) n'est plus affiché ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
 
+Sans playlist, l'appli n'est pas accessible : `setup.rs` et `screens/welcome.rs` en font ajouter une, puis comptent les titres lus. Le chargement coupé, ou l'appli fermée avant la fin, reprend au même écran.
+
 Une chaîne a sa page (`screens/channel.rs`) : lecteur et sélecteur virtualisé des chaînes de la catégorie.
 
 L'application est en anglais, à la demande du propriétaire, avec les mots du site quand il en a. Les erreurs du moteur aussi, puisqu'elles s'y affichent ; seul l'outil en ligne de commande reste en français.
@@ -65,13 +67,11 @@ Le curseur se cache avec les boutons sous Windows seulement (`native.rs`) : zgx 
 
 ### 3. Nettoyer
 
-- Supprimer `spikes/video-gpui`, puis `spikes/video` et `spikes/commun` une fois leur code repris, et `.github/workflows/tests-video.yml`. Déplacer `spikes/media/test.mp4`, dont se sert `outils/faux_fournisseur.py`.
 - Mettre à jour le `README`.
 
 ### Petits défauts connus
 
-- À l'ajout d'une source, une réponse 404 du fournisseur s'affiche telle quelle. Dire que l'adresse ou le compte est peut-être faux, ou que le fournisseur a un raté (c'était le cas chez le propriétaire).
-- La construction télécharge `libmpv-2.dll` (version LGPL) depuis la version stable publiée par `mpv-player/mpv`, le dépôt officiel. Pour changer de version, modifier `LIBMPV_URL` et `LIBMPV_SHA256` ensemble dans les trois workflows.
+- La construction télécharge `libmpv-2.dll` (version LGPL) depuis la version stable publiée par `mpv-player/mpv`, le dépôt officiel. Pour changer de version, modifier `LIBMPV_URL` et `LIBMPV_SHA256` ensemble dans les deux workflows.
 
 ## Vérifier son travail
 

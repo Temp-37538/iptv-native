@@ -11,6 +11,7 @@ use crate::{
     with,
 };
 use iptv_core::SourceType;
+use std::ops::ControlFlow;
 use zgx::{
     compose::prelude::*,
     reactive::Signal,
@@ -160,7 +161,7 @@ fn form(app: &App, kind: SourceType, cx: &mut Context) -> View {
         app.attempt(
             move |engine| match kind {
                 SourceType::Xtream => engine.add_xtream(&name, &server, &username, &password),
-                SourceType::M3u => engine.add_m3u(&name, &address),
+                SourceType::M3u => engine.add_m3u(&name, &address, |_| ControlFlow::Continue(())),
             },
             move |app, added| {
                 busy.set(false);
@@ -228,5 +229,5 @@ fn form(app: &App, kind: SourceType, cx: &mut Context) -> View {
         .child(page_title(title(kind)).pt(16.))
         .child(muted(about, 14.).pt(8.).line_height(20.).text_wrap(true))
         .child(fields.pt(32.).child(name).child(send.w_full().pt(8.)).child(message(error)).on_event(on_key));
-    page(cx.state(0.), column().items_center().child(content))
+    page(cx.state(0.), column().items_start().child(content))
 }

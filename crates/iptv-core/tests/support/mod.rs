@@ -7,6 +7,7 @@ use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
+    ops::ControlFlow,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -200,7 +201,7 @@ impl Bench {
     /// The provider's account, added and synchronised.
     pub fn source(&self) -> i64 {
         let source = self.engine.add_xtream("Maison", &self.provider.address, USER, PASSWORD).unwrap();
-        self.engine.sync(source.id, |_| {}).unwrap();
+        self.engine.sync(source.id, |_| ControlFlow::Continue(())).unwrap();
         self.provider.requests();
         source.id
     }

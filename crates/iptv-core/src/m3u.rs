@@ -3,7 +3,8 @@
 use crate::{
     Error, Result,
     catalog::{Catalog, NAME_MAX, Row, safe_image},
-    http::{Http, web_address},
+    http::{Http, refused, web_address},
+    loading::{Meter, Progress, Step},
     model::{Details, Episode, Kind, Season, Series},
     text::clip,
     xtream::{normalize_server, season_name, valid_extension},
@@ -12,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use url::Url;
 
-const MAX_BYTES: usize = 128 * 1024 * 1024;
+const MAX_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_ENTRIES: usize = 400_000;
 const MAX_LINE: usize = 100_000;
 const MAX_ADDRESS: usize = 4096;
@@ -67,156 +68,178 @@ pub fn account_in(address: &Url) -> Option<Account> {
     })
 }
 
-pub fn fetch(http: &Http, address: &Url) -> Result<Fetched> {
+/// Reads the file as it arrives.
+pub fn fetch(http: &Http, address: &Url, meter: &mut Meter) -> Result<Fetched> {
     let body = http.get(address, true)?;
     match body.status {
         200..=299 => {
-            let bytes = body.bytes()?;
-            if bytes.len() > MAX_BYTES {
-                return Err(Error::TooLarge);
-            }
-            parse(&String::from_utf8_lossy(&bytes), address).map(|catalog| Fetched::Catalog(Box::new(catalog)))
+            let account = account_in(address);
+            let mut reader = Reader::new(account.as_ref());
+            body.lines(MAX_BYTES, |line| {
+                reader.read(line)?;
+                meter.tick(|| reader.progress())
+            })?;
+            Ok(Fetched::Catalog(Box::new(reader.finish()?)))
         }
         USE_XTREAM => account_in(address).map(Fetched::UseXtream).ok_or(Error::PlaylistRefused),
-        401 | 403 => Err(Error::Rejected),
-        status => Err(Error::Http(status)),
+        status => Err(refused(status)),
     }
 }
 
-/// `source` is the file's own address: the credentials it holds are kept out
-/// of ids and pictures.
-pub fn parse(text: &str, source: &Url) -> Result<Catalog> {
-    let text = text.trim_start_matches('\u{feff}');
-    let account = account_in(source);
-    let secrets: Vec<&str> = account.iter().flat_map(|a| [a.username.as_str(), a.password.as_str()]).collect();
-    let password: Vec<&str> = account.iter().map(|a| a.password.as_str()).collect();
+/// What the lines read so far say. The credentials the file's own address
+/// holds are kept out of ids and pictures.
+#[derive(Default)]
+struct Reader<'a> {
+    secrets: Vec<&'a str>,
+    password: Vec<&'a str>,
+    catalog: Catalog,
+    ids: HashMap<String, usize>,
+    shows: Vec<Show>,
+    show_index: HashMap<String, usize>,
+    category_ids: HashMap<(Kind, String), String>,
+    group_line: Option<String>,
+    pending: Option<Entry>,
+    count: usize,
+}
 
-    let mut catalog = Catalog::default();
-    let mut ids: HashMap<String, usize> = HashMap::new();
-    let mut shows: Vec<Show> = Vec::new();
-    let mut show_index: HashMap<String, usize> = HashMap::new();
-    let mut category_ids: HashMap<(Kind, String), String> = HashMap::new();
-    let mut group_line: Option<String> = None;
-    let mut pending: Option<Entry> = None;
-    let mut count = 0;
-
-    for line in text.split(['\n', '\r']) {
-        if line.len() > MAX_LINE {
-            pending = None;
-            continue;
-        }
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(group) = strip_prefix_ignore_case(line, "#EXTGRP:") {
-            group_line = Some(group.trim().to_owned()).filter(|group| !group.is_empty());
-            continue;
-        }
-        if line.starts_with('#') {
-            if let Some(entry) = parse_extinf(line) {
-                pending = Some(entry);
-            }
-            continue;
-        }
-        let Some(entry) = pending.take() else { continue };
-        let Ok(address) = web_address(line) else { continue };
-        count += 1;
-        if count > MAX_ENTRIES {
-            return Err(Error::TooLarge);
-        }
-
-        let group = entry.attribute("group-title").or(group_line.as_deref()).unwrap_or(DEFAULT_GROUP);
-        let group = collapse_spaces(group);
-        let title =
-            if entry.title.is_empty() { entry.attribute("tvg-name").unwrap_or("Untitled") } else { &entry.title };
-        let class = classify(title, &group, &address, entry.attribute("tvg-type").or(entry.attribute("type")));
-        let kind = class.kind();
-        let category = category_ids
-            .entry((kind, group.clone()))
-            .or_insert_with(|| {
-                let id = category_id(kind, &group);
-                catalog.listing_mut(kind).add_category(&id, &group);
-                id
-            })
-            .clone();
-        let image = entry.attribute("tvg-logo").and_then(|logo| safe_image(logo, &password));
-        let id = {
-            let base = item_id(&address, &secrets);
-            let seen = ids.entry(base.clone()).or_default();
-            *seen += 1;
-            // A base id is "i" and hex digits: the suffix cannot make another one.
-            if *seen == 1 { base } else { format!("{base}x{seen}") }
-        };
-
-        match class {
-            Class::Live | Class::Movie => {
-                let live = kind == Kind::Live;
-                catalog.listing_mut(kind).add(Row {
-                    id,
-                    name: title.to_owned(),
-                    categories: vec![category],
-                    image,
-                    number: entry
-                        .attribute("tvg-chno")
-                        .and_then(|n| n.parse().ok())
-                        .filter(|n| live && (1..=1_000_000).contains(n)),
-                    extension: (!live).then(|| extension(&address)),
-                    address: Some(address.into()),
-                    ..Default::default()
-                });
-            }
-            Class::Episode { show, season, number, title } => {
-                let name = clip(&show, NAME_MAX);
-                let show_id = show_id(&name);
-                let index = *show_index.entry(show_id.clone()).or_insert_with(|| {
-                    shows.push(Show { id: show_id, name, ..Default::default() });
-                    shows.len() - 1
-                });
-                let show = &mut shows[index];
-                if show.poster.is_none() {
-                    show.poster.clone_from(&image);
-                }
-                if !show.categories.contains(&category) {
-                    show.categories.push(category);
-                }
-                let season = season.unwrap_or(1);
-                let episodes = match show.seasons.iter_mut().find(|(number, _)| *number == season) {
-                    Some((_, episodes)) => episodes,
-                    None => {
-                        show.seasons.push((season, Vec::new()));
-                        &mut show.seasons.last_mut().expect("just added").1
-                    }
-                };
-                let number = number.unwrap_or(episodes.len() as i64 + 1);
-                let title = clip(&title, NAME_MAX);
-                episodes.push(Episode {
-                    id: id.clone(),
-                    number,
-                    title: if title.is_empty() { format!("Episode {number}") } else { title },
-                    image,
-                    extension: extension(&address),
-                    ..Default::default()
-                });
-                catalog.episode_addresses.push((id, address.into()));
-            }
-        }
-    }
-
-    if count == 0 {
-        return Err(Error::InvalidPlaylist);
-    }
-    for show in shows {
-        catalog.series.add(Row {
-            id: show.id.clone(),
-            name: show.name.clone(),
-            categories: show.categories.clone(),
-            image: show.poster.clone(),
+impl<'a> Reader<'a> {
+    fn new(account: Option<&'a Account>) -> Self {
+        Self {
+            secrets: account.iter().flat_map(|a| [a.username.as_str(), a.password.as_str()]).collect(),
+            password: account.iter().map(|a| a.password.as_str()).collect(),
             ..Default::default()
-        });
-        catalog.shows.push(show.finish());
+        }
     }
-    Ok(catalog)
+
+    fn progress(&self) -> Progress {
+        // The series join the catalogue at the end, with all their episodes.
+        Progress { series: self.shows.len(), ..Progress::of(Step::File, &self.catalog) }
+    }
+
+    /// One line, or several when the file ends them its own way.
+    fn read(&mut self, text: &str) -> Result<()> {
+        for line in text.trim_start_matches('\u{feff}').split(['\n', '\r']) {
+            if line.len() > MAX_LINE {
+                self.pending = None;
+                continue;
+            }
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            if let Some(group) = strip_prefix_ignore_case(line, "#EXTGRP:") {
+                self.group_line = Some(group.trim().to_owned()).filter(|group| !group.is_empty());
+                continue;
+            }
+            if line.starts_with('#') {
+                if let Some(entry) = parse_extinf(line) {
+                    self.pending = Some(entry);
+                }
+                continue;
+            }
+            let Some(entry) = self.pending.take() else { continue };
+            let Ok(address) = web_address(line) else { continue };
+            self.count += 1;
+            if self.count > MAX_ENTRIES {
+                return Err(Error::TooLarge);
+            }
+
+            let group = entry.attribute("group-title").or(self.group_line.as_deref()).unwrap_or(DEFAULT_GROUP);
+            let group = collapse_spaces(group);
+            let title =
+                if entry.title.is_empty() { entry.attribute("tvg-name").unwrap_or("Untitled") } else { &entry.title };
+            let class = classify(title, &group, &address, entry.attribute("tvg-type").or(entry.attribute("type")));
+            let kind = class.kind();
+            let category = self
+                .category_ids
+                .entry((kind, group.clone()))
+                .or_insert_with(|| {
+                    let id = category_id(kind, &group);
+                    self.catalog.listing_mut(kind).add_category(&id, &group);
+                    id
+                })
+                .clone();
+            let image = entry.attribute("tvg-logo").and_then(|logo| safe_image(logo, &self.password));
+            let id = {
+                let base = item_id(&address, &self.secrets);
+                let seen = self.ids.entry(base.clone()).or_default();
+                *seen += 1;
+                // A base id is "i" and hex digits: the suffix cannot make another one.
+                if *seen == 1 { base } else { format!("{base}x{seen}") }
+            };
+
+            match class {
+                Class::Live | Class::Movie => {
+                    let live = kind == Kind::Live;
+                    self.catalog.listing_mut(kind).add(Row {
+                        id,
+                        name: title.to_owned(),
+                        categories: vec![category],
+                        image,
+                        number: entry
+                            .attribute("tvg-chno")
+                            .and_then(|n| n.parse().ok())
+                            .filter(|n| live && (1..=1_000_000).contains(n)),
+                        extension: (!live).then(|| extension(&address)),
+                        address: Some(address.into()),
+                        ..Default::default()
+                    });
+                }
+                Class::Episode { show, season, number, title } => {
+                    let name = clip(&show, NAME_MAX);
+                    let show_id = show_id(&name);
+                    let index = *self.show_index.entry(show_id.clone()).or_insert_with(|| {
+                        self.shows.push(Show { id: show_id, name, ..Default::default() });
+                        self.shows.len() - 1
+                    });
+                    let show = &mut self.shows[index];
+                    if show.poster.is_none() {
+                        show.poster.clone_from(&image);
+                    }
+                    if !show.categories.contains(&category) {
+                        show.categories.push(category);
+                    }
+                    let season = season.unwrap_or(1);
+                    let episodes = match show.seasons.iter_mut().find(|(number, _)| *number == season) {
+                        Some((_, episodes)) => episodes,
+                        None => {
+                            show.seasons.push((season, Vec::new()));
+                            &mut show.seasons.last_mut().expect("just added").1
+                        }
+                    };
+                    let number = number.unwrap_or(episodes.len() as i64 + 1);
+                    let title = clip(&title, NAME_MAX);
+                    episodes.push(Episode {
+                        id: id.clone(),
+                        number,
+                        title: if title.is_empty() { format!("Episode {number}") } else { title },
+                        image,
+                        extension: extension(&address),
+                        ..Default::default()
+                    });
+                    self.catalog.episode_addresses.push((id, address.into()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<Catalog> {
+        if self.count == 0 {
+            return Err(Error::InvalidPlaylist);
+        }
+        for show in self.shows {
+            self.catalog.series.add(Row {
+                id: show.id.clone(),
+                name: show.name.clone(),
+                categories: show.categories.clone(),
+                image: show.poster.clone(),
+                ..Default::default()
+            });
+            self.catalog.shows.push(show.finish());
+        }
+        Ok(self.catalog)
+    }
 }
 
 #[derive(Default)]
@@ -501,6 +524,13 @@ http://cdn.example/series/cartoon.mp4
 file:///etc/passwd
 not a url
 "#;
+
+    fn parse(text: &str, source: &Url) -> Result<Catalog> {
+        let account = account_in(source);
+        let mut reader = Reader::new(account.as_ref());
+        text.split_inclusive('\n').try_for_each(|line| reader.read(line))?;
+        reader.finish()
+    }
 
     fn source() -> Url {
         Url::parse("http://list.example/get.php?username=alice&password=s3cret").unwrap()
