@@ -119,9 +119,9 @@ fn window(app: &App, cx: &WindowContext) -> View {
             round(symbol, label).size(44., 44.).rounded(22.).bg(fade(BLACK, 0.6)).hover(|s| s.bg(fade(BLACK, 0.8))).on_click(with!([app] move || app.toggle_play()))
         }),
     );
-    // Over and failed say so with their own buttons, in the same place.
+    // What `message` shows takes the same place.
     let play = play.reactive_style(with!([app] move || match app.playback.stage.get() {
-        Stage::Playing => Styles::new().visible(),
+        Stage::Playing if !app.playback.waiting.get() => Styles::new().visible(),
         _ => Styles::new().invisible(),
     }));
     let back = round(Icon::Pip, "Back to the page").w(32.).on_click(with!([app] move || app.leave_pip()));

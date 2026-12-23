@@ -3,6 +3,7 @@
 use super::{pip, sidebar::glide};
 use crate::{
     app::{App, Peek},
+    motion::spinning,
     native::CursorHider,
     playback::{Playing, Stage},
     ui::{rgb, *},
@@ -336,9 +337,19 @@ pub fn message(app: &App) -> View {
     let close = with!([app] move || with!([app] move || app.dismiss_player()));
     let again = with!([app] move || with!([app] move || app.play_again()));
     switch_or_none(
-        with!([app] move || app.playback.stage.get()),
-        with!([app] move |stage, _| match stage {
-            Stage::Playing => None,
+        with!([app] move || (app.playback.stage.get(), app.playback.waiting.get())),
+        with!([app] move |(stage, waiting), _| match stage {
+            Stage::Playing => waiting.then(|| {
+                full().pointer_events(false).child(
+                    row()
+                        .size(56., 56.)
+                        .rounded(28.)
+                        .items_center()
+                        .justify_center()
+                        .bg(fade(BLACK, 0.6))
+                        .child(spinning(icon(Icon::Loader, 32., WHITE)).accessible_label("Loading")),
+                )
+            }),
             Stage::Loading => Some(full().pointer_events(false).bg(rgb(BLACK)).child(note("Loading"))),
             Stage::Retrying => {
                 Some(full().pointer_events(false).child(note("The channel dropped, trying again")))
