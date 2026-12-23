@@ -68,8 +68,8 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
         let name = app.sources.with(|all| all.iter().find(|s| Some(s.id) == id).map(|s| s.name.clone()));
         name.map_or_else(String::new, |name| format!("Search channels, movies, and series from {name}."))
     });
-    let only = |kind: Option<Kind>, label: &'static str| {
-        choice(label, with!([app] move || app.query_kind.get() == kind)).on_click(with!([app] move || {
+    let only = |kind: Option<Kind>, symbol: Option<Icon>, label: &'static str| {
+        choice(symbol, label, with!([app] move || app.query_kind.get() == kind)).on_click(with!([app] move || {
             app.query_kind.set(kind);
         }))
     };
@@ -91,10 +91,10 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
                 .child(
                     row()
                         .gap(8.)
-                        .child(only(None, "All"))
-                        .child(only(Some(Kind::Live), "Channels"))
-                        .child(only(Some(Kind::Movie), "Movies"))
-                        .child(only(Some(Kind::Series), "Series")),
+                        .child(only(None, None, "All"))
+                        .child(only(Some(Kind::Live), Some(Icon::Tv), "Channels"))
+                        .child(only(Some(Kind::Movie), Some(Icon::Film), "Movies"))
+                        .child(only(Some(Kind::Series), Some(Icon::Movies), "Series")),
                 ),
         )
         .child(page(app.search_offset.clone(), results))

@@ -298,19 +298,24 @@ pub fn small(label: &str) -> View {
     base(label).size(32., 32.).rounded(6.).hover(|s| s.bg(rgb(RAISED))).active(|s| s.bg(rgb(RAISED_MORE)))
 }
 
-/// A choice among a few: a word in a thick frame, brighter when it is the one.
-pub fn choice(label: &str, chosen: impl Fn() -> bool + 'static) -> View {
-    base(label)
-        .h(34.)
-        .px(12.)
-        .rounded(6.)
-        .border(2.)
-        .reactive_style(move || match chosen() {
-            true => Styles::new().bg(fade(RAISED, 0.6)).border_color(fade(TEXT, 0.45)).text_color(rgb(TEXT)),
-            false => Styles::new().bg(rgba(0)).border_color(rgb(BORDER)).text_color(rgb(MUTED)),
-        })
-        .hover(|s| s.text_color(rgb(TEXT)))
-        .child(text(label.to_owned()).text_size(14.).font_weight(500))
+/// A solid button without an outline, that `style` colours as the pointer
+/// comes over it.
+pub fn solid(symbol: Option<Icon>, label: &str, style: impl Fn(f32) -> Styles + 'static) -> View {
+    let view = base(label).h(36.).px(14.).rounded(8.);
+    on_hover(labelled(view, symbol.map(|symbol| icon_plain(symbol, 16.)), label), style)
+}
+
+/// A choice among a few, in the colours of the text reversed when it is the
+/// one.
+pub fn choice(symbol: Option<Icon>, label: &str, chosen: impl Fn() -> bool + 'static) -> View {
+    solid(symbol, label, move |over| match chosen() {
+        true => Styles::new().bg(rgb(TEXT)).text_color(rgb(BACKGROUND)),
+        false => Styles::new().bg(mix(fade(RAISED, 0.7), rgb(RAISED_MORE), over)).text_color(mix(
+            rgb(MUTED),
+            rgb(TEXT),
+            over,
+        )),
+    })
 }
 
 /// Runs `then` when Enter is pressed in a field.
