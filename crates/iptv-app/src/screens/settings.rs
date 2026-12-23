@@ -155,13 +155,6 @@ fn toggle(title: &str, about: &str, on: Signal<bool>) -> View {
 }
 
 fn playback(app: &App, cx: &mut Context) -> View {
-    // The player's own: it starts with it, and keeps it from there.
-    let volume = app.playback.volume.clone();
-    let heard = app.runtime.effect(with!([app, volume] move || {
-        volume.get();
-        app.volume_changed();
-    }));
-    cx.retain(heard);
     let auto_next = cx.state(app.settings.with_untracked(|settings| settings.auto_next));
     let effect = app.runtime.effect(with!([app, auto_next] move || {
         let on = auto_next.get();
@@ -170,22 +163,7 @@ fn playback(app: &App, cx: &mut Context) -> View {
         }
     }));
     cx.retain(effect);
-    block()
-        .child(
-            row()
-                .w_full()
-                .gap(24.)
-                .items_center()
-                .child(text("Starting volume").font_weight(500).flex_grow(1.).flex_basis(0.))
-                .child(bare_slider("Volume", volume.clone()).w(220.))
-                .child(text_signal(move || format!("{:.0}%", volume.get())).text_color(rgb(MUTED)).w(48.)),
-        )
-        .child(toggle("Auto next", "The next episode starts when the previous one ends.", auto_next))
-}
-
-/// zgx's slider without the box around it.
-fn bare_slider(label: &str, value: Signal<f32>) -> View {
-    slider(label, value, 0. ..=100.).h(20.).p(0.).bg(rgba(0)).border(0.).cursor(Cursor::Pointer)
+    toggle("Auto next", "The next episode starts when the previous one ends.", auto_next)
 }
 
 fn hidden(app: &App, cx: &mut Context) -> View {
