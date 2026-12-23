@@ -113,6 +113,8 @@ pub struct Home {
     pub series: Signal<Vec<Item>>,
     /// Answers to an earlier read are dropped.
     turn: Cell<u64>,
+    /// The providers are being asked for new episodes.
+    asking: Cell<bool>,
 }
 
 /// What a worker answers, for a screen to show.
@@ -277,6 +279,7 @@ impl App {
                 films: r.signal(Vec::new()),
                 series: r.signal(Vec::new()),
                 turn: Cell::new(0),
+                asking: Cell::new(false),
             },
             shelves: [shelf(Kind::Live), shelf(Kind::Movie), shelf(Kind::Series)],
             query: r.signal(String::new()),
@@ -453,13 +456,20 @@ impl App {
     }
 
     /// Asks the providers for the episodes that follow those watched. They may
-    /// be slow to answer: what is known shows meanwhile.
+    /// be slow to answer: what is known shows meanwhile, and only one worker
+    /// waits for them.
     fn look_for_episodes(&self) {
+        if self.home.asking.replace(true) {
+            return;
+        }
         let turn = self.home.turn.get();
         self.attempt(
             |engine| engine.continue_watching(HOME_ROW),
             move |app, answer| {
-                if let (true, Ok(continued)) = (app.home.turn.get() == turn, answer) {
+                app.home.asking.set(false);
+                if app.home.turn.get() != turn {
+                    app.look_for_episodes();
+                } else if let Ok(continued) = answer {
                     app.home.continued.set(continued);
                 }
             },
