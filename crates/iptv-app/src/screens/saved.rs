@@ -51,7 +51,7 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
                 column().w_full().items_stretch().child(line(&app, list, &entries[at])).child(divider())
             });
             let columns = with!([app] move || columns(content_width(&app)));
-            column().w_full().items_stretch().child(divider()).child(in_columns(columns, count, cell))
+            in_columns(columns, count, cell)
         }),
     );
     let content = column().gap(24.).items_stretch().child(page_header(list.title(), text_signal(about))).child(lines);
