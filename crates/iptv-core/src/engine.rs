@@ -3,7 +3,7 @@ use crate::{
     http::{Http, HttpOptions},
     m3u,
     model::{Account, Category, Details, Item, Kind, Movie, Programme, SecretUrl, Series, Source, SourceType, Target},
-    playback::SubtitleChoice,
+    playback::TrackChoice,
     progress::{Continue, NextKind, Resume, episode_label, is_completed, next_episode},
     store::{ProgressRow, SourceRow, Store, Veil},
     text::{clip, search_tokens},
@@ -136,8 +136,10 @@ pub struct Settings {
     pub auto_next: bool,
     /// Leaves out every category and title for adults.
     pub adult_lock: bool,
+    /// `None`: the title's own choice.
+    pub audio: Option<TrackChoice>,
     /// `None`: subtitles off.
-    pub subtitle: Option<SubtitleChoice>,
+    pub subtitle: Option<TrackChoice>,
     /// The sidebar is folded to its icons.
     pub sidebar_folded: bool,
     /// The parts whose links are unfolded in the sidebar.
@@ -151,6 +153,7 @@ impl Default for Settings {
             volume: 100.,
             auto_next: true,
             adult_lock: false,
+            audio: None,
             subtitle: None,
             sidebar_folded: false,
             sidebar_parts: Vec::new(),
@@ -300,8 +303,7 @@ impl Engine {
     }
 
     fn secret(&self, row: &SourceRow) -> Result<Secret> {
-        let missing =
-            || Error::Vault("les identifiants de cette source n'y sont plus, il faut les saisir à nouveau".into());
+        let missing = || Error::Vault("the credentials of this playlist are gone, enter them again".into());
         let bytes = self.vault.get(&row.secret)?.ok_or_else(missing)?;
         serde_json::from_slice(&bytes).map_err(|_| missing())
     }
@@ -419,6 +421,18 @@ impl Engine {
             Sort::Rating => "i.rating DESC NULLS LAST, i.position",
         };
         store.items(query.source_id, query.kind, query.category, order, query.offset, query.limit, &veil)
+    }
+
+    /// The channels to go through from this one: those of `category`, else of
+    /// the first of its own that is shown. Itself among them.
+    pub fn channels_beside(&self, source_id: i64, id: &str, category: Option<&str>) -> Result<Vec<Item>> {
+        let store = self.store();
+        let veil = self.veil(&store, source_id, Kind::Live)?;
+        let mut open = store.categories_of(source_id, Kind::Live, id)?;
+        open.retain(|category| !veil.blocks(category));
+        let wanted = open.iter().find(|open| Some(open.as_str()) == category).or(open.first());
+        let Some(wanted) = wanted else { return Ok(Vec::new()) };
+        store.items(source_id, Kind::Live, Some(wanted), "i.position", 0, i64::MAX as u64, &veil)
     }
 
     /// The best matches of each kind, in `kinds`' order, `limit` for each. A
@@ -541,6 +555,17 @@ impl Engine {
 
     /// The address to give the player.
     pub fn address(&self, source_id: i64, target: &Target) -> Result<SecretUrl> {
+        self.address_in(source_id, target, None)
+    }
+
+    /// The address of a channel for another player: HLS, which a browser hands
+    /// over, where raw MPEG-TS would download without end.
+    pub fn channel_link(&self, source_id: i64, id: &str) -> Result<SecretUrl> {
+        self.address_in(source_id, &Target::Live { id: id.to_owned() }, Some("m3u8"))
+    }
+
+    /// `live_format`, when given, wins over those the account announces.
+    fn address_in(&self, source_id: i64, target: &Target, live_format: Option<&str>) -> Result<SecretUrl> {
         let (kind, listed, played) = match target {
             Target::Live { id } | Target::CatchUp { id, .. } => (Kind::Live, id, id),
             Target::Movie { id } => (Kind::Movie, id, id),
@@ -573,7 +598,8 @@ impl Engine {
                         Some(episode.ok_or(Error::NotFound)?.1.extension.clone())
                     }
                 };
-                self.xtream(server, username, password)?.address(target, extension.as_deref(), &row.live_formats)
+                let live_formats = live_format.map_or(row.live_formats, |format| vec![format.to_owned()]);
+                self.xtream(server, username, password)?.address(target, extension.as_deref(), &live_formats)
             }
         }
     }
@@ -852,7 +878,7 @@ fn access_label(access: &Access) -> String {
 
 fn random<const N: usize>() -> Result<[u8; N]> {
     let mut bytes = [0; N];
-    SystemRandom::new().fill(&mut bytes).map_err(|_| Error::Vault("pas de hasard disponible".into()))?;
+    SystemRandom::new().fill(&mut bytes).map_err(|_| Error::Vault("no randomness available".into()))?;
     Ok(bytes)
 }
 
@@ -861,7 +887,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn cipher(key: &str) -> Result<LessSafeKey> {
-    let bad = || Error::Vault("clé illisible".into());
+    let bad = || Error::Vault("unreadable key".into());
     let key = BASE64.decode(key).map_err(|_| bad())?;
     Ok(LessSafeKey::new(UnboundKey::new(&CHACHA20_POLY1305, &key).map_err(|_| bad())?))
 }

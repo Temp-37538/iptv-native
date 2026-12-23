@@ -1,8 +1,12 @@
 //! The page of a film or a series.
-use super::cards::{kind_icon, placeholder};
+use super::{
+    cards::{content_width, kind_icon, placeholder},
+    parts::{NARROW, counted, ghost, page_title, section_title},
+};
 use crate::{
-    app::{App, Peek, key},
+    app::{App, key},
     media::picture,
+    motion::{Ease, QUICK, pulsing, watch_pointer, while_on},
     ui::{rgb, *},
     with,
 };
@@ -12,9 +16,18 @@ use iptv_core::{
     time::timestamp,
 };
 use std::{collections::HashMap, rc::Rc};
-use zgx::compose::prelude::*;
+use zgx::{
+    compose::prelude::*,
+    reactive::Signal,
+    scene::{BoxShadow, Insets, Transform},
+    theme::mix,
+};
 
-const POSTER: (f32, f32) = (270., 405.);
+/// The poster beside the text, then over it in a narrower window.
+const POSTER: f32 = 304.;
+const POSTER_ALONE: f32 = 320.;
+const GAP: f32 = 56.;
+const SIDE_BY_SIDE: f32 = 1280.;
 
 struct Film {
     movie: Movie,
@@ -28,10 +41,9 @@ struct Show {
 }
 
 pub fn screen(app: &App, item: Rc<Item>, cx: &mut Context) -> View {
+    let offset = cx.state(0.);
     let body = match item.kind {
         Kind::Series => {
-            // The season looked at stays when an episode is marked.
-            let season = cx.state(None::<i64>);
             let show = app.watch(
                 cx,
                 with!([app, item] move || {
@@ -45,7 +57,11 @@ pub fn screen(app: &App, item: Rc<Item>, cx: &mut Context) -> View {
                     }
                 }),
             );
-            loaded(show, with!([app, item] move |show: Rc<Show>, _| series_page(&app, &item, &show, &season)))
+            loaded_or(
+                waiting_title,
+                show,
+                with!([app, item, offset] move |show: Rc<Show>, _| series_page(&app, &item, &show, &offset)),
+            )
         }
         _ => {
             let film = app.watch(
@@ -59,66 +75,105 @@ pub fn screen(app: &App, item: Rc<Item>, cx: &mut Context) -> View {
                     }
                 }),
             );
-            loaded(film, with!([app, item] move |film: Rc<Film>, _| film_page(&app, &item, &film)))
+            loaded_or(waiting_title, film, with!([app, item] move |film: Rc<Film>, _| film_page(&app, &item, &film)))
         }
     };
-    page(cx.state(0.), body)
+    page(offset, body)
 }
 
 fn non_empty<'a>(first: &'a str, second: &'a str) -> &'a str {
     if first.trim().is_empty() { second } else { first }
 }
 
-/// The poster on the left, the rest beside it.
-fn layout(app: &App, item: &Rc<Item>, details: &Details, facts: Vec<String>, rest: View) -> View {
-    let image = details.poster.as_deref().or(item.image.as_deref());
-    let mut facts: Vec<View> = facts.into_iter().map(|fact| muted(fact, 13.)).collect();
-    if let Some(rating) = details.rating.or(item.rating).filter(|rating| *rating > 0.) {
-        let rating = format!("{rating:.1}").replace('.', ",");
-        facts.push(row().gap(5.).items_center().child(icon_filled(Icon::Star, 12., GOLD)).child(muted(rating, 13.)));
-    }
+/// The poster on the left and what stays under it, the rest beside it.
+fn layout(app: &App, item: &Rc<Item>, details: &Details, facts: Vec<String>, under: Option<View>, rest: View) -> View {
+    let image = details.poster.clone().or_else(|| item.image.clone());
+    let symbol = kind_icon(item.kind);
+    let poster = switch(
+        with!([app] move || side_by_side(&app)),
+        with!([app] move |beside, _| {
+            let width = if beside { POSTER } else { POSTER_ALONE };
+            let size = (width - 2., width * 1.5 - 2.);
+            let picture = picture(&app, image.as_deref(), ObjectFit::Cover, size, 15., placeholder(symbol, 48.));
+            div().rounded(16.).border_1().border_color(fade(BORDER, 0.4)).shadow(deep_shadow()).child(picture)
+        }),
+    );
+    let facts: Vec<View> = facts.into_iter().map(|fact| muted(fact, 12.).font_weight(500)).collect();
     let left = column()
-        .w(POSTER.0)
         .shrink_0()
-        .gap(18.)
-        .items_center()
-        .child(div().rounded(18.).border_1().border_color(rgb(BORDER)).child(picture(
-            app,
-            image,
-            ObjectFit::Cover,
-            (POSTER.0 - 2., POSTER.1 - 2.),
-            17.,
-            placeholder(kind_icon(item.kind), 44.),
-        )))
-        .child(row().gap(16.).flex_wrap().justify_center().children(facts))
-        .child(list_buttons(app, key(item)));
-    let genres = details.genres.join(" · ");
-    let right = column()
-        .flex_grow(1.)
-        .flex_basis(0.)
-        .min_w(0.)
-        .max_w(860.)
         .items_stretch()
-        .child(serif(non_empty(&details.name, &item.name), 46.).heading(1))
-        .when(!genres.is_empty(), |view| view.child(muted(genres, 13.).font_weight(500).text_wrap(true).pt(12.)))
+        .child(poster)
+        .when(!facts.is_empty(), |view| view.child(row().pt(20.).gap(24.).flex_wrap().justify_center().children(facts)))
+        .child(
+            row()
+                .mt(20.)
+                .pt(20.)
+                .justify_center()
+                .border_edges(Insets { top: 1., ..Default::default() })
+                .border_color(fade(BORDER, 0.5))
+                .child(list_buttons(app, key(item))),
+        )
+        .when_some(under, |view, under| view.child(under.mt(20.)))
+        .reactive_style(with!([app] move || match side_by_side(&app) {
+            true => Styles::new().w(POSTER).sticky_top(24.),
+            false => Styles::new().w(POSTER_ALONE).align_self(zgx::scene::Align::Center),
+        }));
+    let genres = details.genres.join(" · ").to_uppercase();
+    let right = column()
+        .min_w(0.)
+        .items_stretch()
+        .child(page_title(non_empty(&details.name, &item.name)))
+        .when(!genres.is_empty(), |view| {
+            view.child(muted(genres, 12.).font_weight(500).letter_spacing(0.3).text_wrap(true).pt(16.))
+        })
         .when(!details.plot.trim().is_empty(), |view| {
             view.child(
                 text(details.plot.trim().to_owned())
-                    .text_size(15.)
-                    .line_height(25.)
+                    .text_size(15.6)
+                    .line_height(25.35)
                     .text_wrap(true)
-                    .text_color(fade(TEXT, 0.82))
-                    .max_w(680.)
-                    .pt(20.),
+                    .text_color(fade(TEXT, 0.8))
+                    .max_w(640.)
+                    .pt(24.),
             )
         })
         .child(rest)
-        .child(people(details));
-    row().w_full().gap(48.).items_start().child(left).child(right)
+        .reactive_style(with!([app] move || Styles::new().w(text_width(&app))));
+    div().w_full().child(left).child(right).reactive_style(with!([app] move || match side_by_side(&app) {
+        true => Styles::new().flex_row().items_start().gap(GAP),
+        false => Styles::new().flex_col().items_stretch().gap(40.),
+    }))
+}
+
+fn side_by_side(app: &App) -> bool {
+    app.viewport.get().0 >= SIDE_BY_SIDE
+}
+
+/// What the text and the picture beside the poster share.
+fn text_width(app: &App) -> f32 {
+    let poster = if side_by_side(app) { POSTER + GAP } else { 0. };
+    (content_width(app) - poster).min(NARROW)
+}
+
+fn deep_shadow() -> BoxShadow {
+    BoxShadow { color: fade(SHADOW, 0.5), offset: Transform { x: 0., y: 25. }, blur_radius: 25., spread: -12. }
+}
+
+fn waiting_title() -> View {
+    let text = column()
+        .gap(16.)
+        .child(block(380., 48., 6.))
+        .child(block(140., 12., 4.))
+        .child(block(560., 14., 4.).mt(12.))
+        .child(block(600., 14., 4.))
+        .child(block(420., 14., 4.));
+    pulsing(
+        row().gap(GAP).items_start().accessible_label("Loading").child(block(POSTER, POSTER * 1.5, 16.)).child(text),
+    )
 }
 
 fn people(details: &Details) -> View {
-    let parts = [("Réalisation", &details.directors), ("Distribution", &details.cast)];
+    let parts = [("Director", &details.directors), ("Cast", &details.cast)];
     let parts: Vec<View> = parts
         .into_iter()
         .filter(|(_, names)| !names.is_empty())
@@ -127,8 +182,8 @@ fn people(details: &Details) -> View {
                 .flex_grow(1.)
                 .flex_basis(0.)
                 .gap(6.)
-                .child(serif(label, 18.).text_color(fade(TEXT, 0.82)))
-                .child(muted(names.join(", "), 14.).text_wrap(true).line_height(21.))
+                .child(serif(label, 16.).line_height(24.).text_color(fade(TEXT, 0.8)))
+                .child(text(names.join(", ")).text_size(14.).text_wrap(true).line_height(20.))
         })
         .collect();
     if parts.is_empty() {
@@ -140,8 +195,8 @@ fn people(details: &Details) -> View {
         .py(24.)
         .gap(32.)
         .items_start()
-        .border_edges(zgx::scene::Insets { top: 1., bottom: 1., ..Default::default() })
-        .border_color(rgb(BORDER))
+        .border_edges(Insets { top: 1., bottom: 1., ..Default::default() })
+        .border_color(fade(BORDER, 0.5))
         .children(parts)
 }
 
@@ -157,210 +212,307 @@ fn film_page(app: &App, item: &Rc<Item>, film: &Film) -> View {
         app.play(item.source_id, &name, Target::Movie { id: item.id.clone() });
     });
     let started = film.resume.filter(|resume| !resume.completed && resume.position > 0);
-    let label = match (started, film.resume) {
-        (Some(resume), _) => format!("Reprendre à {}", timestamp(resume.position)),
-        (None, Some(resume)) if resume.completed => "Revoir".into(),
-        _ => "Lire".into(),
-    };
     // From the beginning: what was watched is forgotten first.
     let restart = with!([app, item, play] move || {
         let (source, id, play) = (item.source_id, item.id.clone(), play.clone());
         app.act(move |engine| engine.forget_progress(source, Kind::Movie, &id), move |_, ()| play());
     });
-    let actions = column()
-        .pt(28.)
-        .gap(16.)
+    let title = row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .child(section_title("Watch"))
+        .when(started.is_some(), |view| view.child(ghost("Start over").on_click(restart)));
+    let rest = column()
+        .pt(40.)
+        .gap(12.)
         .items_stretch()
-        .child(
-            row()
-                .gap(10.)
-                .flex_wrap()
-                .child(primary(Some(Icon::Play), &label).h(46.).px(24.).rounded(23.).on_click(play))
-                .when(started.is_some(), |view| {
-                    view.child(secondary(None, "Depuis le début").h(46.).rounded(23.).on_click(restart))
-                }),
-        )
-        .when_some(started, |view, resume| {
-            let left = (resume.duration - resume.position).max(0);
-            view.child(
-                row()
-                    .gap(14.)
-                    .items_center()
-                    .child(bar(resume.position as f32 / resume.duration.max(1) as f32, 260.))
-                    .child(muted(format!("{} restantes", duration(left)), 13.)),
-            )
-        });
-    layout(app, item, details, facts, actions)
+        .child(title)
+        .child(screen_frame(app, item, details, film.resume, play))
+        .child(people(details));
+    layout(app, item, details, facts, None, rest)
 }
 
-fn series_page(app: &App, item: &Rc<Item>, show: &Rc<Show>, chosen: &zgx::reactive::Signal<Option<i64>>) -> View {
+/// The film behind a play button, as wide as the text.
+fn screen_frame(
+    app: &App,
+    item: &Item,
+    details: &Details,
+    resume: Option<Resume>,
+    play: impl Fn() + Clone + 'static,
+) -> View {
+    let started = resume.filter(|resume| !resume.completed && resume.position > 0);
+    let label = match (started, resume) {
+        (Some(resume), _) => format!("Resume at {}", timestamp(resume.position)),
+        (None, Some(resume)) if resume.completed => "Watch again".into(),
+        _ => "Play".into(),
+    };
+    let left = started
+        .map(|resume| (resume.position as f32 / resume.duration.max(1) as f32, resume.duration - resume.position));
+    // A backdrop fills the frame, a poster stands in its middle.
+    let (image, fit) = match &details.backdrop {
+        Some(backdrop) => (Some(backdrop.clone()), ObjectFit::Cover),
+        None => (details.poster.clone().or_else(|| item.image.clone()), ObjectFit::Contain),
+    };
+    let app = app.clone();
+    switch(with!([app] move || (text_width(&app) / 8.).floor() * 8.), move |width, cx| {
+        let height = (width * 9. / 16.).round();
+        let over = cx.state(false);
+        let part = while_on(cx, QUICK, Ease::Out, &over);
+        let mark = move || {
+            let part = part.get();
+            Styles::new().bg(mix(rgba(0x0000_00a6), rgb(PRIMARY), part)).scale(1. + 0.05 * part)
+        };
+        let white = Shade::fixed(0xffffff);
+        let button =
+            row().size(64., 64.).rounded(32.).items_center().justify_center().reactive_style(mark).child(icon_filled(
+                Icon::Play,
+                24.,
+                white,
+            ));
+        let size = (width - 2., height - 2.);
+        plain(label.clone())
+            .relative()
+            .size(width, height)
+            .rounded(16.)
+            .overflow_hidden()
+            .bg(rgb(SHADOW))
+            .hover(|s| s.bg(rgb(SHADOW)))
+            .border_1()
+            .border_color(fade(BORDER, 0.4))
+            .shadow(deep_shadow())
+            .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Outside))
+            .on_event(watch_pointer(over))
+            .child(picture(&app, image.as_deref(), fit, size, 15., || row().bg(rgb(SHADOW))))
+            .child(
+                column()
+                    .absolute()
+                    .left(0.)
+                    .top(0.)
+                    .size(size.0, size.1)
+                    .gap(12.)
+                    .items_center()
+                    .justify_center()
+                    .bg(rgba(0x0000_0040))
+                    .child(button)
+                    .child(text(label.clone()).text_size(14.).font_weight(500).text_color(rgb(white))),
+            )
+            .when_some(left, |view, (ratio, left)| {
+                let left = text(format!("{} left", duration(left.max(0)))).text_size(12.).text_color(rgb(white));
+                view.child(
+                    column().absolute().left(16.).bottom(14.).gap(8.).child(left).child(bar(ratio, size.0 - 32.)),
+                )
+            })
+            .on_click(play.clone())
+    })
+}
+
+fn series_page(app: &App, item: &Rc<Item>, show: &Rc<Show>, offset: &Signal<f32>) -> View {
     let details = &show.series.details;
     let mut facts: Vec<String> = details.release_date.get(..4).map(str::to_owned).into_iter().collect();
     let seasons = show.series.seasons.iter().filter(|season| season.number > 0).count();
     if seasons > 0 {
-        facts.push(format!("{seasons} saison{}", if seasons > 1 { "s" } else { "" }));
+        facts.push(counted(seasons as u64, "season", "seasons"));
     }
     let name: Rc<str> = non_empty(&details.name, &item.name).into();
     let next = show.next.as_ref().and_then(|(id, kind)| {
         let (season, episode) = show.series.episodes().find(|(_, episode)| episode.id == *id)?;
-        let label = episode_label(season.number, episode.number);
-        let text = match kind {
-            NextKind::Resume => format!("Reprendre {label}"),
-            NextKind::Next => format!("Lire la suite, {label}"),
-            NextKind::Start => format!("Commencer, {label}"),
-            NextKind::Rewatch => "Revoir depuis le début".into(),
+        let what = match kind {
+            NextKind::Resume => "Resume",
+            NextKind::Next => "Next episode",
+            NextKind::Start => "Play",
+            NextKind::Rewatch => "Watch again",
         };
-        Some((season.number, text, format!("{name} {label}"), id.clone()))
+        let place = format!("{} - E{:02}", season_name(season), episode.number);
+        let target = Target::Episode { series_id: item.id.clone(), id: id.clone() };
+        let title = format!("{name} {}", episode_label(season.number, episode.number));
+        let play = with!([app, item] move || app.play(item.source_id, &title, target.clone()));
+        Some(resume_button(what, &place, show.progress.get(id).copied()).on_click(play))
     });
-    if chosen.get_untracked().is_none() {
-        let first = show.series.seasons.first().map(|season| season.number);
-        chosen.set(next.as_ref().map(|next| next.0).or(first));
-    }
-    let button = next.map(|(_, label, title, id)| {
-        let target = Target::Episode { series_id: item.id.clone(), id };
-        primary(Some(Icon::Play), &label)
-            .h(46.)
-            .px(24.)
-            .rounded(23.)
-            .on_click(with!([app, item] move || app.play(item.source_id, &title, target.clone())))
-    });
-    let tabs: Vec<View> = show
-        .series
-        .seasons
-        .iter()
-        .map(|season| {
-            let number = season.number;
-            let label = if number == 0 { "Hors saison".to_owned() } else { format!("Saison {number}") };
-            pill(&label, with!([chosen] move || chosen.get() == Some(number))).on_click(with!([chosen] move || {
-                chosen.set(Some(number));
-            }))
-        })
-        .collect();
-    let list = switch(
-        with!([chosen] move || chosen.get()),
-        with!([app, item, show, name] move |number, _| {
-            match show.series.seasons.iter().find(|season| Some(season.number) == number) {
-                Some(season) => episodes(&app, &item, &show, season, &name),
-                None => muted("Le fournisseur ne donne aucun épisode pour cette série.", 14.),
-            }
-        }),
-    );
+    let list: Vec<View> =
+        show.series.seasons.iter().map(|season| season_part(app, item, show, season, &name, offset)).collect();
+    let none = list.is_empty();
     let rest = column()
-        .pt(28.)
-        .gap(24.)
         .items_stretch()
-        .when_some(button, |view, button| view.child(row().child(button)))
-        .child(
-            column()
-                .gap(14.)
-                .items_stretch()
-                .child(section("Épisodes"))
-                .child(row().gap(8.).flex_wrap().children(tabs)),
-        )
-        .child(list.w_full());
-    layout(app, item, details, facts, rest)
+        .child(people(details))
+        .child(column().pt(48.).gap(48.).items_stretch().children(list))
+        .when(none, |view| view.child(muted("No seasons available.", 14.)));
+    layout(app, item, details, facts, next, rest)
 }
 
-fn episodes(app: &App, item: &Rc<Item>, show: &Rc<Show>, season: &Season, name: &Rc<str>) -> View {
-    let seen = |episode: &Episode| show.progress.get(&episode.id).is_some_and(|resume| resume.completed);
-    let all = season.episodes.iter().all(seen);
-    let mark = |ids: Vec<String>, watched: bool| {
-        with!([app, item] move || {
-            let (source, series, ids) = (item.source_id, item.id.clone(), ids.clone());
-            app.act(
-                move |engine| {
-                    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-                    engine.mark_episodes(source, &series, &ids, watched)
-                },
-                |app, ()| app.progress_changed(),
-            );
-        })
-    };
-    let everything = season.episodes.iter().map(|episode| episode.id.clone()).collect();
-    let lines = season.episodes.iter().map(|episode| {
-        let resume = show.progress.get(&episode.id).copied();
-        let watched = seen(episode);
-        let label = episode_label(season.number, episode.number);
-        let title = format!("{name} {label}");
-        let target = Target::Episode { series_id: item.id.clone(), id: episode.id.clone() };
-        let play = with!([app, item] move || app.play(item.source_id, &title, target.clone()));
-        let heading = match episode.title.trim() {
-            "" => format!("Épisode {}", episode.number),
-            title => format!("{}. {title}", episode.number),
-        };
-        let about = [
-            (episode.duration > 0).then(|| duration(episode.duration)),
-            resume.filter(|r| !r.completed && r.position > 0).map(|r| format!("arrêté à {}", timestamp(r.position))),
-            watched.then(|| "vu".to_owned()),
-        ];
-        let about = about.into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        let ratio = resume.filter(|r| !r.completed && r.duration > 0).map(|r| r.position as f32 / r.duration as f32);
-        let still = div()
-            .relative()
-            .size(128., 72.)
-            .shrink_0()
-            .rounded(10.)
-            .overflow_hidden()
-            .child(picture(
-                app,
-                episode.image.as_deref(),
-                ObjectFit::Cover,
-                (128., 72.),
-                10.,
-                placeholder(Icon::Play, 20.),
-            ))
-            .when_some(ratio, |view, ratio| view.child(row().absolute().left(8.).bottom(8.).child(bar(ratio, 112.))));
-        let toggle = switch(|| (), {
-            let mark = mark(vec![episode.id.clone()], !watched);
-            move |(), _| {
-                let label = if watched { "Marquer comme non vu" } else { "Marquer comme vu" };
-                icon_button(Icon::Done, label)
-                    .when(watched, |view| view.bg(fade(PRIMARY, 0.2)))
-                    .on_click(mark.clone())
-                    .tooltip(label)
-            }
+/// The episode to go on with, under the poster.
+fn resume_button(what: &str, place: &str, resume: Option<Resume>) -> View {
+    let ratio = resume
+        .filter(|r| !r.completed && r.position > 0 && r.duration > 0)
+        .map(|r| r.position as f32 / r.duration as f32);
+    let view = plain(format!("{what}, {place}"))
+        .relative()
+        .w_full()
+        .px(12.)
+        .py(10.)
+        .gap(12.)
+        .items_center()
+        .justify_start()
+        .rounded(6.)
+        .overflow_hidden()
+        .border_1()
+        .border_color(fade(BORDER, 0.4))
+        .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Outside))
+        .child(icon(Icon::Play, 16., PRIMARY))
+        .child(
+            column()
+                .flex_grow(1.)
+                .flex_basis(0.)
+                .min_w(0.)
+                .items_stretch()
+                .child(muted(what, 12.).line_height(16.))
+                .child(text(place.to_owned()).text_size(14.).line_height(20.).font_weight(500).truncate()),
+        )
+        .when_some(ratio, |view, ratio| {
+            view.child(row().absolute().left(0.).bottom(0.).child(bar(ratio, POSTER_ALONE).h(2.)))
         });
+    tinted(view, fade(RAISED, 0.), fade(RAISED, 0.4))
+}
+
+fn season_name(season: &Season) -> String {
+    if season.number == 0 { "Specials".into() } else { format!("Season {}", season.number) }
+}
+
+/// A season: its title, then its episodes on two columns, only those in sight
+/// being built.
+fn season_part(
+    app: &App,
+    item: &Rc<Item>,
+    show: &Rc<Show>,
+    season: &Season,
+    name: &Rc<str>,
+    offset: &Signal<f32>,
+) -> View {
+    let number = season.number;
+    let seen = |episode: &Episode| show.progress.get(&episode.id).is_some_and(|resume| resume.completed);
+    let all = !season.episodes.is_empty() && season.episodes.iter().all(seen);
+    let ids = season.episodes.iter().map(|episode| episode.id.clone()).collect();
+    let label = if all { "Mark as unwatched" } else { "Mark as watched" };
+    let title = row()
+        .w_full()
+        .pb(12.)
+        .items_center()
+        .justify_between()
+        .border_edges(Insets { bottom: 1., ..Default::default() })
+        .border_color(fade(BORDER, 0.5))
+        .child(section_title(&season_name(season)))
+        .child(
+            row()
+                .gap(12.)
+                .items_center()
+                .child(muted(counted(season.episodes.len() as u64, "episode", "episodes"), 12.).font_weight(500))
+                .when(!season.episodes.is_empty(), |view| {
+                    view.child(ghost(label).h(24.).px(8.).on_click(mark(app, item, ids, !all)))
+                }),
+        );
+    if season.episodes.is_empty() {
+        return column()
+            .items_stretch()
+            .child(title)
+            .child(muted("No episodes available for this season.", 14.).py(24.));
+    }
+    // Every line of a season is as tall as its fullest.
+    let any = |test: &dyn Fn(&Episode) -> bool| season.episodes.iter().any(test);
+    let plot = any(&|episode| !episode.plot.trim().is_empty());
+    let started = |episode: &Episode| show.progress.get(&episode.id).is_some_and(|r| !r.completed && r.position > 0);
+    let time = any(&|episode| episode.duration > 0 || started(episode));
+    let height = 52. + if plot { 43. } else { 0. } + if time { 22. } else { 0. };
+    let rows = season.episodes.len().div_ceil(2);
+    let build = with!([app, item, show, name] move |_: Signal<usize>, at: usize, _: &mut Context| {
+        let Some(season) = show.series.seasons.iter().find(|season| season.number == number) else { return row() };
+        let cell = |at: usize| match season.episodes.get(at) {
+            Some(episode) => episode_cell(&app, &item, &show, season, episode, &name),
+            None => div(),
+        };
+        let line = || Insets { bottom: 1., ..Default::default() };
+        let half = |view: View| view.flex_grow(1.).flex_basis(0.).min_w(0.).h_full();
         row()
             .w_full()
-            .p(10.)
-            .gap(18.)
-            .items_center()
-            .rounded(14.)
-            .hover(|s| s.bg(rgb(CARD)))
-            .child(
-                row()
-                    .flex_grow(1.)
-                    .flex_basis(0.)
-                    .min_w(0.)
-                    .gap(18.)
-                    .items_center()
-                    .cursor(Cursor::Pointer)
-                    .role(zgx::semantics::Role::Button)
-                    .accessible_label(format!("Lire {heading}"))
-                    .child(still)
-                    .child(
-                        column()
-                            .flex_grow(1.)
-                            .flex_basis(0.)
-                            .min_w(0.)
-                            .gap(5.)
-                            .items_stretch()
-                            .child(text(heading).font_weight(500).truncate())
-                            .when(!about.is_empty(), |view| view.child(muted(about, 12.)))
-                            .when(!episode.plot.trim().is_empty(), |view| {
-                                let plot = episode.plot.trim().to_owned();
-                                view.child(muted(plot, 13.).text_wrap(true).line_clamp(2).line_height(19.))
-                            }),
-                    )
-                    .on_click(play),
-            )
-            .child(toggle)
+            .h(height)
+            .items_stretch()
+            .border_edges(line())
+            .border_color(fade(BORDER, 0.4))
+            .child(half(cell(at * 2)))
+            .child(div().w(1.).h_full().bg(fade(BORDER, 0.4)))
+            .child(half(cell(at * 2 + 1)))
     });
-    let label = if all { "Tout marquer comme non vu" } else { "Tout marquer comme vu" };
-    column()
-        .w_full()
-        .gap(6.)
+    let list = virtual_list(offset.clone(), height, 4, move || rows, |at| at, build).virtualize_in_ancestor().w_full();
+    column().items_stretch().child(title).child(list)
+}
+
+/// Marks episodes as watched, or not.
+fn mark(app: &App, item: &Rc<Item>, ids: Vec<String>, watched: bool) -> impl Fn() + 'static {
+    with!([app, item] move || {
+        let (source, series, ids) = (item.source_id, item.id.clone(), ids.clone());
+        app.act(
+            move |engine| {
+                let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+                engine.mark_episodes(source, &series, &ids, watched)
+            },
+            |app, ()| app.progress_changed(),
+        );
+    })
+}
+
+fn episode_cell(app: &App, item: &Rc<Item>, show: &Show, season: &Season, episode: &Episode, name: &str) -> View {
+    let resume = show.progress.get(&episode.id).copied();
+    let watched = resume.is_some_and(|resume| resume.completed);
+    let started = resume.filter(|resume| !resume.completed && resume.position > 0);
+    let title = format!("{name} {}", episode_label(season.number, episode.number));
+    let target = Target::Episode { series_id: item.id.clone(), id: episode.id.clone() };
+    let play = with!([app, item] move || app.play(item.source_id, &title, target.clone()));
+    let heading = match episode.title.trim() {
+        "" => format!("Episode {}", episode.number),
+        title => title.to_owned(),
+    };
+    let times = [
+        (episode.duration > 0).then(|| duration(episode.duration)),
+        started.map(|resume| format!("stopped at {}", timestamp(resume.position))),
+    ];
+    let times = times.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let ratio = started.filter(|r| r.duration > 0).map(|r| r.position as f32 / r.duration as f32);
+    let label = if watched { "Mark as unwatched" } else { "Mark as watched" };
+    let check = icon_plain(Icon::Check, 16.).text_color(if watched { rgb(PRIMARY) } else { fade(MUTED, 0.4) });
+    let check = plain(label).size(32., 32.).shrink_0().rounded(6.).items_center().justify_center().child(check);
+    let check = tinted(check, fade(RAISED, 0.), fade(RAISED, 0.5))
+        .on_click(mark(app, item, vec![episode.id.clone()], !watched))
+        .tooltip(label);
+    let plot = episode.plot.trim().to_owned();
+    let words = column()
+        .flex_grow(1.)
+        .flex_basis(0.)
+        .min_w(0.)
         .items_stretch()
-        .children(lines.collect::<Vec<_>>())
-        .child(row().pt(10.).child(secondary(Some(Icon::Done), label).on_click(mark(everything, !all))))
+        .child(text(heading.clone()).text_size(14.).line_height(19.25).font_weight(500).truncate())
+        .when(!plot.is_empty(), |view| {
+            view.child(muted(plot, 12.).line_height(19.5).text_wrap(true).line_clamp(2).pt(4.))
+        })
+        .when(!times.is_empty(), |view| {
+            view.child(
+                row()
+                    .pt(6.)
+                    .gap(4.)
+                    .items_center()
+                    .child(icon(Icon::Clock, 12., MUTED))
+                    .child(muted(times, 11.2).line_height(16.).font_weight(500))
+                    .when_some(ratio, |view, ratio| view.child(row().pl(8.).child(bar(ratio, 80.).h(2.)))),
+            )
+        });
+    let number = text(format!("{:02}", episode.number)).pt(2.).shrink_0().text_size(12.).font_weight(500);
+    let view = row()
+        .p(16.)
+        .gap(14.)
+        .items_start()
+        .cursor(Cursor::Pointer)
+        .role(zgx::semantics::Role::Button)
+        .accessible_label(format!("Play {heading}"))
+        .child(number.letter_spacing(0.6).text_color(fade(MUTED, 0.7)))
+        .child(words)
+        .child(check);
+    tinted(view, fade(RAISED, 0.), fade(RAISED, 0.4)).on_click(play)
 }

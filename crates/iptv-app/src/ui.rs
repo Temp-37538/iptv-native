@@ -1,6 +1,7 @@
 //! The look of the site: its colours, its two typefaces, its small parts.
 use crate::{
     app::{App, Key, Load},
+    motion::{Ease, QUICK, follow, on_hover, pulsing},
     with,
 };
 use iptv_core::Theme;
@@ -16,6 +17,7 @@ use zgx::{
     input::{EventContext, InputEvent, Key as KeyboardKey},
     reactive::Signal,
     scene::Color,
+    theme::mix,
 };
 
 /// A colour of the site, in each of its themes.
@@ -65,7 +67,10 @@ pub const MUTED: Shade = shade(0xad9e94, 0x6e5c57);
 pub const PRIMARY: Shade = shade(0xfd9057, 0xe67339);
 pub const ON_PRIMARY: Shade = shade(0x0e0706, 0xfff9f4);
 pub const DANGER: Shade = shade(0xe15247, 0xd73f36);
-pub const GOLD: Shade = shade(0xe7b551, 0xe9ab2b);
+const FAVORITE: Shade = Shade::fixed(0xef4444);
+const LATER: Shade = Shade::fixed(0x3b82f6);
+pub const SHADOW: Shade = Shade::fixed(0);
+pub const SCROLLBAR: Shade = BORDER;
 
 pub const OVERLAY: Shade = shade(0x180f0d, 0xfff9f1);
 pub const PRIMARY_HOVER: Shade = shade(0xffa471, 0xf47f46);
@@ -93,14 +98,18 @@ macro_rules! icons {
 }
 
 icons! {
-    Alert = "circle-alert", Bookmark = "bookmark", Check = "check", ChevronDown = "chevron-down",
+    Alert = "circle-alert", ArrowLeft = "arrow-left", File = "file-text", Globe = "globe", Link = "link-2",
+    Lock = "lock", RadioTower = "radio-tower", User = "user",
+    Check = "check", ChevronDown = "chevron-down",
     ChevronLeft = "chevron-left", ChevronRight = "chevron-right", ChevronsUpDown = "chevrons-up-down",
-    Done = "circle-check", Ellipsis = "ellipsis", EyeOff = "eye-off", Film = "film", Heart = "heart",
+    Ellipsis = "ellipsis", EyeOff = "eye-off", Film = "film", Heart = "heart",
     History = "history", Home = "house", List = "list-video", Movies = "clapperboard", Panel = "panel-left",
-    Pencil = "pencil", Pin = "pin", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
+    Pencil = "pencil", Pin = "pin", Radio = "radio", Clipboard = "clipboard",
+    ClipboardCheck = "clipboard-check", Clock = "clock", ExternalLink = "external-link", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
     Audio = "audio-lines", Captions = "captions", Maximize = "maximize", Minimize = "minimize", Pause = "pause",
     Replay = "rotate-ccw", Volume = "volume-2", VolumeOff = "volume-x",
-    Series = "library", Settings = "settings", Star = "star", Trash = "trash", Tv = "tv", X = "x",
+    Moon = "moon", Sun = "sun",
+    Series = "library", Settings = "settings", Trash = "trash", Tv = "tv", X = "x",
 }
 
 fn drawing(icon: Icon, filled: bool) -> Arc<SvgData> {
@@ -139,40 +148,42 @@ pub fn fade(color: Shade, alpha: f32) -> Color {
     rgba((color.hex() << 8) | (alpha * 255.).round() as u32)
 }
 
-/// `200 000`
+/// `200,000`
 pub fn thousands(count: u64) -> String {
     let digits = count.to_string();
     let mut out = String::new();
     for (at, digit) in digits.chars().enumerate() {
         if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            out.push('\u{a0}');
+            out.push(',');
         }
         out.push(digit);
     }
     out
 }
 
-/// `1 h 52` or `48 min`
+/// `1 h 52 min`, `2 h` or `48 min`
 pub fn duration(seconds: i64) -> String {
     let minutes = (seconds + 30) / 60;
-    if minutes < 60 { format!("{} min", minutes.max(1)) } else { format!("{} h {:02}", minutes / 60, minutes % 60) }
+    match (minutes / 60, minutes % 60) {
+        (0, minutes) => format!("{} min", minutes.max(1)),
+        (hours, 0) => format!("{hours} h"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
 }
 
+/// The site only has the italic of this face.
 pub fn serif(content: impl Into<String>, size: f32) -> View {
-    text(content.into()).font_family(SERIF).text_size(size).line_height(size * 1.12).text_wrap(true)
+    text(content.into()).font_family(SERIF).italic(true).text_size(size).line_height(size * 1.12).text_wrap(true)
 }
 
 pub fn muted(content: impl Into<String>, size: f32) -> View {
     text(content.into()).text_size(size).text_color(rgb(MUTED))
 }
 
-pub fn section(title: &str) -> View {
-    serif(title, 26.).heading(2)
-}
-
-/// A button bare of zgx's own padding and background.
+/// A button bare of zgx's own padding and background, under the pointer too:
+/// its own hover would take away the background of a chosen one.
 pub fn plain(label: impl Into<String>) -> View {
-    button().accessible_label(label.into()).p(0.).bg(rgba(0)).cursor(Cursor::Pointer)
+    button().accessible_label(label.into()).p(0.).bg(rgba(0)).cursor(Cursor::Pointer).hover(|s| s.opacity(1.))
 }
 
 /// Gives a field the keyboard as it shows, over the first control a dialog
@@ -187,14 +198,18 @@ pub fn focused(field: View, cx: &mut Context) -> View {
     })
 }
 
-/// The same thin bar everywhere, over the content.
-pub fn thin_bar() -> ScrollbarStyle {
+/// The site's scrollbar: always there, along the edge of what scrolls. What
+/// scrolls keeps its margins inside, for the bar to lie in them.
+pub fn edge_bar() -> ScrollbarStyle {
     ScrollbarStyle {
         platform: Some(false),
-        thickness: Some(5.),
-        active_thickness: Some(8.),
-        track_fill: Some(false),
-        always_overlay: Some(true),
+        thickness: Some(6.),
+        strip: Some(10.),
+        side: Some(2.),
+        ends: Some(0.),
+        track_fill: Some(true),
+        active_color: Some(true),
+        hint: Some(Rc::new(|| true)),
         ..Default::default()
     }
 }
@@ -216,65 +231,81 @@ fn labelled(view: View, symbol: Option<View>, label: &str) -> View {
 }
 
 pub fn primary(symbol: Option<Icon>, label: &str) -> View {
-    let view = base(label).h(40.).px(18.).rounded(20.).bg(rgb(PRIMARY)).text_color(rgb(ON_PRIMARY));
-    labelled(view, symbol.map(|symbol| icon_filled_if_play(symbol, ON_PRIMARY)), label)
-        .hover(|s| s.bg(rgb(PRIMARY_HOVER)))
-        .active(|s| s.bg(rgb(PRIMARY_PRESSED)))
+    let view = base(label).h(36.).px(14.).rounded(6.).bg(rgb(PRIMARY)).text_color(rgb(ON_PRIMARY));
+    let view = labelled(view, symbol.map(|symbol| icon_filled_if_play(symbol, ON_PRIMARY)), label);
+    tinted(view, rgb(PRIMARY), rgb(PRIMARY_HOVER)).active(|s| s.bg(rgb(PRIMARY_PRESSED)))
 }
 
 fn icon_filled_if_play(symbol: Icon, color: Shade) -> View {
     if symbol == Icon::Play { icon_filled(symbol, 15., color) } else { icon(symbol, 16., color) }
 }
 
+/// A view whose background goes from one colour to the other under the pointer.
+pub fn tinted(view: View, rest: Color, over: Color) -> View {
+    on_hover(view, move |part| Styles::new().bg(mix(rest, over, part)))
+}
+
 pub fn secondary(symbol: Option<Icon>, label: &str) -> View {
-    let view = base(label).h(40.).px(16.).rounded(20.).bg(rgb(CARD)).border_1().border_color(rgb(BORDER));
-    labelled(view, symbol.map(|symbol| icon(symbol, 16., MUTED)), label)
-        .hover(|s| s.bg(rgb(RAISED)))
-        .active(|s| s.bg(rgb(RAISED_MORE)))
+    secondary_on(symbol, label, rgb(CARD), rgb(RAISED))
+}
+
+/// The same, on the background given.
+pub fn secondary_on(symbol: Option<Icon>, label: &str, rest: Color, over: Color) -> View {
+    let view = base(label).h(36.).px(14.).rounded(6.).border_1().border_color(rgb(BORDER));
+    let view = labelled(view, symbol.map(|symbol| icon(symbol, 16., MUTED)), label);
+    tinted(view, rest, over).active(|s| s.bg(rgb(RAISED_MORE)))
 }
 
 pub fn danger(label: &str) -> View {
-    let view = base(label).h(40.).px(18.).rounded(20.).bg(rgb(DANGER)).text_color(rgb(ON_DANGER));
-    labelled(view, None, label).hover(|s| s.bg(rgb(DANGER_HOVER)))
+    let view = base(label).h(36.).px(14.).rounded(6.).text_color(rgb(ON_DANGER));
+    tinted(labelled(view, None, label), rgb(DANGER), rgb(DANGER_HOVER))
 }
 
 /// A round button with an icon, named by its tooltip.
 pub fn icon_button(symbol: Icon, label: &str) -> View {
-    base(label)
-        .size(34., 34.)
-        .rounded(17.)
-        .hover(|s| s.bg(rgb(RAISED)))
-        .active(|s| s.bg(rgb(RAISED_MORE)))
-        .child(icon(symbol, 17., MUTED))
+    icon_button_on(symbol, label, fade(RAISED, 0.))
+}
+
+/// The same, on a background of its own.
+pub fn icon_button_on(symbol: Icon, label: &str, rest: Color) -> View {
+    let view = base(label).size(34., 34.).rounded(17.).child(icon(symbol, 17., MUTED));
+    tinted(view, rest, rgb(RAISED)).active(|s| s.bg(rgb(RAISED_MORE)))
+}
+
+/// A switch, its knob sliding from one side to the other.
+pub fn switch_mark(on: impl Fn() -> bool + 'static, width: f32, knob: f32, margin: f32, off: Shade) -> View {
+    let height = knob + 2. * margin;
+    component(move |cx| {
+        let part = follow(cx, if on() { 1. } else { 0. }, QUICK, Ease::Out, move || if on() { 1. } else { 0. });
+        let slide = with!([part] move || Styles::new().ml(margin + (width - knob - 2. * margin) * part.get()));
+        row()
+            .size(width, height)
+            .rounded(height / 2.)
+            .shrink_0()
+            .items_center()
+            .reactive_style(move || Styles::new().bg(mix(rgb(off), rgb(PRIMARY), part.get())))
+            .child(div().size(knob, knob).rounded(knob / 2.).bg(rgb(KNOB)).reactive_style(slide))
+    })
+}
+
+/// The site's small square button, for what goes along a content.
+pub fn small(label: &str) -> View {
+    base(label).size(32., 32.).rounded(6.).hover(|s| s.bg(rgb(RAISED))).active(|s| s.bg(rgb(RAISED_MORE)))
 }
 
 /// A choice among a few, lit when it is the one.
 pub fn pill(label: &str, chosen: impl Fn() -> bool + 'static) -> View {
     base(label)
-        .h(34.)
-        .px(14.)
-        .rounded(17.)
+        .h(32.)
+        .px(12.)
+        .rounded(16.)
         .border_1()
         .reactive_style(move || match chosen() {
             true => Styles::new().bg(rgb(PRIMARY)).border_color(rgb(PRIMARY)).text_color(rgb(ON_PRIMARY)),
-            false => Styles::new().bg(rgb(CARD)).border_color(rgb(BORDER)).text_color(rgb(TEXT)),
+            false => Styles::new().bg(rgb(CARD)).border_color(rgb(BORDER)).text_color(rgb(MUTED)),
         })
+        .hover(|s| s.brightness(1.1))
         .child(text(label.to_owned()).text_size(13.).font_weight(500))
-}
-
-pub fn field(label: &str, placeholder: &str, value: Signal<String>) -> View {
-    text_input(label, value)
-        .placeholder(placeholder)
-        .placeholder_color(fade(MUTED, 0.6))
-        .h(40.)
-        .px(14.)
-        .py(10.)
-        .rounded(10.)
-        .bg(rgb(CARD))
-        .border_1()
-        .border_color(rgb(BORDER))
-        .text_size(14.)
-        .focus(|s| s.border_color(rgb(PRIMARY)))
 }
 
 /// Runs `then` when Enter is pressed in a field.
@@ -309,7 +340,7 @@ pub fn search_field(label: &str, value: Signal<String>, height: f32) -> View {
         )
         .child(switch_or_none(with!([value] move || !value.with(String::is_empty)), move |typed, _| {
             let clear = with!([value] move || { value.set(String::new()); });
-            typed.then(|| icon_button(Icon::X, "Effacer").size(24., 24.).on_click(clear))
+            typed.then(|| icon_button(Icon::X, "Clear").size(24., 24.).on_click(clear))
         }))
 }
 
@@ -340,48 +371,59 @@ pub fn bar(ratio: f32, width: f32) -> View {
 pub fn empty(symbol: Icon, title: &str, hint: &str) -> View {
     column()
         .w_full()
-        .py(72.)
-        .gap(12.)
+        .py(80.)
         .items_center()
-        .child(
-            row()
-                .size(64., 64.)
-                .rounded(32.)
-                .bg(rgb(CARD))
-                .border_1()
-                .border_color(rgb(BORDER))
-                .items_center()
-                .justify_center()
-                .child(icon(symbol, 26., MUTED)),
-        )
-        .child(serif(title, 26.))
-        .child(muted(hint, 14.).text_wrap(true).text_align(TextAlign::Center).max_w(420.))
+        .child(icon(symbol, 48., MUTED).opacity(0.3).mb(16.))
+        .child(muted(title, 18.).font_weight(500).line_height(28.))
+        .child(muted(hint, 14.).line_height(20.).text_wrap(true).text_align(TextAlign::Center))
 }
 
+/// A grey block in the place of something that loads.
+pub fn block(width: f32, height: f32, radius: f32) -> View {
+    div().size(width, height).shrink_0().rounded(radius).bg(rgb(RAISED))
+}
+
+/// The lines of a list that loads.
 pub fn waiting() -> View {
-    column().w_full().py(72.).items_center().child(muted("Chargement", 14.))
+    let line = |width: f32| {
+        row()
+            .w_full()
+            .gap(16.)
+            .items_center()
+            .child(block(40., 40., 6.))
+            .child(column().gap(8.).child(block(width, 14., 4.)).child(block(width * 0.6, 12., 4.)))
+    };
+    let lines = column().w_full().gap(20.).accessible_label("Loading").children([240., 320., 200., 280.].map(line));
+    pulsing(lines)
 }
 
 /// What a worker answered, or that it has not yet, or why it failed.
-pub fn loaded<T: 'static>(
+pub fn loaded<T: 'static>(answer: Signal<Load<T>>, show: impl FnMut(Rc<T>, &mut Context) -> View + 'static) -> View {
+    loaded_or(waiting, answer, show)
+}
+
+/// The same, `wait` standing where the answer is to come.
+pub fn loaded_or<T: 'static>(
+    wait: impl Fn() -> View + 'static,
     answer: Signal<Load<T>>,
     mut show: impl FnMut(Rc<T>, &mut Context) -> View + 'static,
 ) -> View {
     switch(
         move || answer.get(),
         move |state, cx| match state {
-            Load::Wait => waiting(),
+            Load::Wait => wait(),
             Load::Ready(value) => show(value, cx),
-            Load::Failed(error) => empty(Icon::Alert, "Ça n'a pas marché", &error),
+            Load::Failed(error) => empty(Icon::Alert, "Something went wrong", &error),
         },
     )
     .w_full()
 }
 
-/// The heart and the bookmark of a title.
+/// The heart and the clock of a title, red and blue once it is in the list.
 pub fn list_buttons(app: &App, key: Key) -> View {
     let toggle = |symbol: Icon, on_label: &'static str, off_label: &'static str, favorite: bool| {
         let (app, key) = (app.clone(), key.clone());
+        let lit = if favorite { FAVORITE } else { LATER };
         switch(
             with!([app, key] move || {
                 let list = if favorite { &app.favorites } else { &app.watch_later };
@@ -393,30 +435,24 @@ pub fn list_buttons(app: &App, key: Key) -> View {
                     false => app.toggle_watch_later(&key),
                 });
                 let label = if on { on_label } else { off_label };
-                base(label)
-                    .size(40., 40.)
-                    .rounded(20.)
-                    .bg(rgb(CARD))
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .hover(|s| s.bg(rgb(RAISED)))
-                    .child(if on { icon_filled(symbol, 17., PRIMARY) } else { icon(symbol, 17., MUTED) })
-                    .on_click(click)
-                    .tooltip(label)
+                let symbol = icon(symbol, 16., if on { lit } else { TEXT }).when(on, |view| view.scale(1.1));
+                let button = base(label).size(32., 32.).rounded(6.).child(symbol);
+                tinted(button, fade(RAISED, 0.), fade(RAISED, 0.5)).on_click(click).tooltip(label)
             },
         )
     };
-    // A channel has no end to keep for later.
-    let later = key.1 != iptv_core::Kind::Live;
-    row().gap(8.).child(toggle(Icon::Heart, "Retirer des favoris", "Ajouter aux favoris", true)).when(later, |view| {
-        view.child(toggle(Icon::Bookmark, "Retirer de À regarder plus tard", "À regarder plus tard", false))
-    })
+    row().gap(8.).child(toggle(Icon::Clock, "Remove from Watch Later", "Watch Later", false)).child(toggle(
+        Icon::Heart,
+        "Remove from Favorites",
+        "Add to Favorites",
+        true,
+    ))
 }
 
 /// A page that scrolls as a whole.
 pub fn page(offset: Signal<f32>, content: View) -> View {
     scroll(offset)
-        .scrollbar_style(thin_bar())
+        .scrollbar_style(edge_bar())
         .w_full()
         .flex_grow(1.)
         .flex_basis(0.)
@@ -437,9 +473,10 @@ mod tests {
     #[test]
     fn numbers_and_durations_read_in_french() {
         assert_eq!(thousands(7), "7");
-        assert_eq!(thousands(1_234_567), "1\u{a0}234\u{a0}567");
+        assert_eq!(thousands(1_234_567), "1,234,567");
         assert_eq!(duration(20), "1 min");
         assert_eq!(duration(2_880), "48 min");
-        assert_eq!(duration(6_720), "1 h 52");
+        assert_eq!(duration(6_720), "1 h 52 min");
+        assert_eq!(duration(7_200), "2 h");
     }
 }

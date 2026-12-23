@@ -39,17 +39,29 @@ L'ordre a été proposé au propriétaire, qui ne l'a pas encore validé : le lu
 
 ### 1. Aligner les écrans sur le site
 
-Comparer chaque écran, captures côte à côte. La barre latérale et l'en-tête sont faits (`screens/sidebar.rs`, `screens/header.rs`). Reste à vérifier que Windows prend la bonne graisse d'Inter : le texte y paraissait plus gras que demandé.
+Fait pour tous les écrans : barre latérale, accueil, page d'une source, catégories, recherche, fiches, listes, réglages, ajout d'une source. Reste à vérifier que Windows prend la bonne graisse d'Inter : le texte y paraissait plus gras que demandé.
 
-Accueil, catégories, chaînes, favoris et à regarder plus tard suivent les dispositions du site. Le guide (EPG) n'est plus affiché, à la demande du propriétaire ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
+Écarts voulus par le propriétaire : les réglages n'ont pas de cartes, le message d'une liste vide est au milieu de toute la page, et le guide (EPG) n'est plus affiché ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
 
-Inventé sans modèle, à revoir face au site : les réglages, les textes. Le thème clair est fait : chaque couleur de `ui.rs` a ses deux valeurs, prises dans `index.css`.
+Une chaîne a sa page (`screens/channel.rs`) : lecteur et sélecteur virtualisé des chaînes de la catégorie.
+
+L'application est en anglais, à la demande du propriétaire, avec les mots du site quand il en a. Les erreurs du moteur aussi, puisqu'elles s'y affichent ; seul l'outil en ligne de commande reste en français.
+
+Le site a encore, et l'appli non : la bande-annonce et, pour un film ou un épisode, copier l'adresse du flux ou l'ouvrir dans un autre lecteur (fait pour une chaîne).
+
+Les couleurs de `ui.rs` ont deux valeurs, une par thème, prises dans `index.css`. Changer de thème redessine toute la fenêtre.
+
+Les animations passent par `motion.rs` : zgx n'a pas de transitions en Rust. Trois pièges de zgx :
+
+- un bouton sans `.hover()` reçoit au survol le fond `BUTTON_HOVER` du thème, qui efface celui posé par `reactive_style` : partir de `ui::plain` ;
+- un second `reactive_style` sur la même vue remplace le premier ; sur un `component`, les deux s'ajoutent ;
+- les boutons latéraux de la souris sont `Other(4)` et `Other(5)`.
 
 ### 2. Le lecteur dans la fenêtre
 
 Fait, d'après `desktop-player.tsx` et `shortcuts.ts` du site. À essayer sous Windows : fluidité, plein écran, écran qui reste allumé pendant la lecture.
 
-Différences avec le site : les boutons disparaissent sans fondu, et le curseur de la souris reste visible (zgx ne sait pas le cacher).
+Le curseur se cache avec les boutons sous Windows seulement (`native.rs`) : zgx ne sait pas le faire.
 
 ### 3. Nettoyer
 
@@ -59,11 +71,11 @@ Différences avec le site : les boutons disparaissent sans fondu, et le curseur 
 ### Petits défauts connus
 
 - À l'ajout d'une source, une réponse 404 du fournisseur s'affiche telle quelle. Dire que l'adresse ou le compte est peut-être faux, ou que le fournisseur a un raté (c'était le cas chez le propriétaire).
-- La construction télécharge `libmpv-2.dll` depuis les versions publiées de `moderniptvplayer` : ne pas supprimer ce dépôt.
+- La construction télécharge `libmpv-2.dll` (version LGPL) depuis la version stable publiée par `mpv-player/mpv`, le dépôt officiel. Pour changer de version, modifier `LIBMPV_URL` et `LIBMPV_SHA256` ensemble dans les trois workflows.
 
 ## Vérifier son travail
 
 - `python3 outils/faux_fournisseur.py` imite un fournisseur sur `http://127.0.0.1:8098`.
-- Sous Linux sans écran : `libdbus-1-dev`, `libmpv2`, `xvfb`, `openbox`, `xdotool` et `imagemagick`. Lancer l'appli dans `dbus-run-session`, avec `IPTV_DOSSIER` pour un dossier jetable et `IPTV_MPV="vo=x11,ao=null"`. Les comptes y sont oubliés à la fermeture.
+- Sous Linux sans écran : `libdbus-1-dev`, `libmpv2`, `xvfb`, `openbox`, `xdotool`, `libxkbcommon-x11-0` et `imagemagick`. Lancer l'appli dans `dbus-run-session`, avec `IPTV_DOSSIER` pour un dossier jetable et `IPTV_MPV="vo=x11,ao=null"`. Les comptes y sont oubliés à la fermeture.
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings` et `cargo test`, avec les `-p` indiqués dans le `README`.
 - GitHub Actions, workflow **Interface** : construit `iptv-native` (l'exécutable) et `ouverture-windows` (une photo de l'appli ouverte sous Windows). Les essais sous Windows, c'est le propriétaire qui les fait.

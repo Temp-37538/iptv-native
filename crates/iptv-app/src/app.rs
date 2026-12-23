@@ -1,6 +1,6 @@
 //! What the screens share: the engine, where the user is, what is playing.
 use crate::{bridge, media::Images, playback::Playback};
-use iptv_core::{Engine, Error, Item, ItemQuery, Kind, Settings, Sort, Source};
+use iptv_core::{Engine, Error, Item, ItemQuery, Kind, Settings, Sort, Source, SourceType, Target};
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -33,6 +33,8 @@ pub type Key = (i64, Kind, String);
 #[derive(Debug, Clone, PartialEq)]
 pub enum Route {
     Home,
+    /// The way into the source shown.
+    Source,
     /// The categories of a part of the catalogue.
     Browse(Kind),
     /// The titles of one category.
@@ -42,10 +44,17 @@ pub enum Route {
         name: String,
     },
     Title(Rc<Item>),
+    /// A channel, with the id and the name of the category it was opened from.
+    Channel {
+        item: Rc<Item>,
+        category: Option<(String, String)>,
+    },
     Search,
     Favorites,
     WatchLater,
     Settings,
+    /// Which kind of source to add, then its form.
+    AddSource(Option<SourceType>),
 }
 
 /// What a worker answers, for a screen to show.
@@ -98,13 +107,6 @@ pub struct Shelf {
     turn: Rc<Cell<u64>>,
 }
 
-/// Which source the form edits.
-#[derive(Clone, PartialEq)]
-pub enum Form {
-    Add,
-    Change(Source),
-}
-
 pub struct Shared {
     pub engine: Arc<Engine>,
     pub images: Images,
@@ -117,13 +119,23 @@ pub struct Shared {
 
     pub route: Signal<Route>,
     history: RefCell<Vec<Route>>,
+    /// The screens left by going back.
+    ahead: RefCell<Vec<Route>>,
     pub can_go_back: Signal<bool>,
+
+    /// The one its page plays: the page stays from one channel to the next.
+    pub channel: Signal<Option<Rc<Item>>>,
 
     pub sources: Signal<Vec<Source>>,
     pub source: Signal<Option<i64>>,
     /// The source being synchronised and how far it is.
     pub syncing: Signal<Option<(i64, String)>>,
-    pub form: Signal<Option<Form>>,
+    /// The source whose name or account is being changed.
+    pub editing: Signal<Option<Source>>,
+    /// The source asked to be deleted, until it is confirmed.
+    pub deleting: Signal<Option<Source>>,
+    /// The theme was just changed by its button, which turns once redrawn.
+    pub theme_turns: Cell<bool>,
     pub settings: Signal<Settings>,
     pub sidebar_folded: Signal<bool>,
     /// The parts whose links are unfolded in the sidebar.
@@ -183,12 +195,16 @@ impl App {
         let app = Self(Rc::new(Shared {
             pool: BackgroundPool::new(4, 256).map_err(|error| error.to_string())?,
             route: r.signal(Route::Home),
+            channel: r.signal(None),
             history: RefCell::default(),
+            ahead: RefCell::default(),
             can_go_back: r.signal(false),
             source: r.signal(sources.first().map(|source| source.id)),
             sources: r.signal(sources),
             syncing: r.signal(None),
-            form: r.signal(None),
+            editing: r.signal(None),
+            deleting: r.signal(None),
+            theme_turns: Cell::new(false),
             sidebar_folded: r.signal(settings.sidebar_folded),
             sidebar_parts: r.signal(settings.sidebar_parts.clone()),
             settings: r.signal(settings),
@@ -230,8 +246,8 @@ impl App {
         let engine = self.engine.clone();
         let job = self.pool.spawn(move || work(&engine));
         async move {
-            let job = job.map_err(|_| "Trop de demandes en même temps, réessayez.".to_owned())?;
-            job.await.map_err(|_| "Erreur inattendue du moteur.".to_owned())?.map_err(say)
+            let job = job.map_err(|_| "Too many requests at once. Try again.".to_owned())?;
+            job.await.map_err(|_| "Unexpected error.".to_owned())?.map_err(say)
         }
     }
 
@@ -274,7 +290,7 @@ impl App {
         self.tasks.spawn(async move {
             match job.await {
                 Ok(value) => then(&app, value),
-                Err(error) => app.warn("Action impossible", error),
+                Err(error) => app.warn("Something went wrong", error),
             }
         });
     }
@@ -305,20 +321,72 @@ impl App {
     // ---------------------------------------------------------- navigation --
 
     pub fn go(&self, route: Route) {
-        let current = self.route.get_untracked();
-        if current == route {
+        if self.route.get_untracked() == route {
             return;
         }
+        let current = self.left();
+        self.ahead.borrow_mut().clear();
         self.history.borrow_mut().push(current);
         self.can_go_back.set(true);
+        self.show(route);
+    }
+
+    /// The screen to come back to: a channel's page on the one it plays now.
+    fn left(&self) -> Route {
+        let mut current = self.route.get_untracked();
+        if let (Route::Channel { item, .. }, Some(now)) = (&mut current, self.channel.get_untracked()) {
+            *item = now;
+        }
+        current
+    }
+
+    /// A channel plays with its page, and stops with it.
+    fn show(&self, route: Route) {
+        match &route {
+            Route::Channel { item, .. } => self.watch_channel(item.clone()),
+            _ if self.channel.set(None) => self.close_player(),
+            _ => {}
+        }
         self.route.set(route);
+    }
+
+    pub fn watch_channel(&self, item: Rc<Item>) {
+        if self.channel.set(Some(item.clone())) {
+            self.play(item.source_id, &item.name, Target::Live { id: item.id.clone() });
+        }
+    }
+
+    /// Whether what plays shows in its page, when not in full screen.
+    pub fn plays_in_page(&self) -> bool {
+        self.channel.with(Option::is_some) && self.playback.playing.with(Option::is_some)
+    }
+
+    /// Whether the player is over the whole window.
+    pub fn player_covers(&self) -> bool {
+        self.playback.playing.with(Option::is_some) && (!self.plays_in_page() || self.playback.fullscreen.get())
+    }
+
+    /// Closes the player, and the page it is in.
+    pub fn leave_player(&self) {
+        if self.channel.with_untracked(Option::is_some) { self.back() } else { self.close_player() }
     }
 
     pub fn back(&self) {
         let previous = self.history.borrow_mut().pop();
         if let Some(previous) = previous {
             self.can_go_back.set(!self.history.borrow().is_empty());
-            self.route.set(previous);
+            self.ahead.borrow_mut().push(self.left());
+            self.show(previous);
+        }
+    }
+
+    /// Back to the screen the last `back` left.
+    pub fn forward(&self) {
+        let next = self.ahead.borrow_mut().pop();
+        if let Some(next) = next {
+            self.history.borrow_mut().push(self.left());
+            self.can_go_back.set(true);
+            self.show(next);
         }
     }
 
@@ -358,18 +426,23 @@ impl App {
 
     fn use_source(&self, id: Option<i64>) {
         self.history.borrow_mut().clear();
+        self.ahead.borrow_mut().clear();
         self.can_go_back.set(false);
         for shelf in &self.shelves {
             shelf.category.set(None);
             shelf.categories_offset.set(0.);
         }
         match self.route.get_untracked() {
-            Route::Title(_) => {
-                self.route.set(Route::Home);
+            Route::Title(_) | Route::AddSource(_) => {
+                self.show(if id.is_some() { Route::Source } else { Route::Home });
+            }
+            Route::Source if id.is_none() => {
+                self.show(Route::Home);
             }
             Route::Category { kind, .. } => {
-                self.route.set(Route::Browse(kind));
+                self.show(Route::Browse(kind));
             }
+            Route::Channel { .. } => self.show(Route::Browse(Kind::Live)),
             _ => {}
         }
         self.source.set(id);
@@ -381,14 +454,14 @@ impl App {
             Ok(sources) => {
                 self.sources.set(sources);
             }
-            Err(error) => self.warn("Sources illisibles", say(error)),
+            Err(error) => self.warn("Unable to read your playlists", say(error)),
         }
     }
 
-    /// After the form added or changed a source.
+    /// After a source was added, or its account changed.
     pub fn source_ready(&self, id: i64) {
         self.refresh_sources();
-        self.form.set(None);
+        self.editing.set(None);
         if self.source.get_untracked() != Some(id) {
             self.use_source(Some(id));
         }
@@ -411,17 +484,17 @@ impl App {
 
     pub fn sync(&self, id: i64) {
         if self.syncing.with_untracked(Option::is_some) {
-            self.tell("Une mise à jour est déjà en cours.");
+            self.tell("A refresh is already running.");
             return;
         }
-        self.syncing.set(Some((id, "Connexion au fournisseur".into())));
+        self.syncing.set(Some((id, "Connecting to the provider".into())));
         let (sender, receiver) = bridge::channel();
         let job = self.run(move |engine| {
             engine.sync(id, |kind| {
                 sender.send(match kind {
-                    Kind::Live => "Téléchargement des chaînes",
-                    Kind::Movie => "Téléchargement des films",
-                    Kind::Series => "Téléchargement des séries",
+                    Kind::Live => "Downloading channels",
+                    Kind::Movie => "Downloading movies",
+                    Kind::Series => "Downloading series",
                 })
             })
         });
@@ -436,10 +509,10 @@ impl App {
             match result {
                 Ok(report) => {
                     let count = report.live + report.movies + report.series;
-                    app.tell(format!("Catalogue à jour : {} titres", crate::ui::thousands(count as u64)));
+                    app.tell(format!("Catalog refreshed: {} titles", crate::ui::thousands(count as u64)));
                     app.reload();
                 }
-                Err(error) => app.warn("Catalogue non mis à jour", error),
+                Err(error) => app.warn("Unable to refresh the catalog", error),
             }
         });
     }

@@ -1,7 +1,11 @@
 //! One field for the whole catalogue.
-use super::cards::{channel, kind_name, open, tile_rows};
+use super::{
+    cards::{kind_icon, kind_name, open},
+    parts::page_header,
+};
 use crate::{
     app::{App, Peek},
+    media::picture,
     ui::{rgb, *},
     with,
 };
@@ -10,7 +14,7 @@ use std::{rc::Rc, time::Duration};
 use zgx::compose::prelude::*;
 
 const LIMIT: u64 = 60;
-const KINDS: [Kind; 3] = [Kind::Movie, Kind::Series, Kind::Live];
+const KINDS: [Kind; 3] = [Kind::Live, Kind::Movie, Kind::Series];
 
 pub fn screen(app: &App, cx: &mut Context) -> View {
     // Searched once the typing pauses.
@@ -50,6 +54,11 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
             }
         }),
     );
+    let about = with!([app] move || {
+        let id = app.source.get();
+        let name = app.sources.with(|all| all.iter().find(|s| Some(s.id) == id).map(|s| s.name.clone()));
+        name.map_or_else(String::new, |name| format!("Search channels, movies, and series from {name}."))
+    });
     let choice = |kind: Option<Kind>, label: &'static str| {
         pill(label, with!([app] move || app.query_kind.get() == kind)).on_click(with!([app] move || {
             app.query_kind.set(kind);
@@ -65,18 +74,18 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
             column()
                 .px(40.)
                 .pt(24.)
-                .pb(20.)
-                .gap(16.)
+                .pb(24.)
+                .gap(24.)
                 .items_stretch()
-                .child(serif("Recherche", 40.).heading(1))
+                .child(page_header("Search", text_signal(about)))
                 .child(field_with_focus(app, cx))
                 .child(
                     row()
                         .gap(8.)
-                        .child(choice(None, "Tout"))
-                        .child(choice(Some(Kind::Movie), "Films"))
-                        .child(choice(Some(Kind::Series), "Séries"))
-                        .child(choice(Some(Kind::Live), "Chaînes")),
+                        .child(choice(None, "All"))
+                        .child(choice(Some(Kind::Live), "Channels"))
+                        .child(choice(Some(Kind::Movie), "Movies"))
+                        .child(choice(Some(Kind::Series), "Series")),
                 ),
         )
         .child(page(app.search_offset.clone(), results))
@@ -85,54 +94,91 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
 fn field_with_focus(app: &App, cx: &mut Context) -> View {
     row()
         .w_full()
-        .h(52.)
-        .px(20.)
-        .gap(14.)
+        .max_w(768.)
+        .h(48.)
+        .px(12.)
+        .gap(12.)
         .items_center()
-        .rounded(26.)
-        .bg(rgb(CARD))
+        .rounded(8.)
+        .bg(rgb(BACKGROUND))
         .border_1()
         .border_color(rgb(BORDER))
-        .child(icon(Icon::Search, 19., MUTED))
+        .child(icon(Icon::Search, 16., MUTED))
         .child(
-            text_input("Recherche", app.query.clone())
-                .placeholder("Un film, une série, une chaîne")
+            text_input("Search", app.query.clone())
+                .placeholder("Search the entire playlist...")
                 .placeholder_color(fade(MUTED, 0.7))
                 .select_on_focus(true)
                 .apply(bare_field)
-                .text_size(17.)
+                .text_size(16.)
                 .apply(|field| focused(field, cx)),
         )
 }
 
 fn results(app: &App, found: &[Vec<Item>], wanted: &str) -> View {
     if wanted.trim().is_empty() {
-        return empty(Icon::Search, "Que cherchez-vous ?", "Un titre, même incomplet ou sans accents.");
+        return empty(Icon::Search, "Start typing to search", "Part of a title is enough, with or without accents.");
     }
     if found.iter().all(Vec::is_empty) {
-        return empty(Icon::Search, "Aucun résultat", "Essayez avec moins de mots.");
+        return empty(Icon::Search, "No results", "Try another search term or content type.");
     }
     let parts = KINDS.iter().zip(found).filter(|(_, items)| !items.is_empty()).map(|(kind, items)| {
         let more = if items.len() as u64 == LIMIT { "+" } else { "" };
         let title = row()
-            .gap(10.)
+            .gap(8.)
             .items_center()
-            .child(section(if *kind == Kind::Live { "Chaînes" } else { kind_name(*kind) }))
-            .child(muted(format!("{}{more}", items.len()), 13.).pt(6.));
+            .child(text(kind_name(*kind)).text_size(18.).font_weight(600).letter_spacing(-0.45).heading(2))
+            .child(muted(format!("({}{more})", items.len()), 14.));
         let items: Vec<Rc<Item>> = items.iter().cloned().map(Rc::new).collect();
-        column().w_full().gap(16.).items_stretch().child(title).child(match kind {
-            Kind::Live => channels(app, &items),
-            _ => tile_rows(app, *kind, items.into_iter().map(|item| (item, true)).collect::<Vec<_>>()),
-        })
+        let lines = items.chunks(2).map(|pair| {
+            let missing = 2 - pair.len();
+            row()
+                .w_full()
+                .gap(8.)
+                .children(pair.iter().map(|item| result(app, item)).collect::<Vec<_>>())
+                .children((0..missing).map(|_| div().flex_grow(1.).flex_basis(0.)).collect::<Vec<_>>())
+        });
+        let lines = column().w_full().gap(8.).items_stretch().children(lines.collect::<Vec<_>>());
+        column().w_full().gap(12.).items_stretch().child(title).child(lines)
     });
     column().w_full().gap(32.).items_stretch().children(parts.collect::<Vec<_>>())
 }
 
-fn channels(app: &App, items: &[Rc<Item>]) -> View {
-    column().w_full().items_stretch().children(
-        items
-            .iter()
-            .map(|item| channel(app, item, with!([app, item] move || open(&app, &item))).hover(|s| s.bg(rgb(CARD))))
-            .collect::<Vec<_>>(),
-    )
+/// A title found: its image and its name.
+fn result(app: &App, item: &Rc<Item>) -> View {
+    let symbol = kind_icon(item.kind);
+    let (fit, size) = match item.kind {
+        Kind::Live => (ObjectFit::Contain, 48.),
+        _ => (ObjectFit::Cover, 56.),
+    };
+    let thumbnail = row()
+        .size(56., 56.)
+        .shrink_0()
+        .rounded(8.)
+        .overflow_hidden()
+        .items_center()
+        .justify_center()
+        .bg(rgb(RAISED))
+        .child(picture(app, item.image.as_deref(), fit, (size, size), 0., move || {
+            row().items_center().justify_center().child(icon(symbol, 24., FAINT))
+        }));
+    plain(item.name.clone())
+        .flex_grow(1.)
+        .flex_basis(0.)
+        .min_w(0.)
+        .p(12.)
+        .gap(12.)
+        .items_center()
+        .justify_start()
+        .rounded(12.)
+        .bg(rgb(CARD))
+        .border_1()
+        .border_color(fade(BORDER, 0.5))
+        .hover(|s| s.bg(rgb(RAISED)).border_color(fade(PRIMARY, 0.3)).text_color(rgb(PRIMARY)))
+        .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Outside))
+        .child(thumbnail)
+        .child(
+            text(item.name.clone()).text_size(14.).font_weight(500).truncate().flex_grow(1.).flex_basis(0.).min_w(0.),
+        )
+        .on_click(with!([app, item] move || open(&app, &item)))
 }

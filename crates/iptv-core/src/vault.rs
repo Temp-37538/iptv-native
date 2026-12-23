@@ -96,7 +96,7 @@ mod windows_vault {
 
         fn set(&self, name: &str, secret: &[u8]) -> Result<()> {
             if secret.len() > CRED_MAX_CREDENTIAL_BLOB_SIZE as usize {
-                return Err(Error::Vault("adresse trop longue pour le coffre de Windows".into()));
+                return Err(Error::Vault("address too long for the Windows Credential Manager".into()));
             }
             let mut target = self.target(name);
             let mut secret = secret.to_vec();
@@ -118,7 +118,7 @@ mod windows_vault {
             // SAFETY: every pointer is to a local that outlives the call, the
             // strings end in NUL and the blob has the size given.
             if unsafe { CredWriteW(&credential, 0) } == 0 {
-                return Err(Error::Vault(format!("écriture impossible (erreur {})", last_error())));
+                return Err(Error::Vault(format!("unable to write (error {})", last_error())));
             }
             Ok(())
         }

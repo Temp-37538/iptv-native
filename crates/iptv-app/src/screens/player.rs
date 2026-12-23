@@ -1,6 +1,8 @@
 //! The player over the whole window: the picture, and the site's controls.
+use super::sidebar::glide;
 use crate::{
     app::{App, Peek},
+    native::CursorHider,
     playback::{Playing, Stage},
     ui::{rgb, *},
     video, with,
@@ -23,16 +25,16 @@ const SEEK_STEP: f32 = 10.;
 const VOLUME_STEP: f32 = 10.;
 // Over a picture: the same in both themes.
 const WHITE: Shade = Shade::fixed(0xffffff);
-const BLACK: Shade = Shade::fixed(0);
+pub const BLACK: Shade = Shade::fixed(0);
 const FIELD: Shade = Shade::fixed(0x171717);
 const SYMBOL: Shade = Shade::fixed(0xcccccc);
 
 pub fn player(app: &App) -> View {
-    let open = with!([app] move || app.playback.playing.with(Option::is_some));
-    switch_or_none(open, with!([app] move |open, cx| open.then(|| stage(&app, cx))))
+    let open = with!([app] move || app.player_covers());
+    switch_or_none(open.clone(), with!([app] move |open, cx| open.then(|| stage(&app, cx))))
         .w_full()
         .h_full()
-        .pointer_events_when(with!([app] move || app.playback.playing.with(Option::is_some)))
+        .pointer_events_when(open)
 }
 
 /// Whether the controls show: while the mouse moves or is on them, while one
@@ -43,6 +45,8 @@ struct Bars {
     awake: Signal<bool>,
     held: Signal<bool>,
     menus: [Signal<bool>; 2],
+    /// From 0, gone, to 1: the controls come and go in a fade.
+    opacity: Signal<f32>,
     /// Where the position bar is dragged to.
     scrub: Signal<Option<f32>>,
     turn: Rc<Cell<u64>>,
@@ -51,20 +55,17 @@ struct Bars {
 impl Bars {
     fn new(app: &App, cx: &mut Context) -> Self {
         let menus = [cx.state(false), cx.state(false)];
-        Self {
-            app: app.clone(),
-            awake: cx.state(true),
-            held: cx.state(false),
-            menus,
-            scrub: cx.state(None),
-            turn: Rc::default(),
-        }
+        let (awake, held) = (cx.state(true), cx.state(false));
+        let opacity = glide(
+            app,
+            cx,
+            with!([app, awake, held, menus] move || if shown(&app, &awake, &held, &menus) { 1. } else { 0. }),
+        );
+        Self { app: app.clone(), awake, held, menus, opacity, scrub: cx.state(None), turn: Rc::default() }
     }
 
     fn shown(&self) -> bool {
-        let playback = &self.app.playback;
-        let running = playback.stage.get() == Stage::Playing && !playback.paused.get();
-        !running || self.awake.get() || self.held.get() || self.menus.iter().any(Signal::get)
+        shown(&self.app, &self.awake, &self.held, &self.menus)
     }
 
     fn wake(&self) {
@@ -94,20 +95,42 @@ impl Bars {
                 }
                 _ => {}
             }))
-            .reactive_style(move || match shown() && bars.shown() {
-                true => Styles::new().visible(),
-                false => Styles::new().invisible(),
+            .reactive_style(move || match bars.opacity.get() {
+                opacity if shown() && opacity > 0. => Styles::new().visible().opacity(opacity),
+                _ => Styles::new().invisible(),
             })
     }
+}
+
+fn shown(app: &App, awake: &Signal<bool>, held: &Signal<bool>, menus: &[Signal<bool>; 2]) -> bool {
+    let playback = &app.playback;
+    let running = playback.stage.get() == Stage::Playing && !playback.paused.get();
+    !running || awake.get() || held.get() || menus.iter().any(Signal::get)
+}
+
+/// The picture and its controls.
+fn frame(app: &App) -> View {
+    overlay()
+        .relative()
+        .w_full()
+        .overflow_hidden()
+        .child(video::view(app).w_full().h_full())
+        .child(picture_clicks(app))
+        .child(message(app))
+}
+
+/// In a page, which has the title and the way out.
+pub fn in_page(app: &App, cx: &mut Context) -> View {
+    let bars = Bars::new(app, cx);
+    bars.wake();
+    let frame = frame(app).h_full().child(controls(app, &bars));
+    keyboard_and_mouse(app, bars, column().w_full().h_full().child(frame))
 }
 
 fn stage(app: &App, cx: &mut Context) -> View {
     let bars = Bars::new(app, cx);
     bars.wake();
-    let frame = overlay()
-        .relative()
-        .w_full()
-        .overflow_hidden()
+    let frame = frame(app)
         // As the site: 88 % of the height, never taller than 16:9.
         .reactive_style(with!([app] move || {
             let (width, height) = app.viewport.get();
@@ -116,18 +139,23 @@ fn stage(app: &App, cx: &mut Context) -> View {
                 false => (height * 0.88).min(width * 0.5625),
             })
         }))
-        .child(video::view(app).w_full().h_full())
-        .child(picture_clicks(app))
-        .child(message(app))
         .child(title_bar(app, &bars))
         .child(controls(app, &bars));
-    let keys = with!([app] move |event: &mut EventContext| shortcuts(&app, event));
-    let app = app.clone();
-    column()
+    let view = column()
         .w_full()
         .h_full()
         .justify_center()
-        .bg(rgb(BLACK))
+        .child(div().w_full().flex_grow(1.).flex_basis(0.).window_drag())
+        .child(frame.shrink_0())
+        .child(div().w_full().flex_grow(1.).flex_basis(0.));
+    keyboard_and_mouse(app, bars, view)
+}
+
+/// `view` with the player's shortcuts, waking the controls as the mouse moves.
+fn keyboard_and_mouse(app: &App, bars: Bars, view: View) -> View {
+    let keys = with!([app] move |event: &mut EventContext| shortcuts(&app, event));
+    let app = app.clone();
+    view.bg(rgb(BLACK))
         .text_color(rgb(WHITE))
         .focusable(true)
         .focus(|s| s.stroke(0., rgba(0), StrokeAlign::Inside))
@@ -138,9 +166,6 @@ fn stage(app: &App, cx: &mut Context) -> View {
                 bars.wake();
             }
         }))
-        .child(div().w_full().flex_grow(1.).flex_basis(0.).window_drag())
-        .child(frame.shrink_0())
-        .child(div().w_full().flex_grow(1.).flex_basis(0.))
         .on_mount(move |player| {
             // The keyboard comes back here as the control that had it hides.
             let node = player.clone();
@@ -148,14 +173,17 @@ fn stage(app: &App, cx: &mut Context) -> View {
                 let node = node.clone();
                 app.tasks.spawn(async move {
                     zgx::timer::sleep(Duration::from_millis(30)).await;
-                    node.focus();
+                    node.focus_with(false);
                 });
             });
             player.retain(app.runtime.effect(with!([app, take_keyboard] move || {
                 app.playback.stage.with(|_| take_keyboard());
             })));
+            let cursor = CursorHider::default();
             player.retain(app.runtime.effect(move || {
-                if !bars.shown() {
+                let shown = bars.shown();
+                cursor.hide(!shown);
+                if !shown {
                     take_keyboard();
                 }
             }));
@@ -219,7 +247,7 @@ fn shortcuts(app: &App, event: &mut EventContext) {
         Action::ToggleMute => playback.toggle_mute(),
         Action::ToggleFullscreen => playback.set_fullscreen(!playback.fullscreen.get_untracked()),
         Action::Leave if playback.fullscreen.get_untracked() => playback.set_fullscreen(false),
-        Action::Leave => app.close_player(),
+        Action::Leave => app.leave_player(),
     }
     event.prevent_default();
     event.stop_propagation();
@@ -266,15 +294,15 @@ fn message(app: &App) -> View {
     let note = |label: &str| {
         row().px(12.).py(6.).rounded(6.).bg(fade(BLACK, 0.6)).child(text(label.to_owned()).text_size(14.))
     };
-    let close = with!([app] move || with!([app] move || app.close_player()));
+    let close = with!([app] move || with!([app] move || app.leave_player()));
     let again = with!([app] move || with!([app] move || app.play_again()));
     switch_or_none(
         with!([app] move || app.playback.stage.get()),
         with!([app] move |stage, _| match stage {
             Stage::Playing => None,
-            Stage::Loading => Some(full().pointer_events(false).bg(rgb(BLACK)).child(note("Chargement"))),
+            Stage::Loading => Some(full().pointer_events(false).bg(rgb(BLACK)).child(note("Loading"))),
             Stage::Retrying => {
-                Some(full().pointer_events(false).child(note("La chaîne a coupé, nouvel essai")))
+                Some(full().pointer_events(false).child(note("The channel dropped, trying again")))
             }
             Stage::Failed(error) => Some(
                 full()
@@ -282,7 +310,7 @@ fn message(app: &App) -> View {
                     .gap(12.)
                     .p(24.)
                     .child(icon(Icon::Alert, 24., WHITE))
-                    .child(text("Ce flux ne peut pas être lu.").text_size(14.))
+                    .child(text("This stream can't be played.").text_size(14.))
                     .child(
                         text(error)
                             .text_size(14.)
@@ -294,20 +322,20 @@ fn message(app: &App) -> View {
                     .child(
                         row()
                             .gap(8.)
-                            .child(labelled("Réessayer").on_click(again()))
-                            .child(labelled("Fermer").on_click(close())),
+                            .child(labelled("Try again").on_click(again()))
+                            .child(labelled("Close").on_click(close())),
                     ),
             ),
             Stage::Ended => {
                 let live = app.playback.playing.with_untracked(|p| p.as_ref().is_some_and(Playing::live));
                 let (over, restart) =
-                    if live { ("La diffusion est terminée.", "Reconnecter") } else { ("Terminé.", "Revoir") };
+                    if live { ("The stream has ended.", "Reconnect") } else { ("Ended.", "Watch again") };
                 Some(
                     full().bg(rgb(BLACK)).gap(12.).child(text(over).text_size(14.)).child(
                         row()
                             .gap(8.)
                             .child(labelled(restart).on_click(again()))
-                            .child(labelled("Fermer").on_click(close())),
+                            .child(labelled("Close").on_click(close())),
                     ),
                 )
             }
@@ -370,7 +398,7 @@ fn title_bar(app: &App, bars: &Bars) -> View {
         .bg_gradient(DOWN, shade(0.8, 0.))
         .child(text_signal(name).text_size(14.).font_weight(500).truncate().flex_grow(1.).flex_basis(0.).min_w(0.))
         .child(episodes(app))
-        .child(round(Icon::X, "Fermer").w(32.).on_click(with!([app] move || app.close_player())).tooltip("Fermer"));
+        .child(round(Icon::X, "Close").w(32.).on_click(with!([app] move || app.leave_player())).tooltip("Close"));
     bars.strip(bar, || true)
 }
 
@@ -396,11 +424,11 @@ fn episodes(app: &App) -> View {
             .tooltip(label)
     };
     let (previous, next) = (
-        step(Icon::ChevronLeft, "Épisode précédent", |around| &around.previous),
-        step(Icon::ChevronRight, "Épisode suivant", |around| &around.next),
+        step(Icon::ChevronLeft, "Previous episode", |around| &around.previous),
+        step(Icon::ChevronRight, "Next episode", |around| &around.next),
     );
     let auto = with!([app] move || app.settings.with(|settings| settings.auto_next));
-    let follow = plain("Enchaîner les épisodes")
+    let follow = plain("Auto next")
         .h(32.)
         .px(4.)
         .gap(8.)
@@ -416,7 +444,7 @@ fn episodes(app: &App) -> View {
                 .bg(if on { rgb(WHITE) } else { rgba(0) })
                 .when(on, |view| view.child(icon(Icon::Check, 11., BLACK)))
         }))
-        .child(text("Enchaîner").text_size(12.).text_color(fade(WHITE, 0.8)))
+        .child(text("Auto next").text_size(12.).text_color(fade(WHITE, 0.8)))
         .on_click(with!([app] move || app.change_settings(|settings| settings.auto_next = !settings.auto_next, false)));
     row().gap(8.).items_center().child(previous).child(next).child(follow).reactive_style(move || match is_episode() {
         true => Styles::new().flex(),
@@ -460,8 +488,8 @@ fn controls(app: &App, bars: &Bars) -> View {
     let is_live = with!([app] move || app.playback.playing.with(|p| p.as_ref().is_some_and(Playing::live)));
     let play = switch(
         with!([app] move || match app.playback.stage.get() {
-            Stage::Ended | Stage::Failed(_) => (Icon::Replay, "Revoir"),
-            _ if app.playback.paused.get() => (Icon::Play, "Lire"),
+            Stage::Ended | Stage::Failed(_) => (Icon::Replay, "Watch again"),
+            _ if app.playback.paused.get() => (Icon::Play, "Play"),
             _ => (Icon::Pause, "Pause"),
         }),
         with!([app] move |(symbol, label), _| {
@@ -485,7 +513,7 @@ fn controls(app: &App, bars: &Bars) -> View {
             false => Styles::new().flex(),
         }))
     };
-    let live = text("Direct").px(4.).text_size(14.).font_weight(500).text_color(fade(WHITE, 0.8));
+    let live = text("Live").px(4.).text_size(14.).font_weight(500).text_color(fade(WHITE, 0.8));
     let live = live.reactive_style(with!([is_live] move || match is_live() {
         true => Styles::new().flex(),
         false => Styles::new().hidden(),
@@ -494,7 +522,7 @@ fn controls(app: &App, bars: &Bars) -> View {
         with!([app] move || app.playback.fullscreen.get()),
         with!([app] move |on, _| {
             let (symbol, label) =
-                if on { (Icon::Minimize, "Quitter le plein écran") } else { (Icon::Maximize, "Plein écran") };
+                if on { (Icon::Minimize, "Exit full screen") } else { (Icon::Maximize, "Full screen") };
             round(symbol, label).on_click(with!([app] move || app.playback.set_fullscreen(!on))).tooltip(label)
         }),
     );
@@ -585,7 +613,7 @@ fn volume(app: &App) -> View {
             with!([app] move || app.playback.muted.get()),
             with!([app] move |muted, _| {
                 let (symbol, label) =
-                    if muted { (Icon::VolumeOff, "Remettre le son") } else { (Icon::Volume, "Couper le son") };
+                    if muted { (Icon::VolumeOff, "Unmute") } else { (Icon::Volume, "Mute") };
                 plain(label)
                     .size(24., 32.)
                     .items_center()
@@ -607,10 +635,10 @@ fn audio_menu(app: &App, open: Signal<bool>) -> View {
     });
     let choose = with!([app] move |id: Option<i64>| {
         if let Some(id) = id {
-            app.playback.select_audio(id);
+            app.select_audio(id);
         }
     });
-    track_menu("Langue", Icon::Audio, open, choices, choose)
+    track_menu("Audio", Icon::Audio, open, choices, choose)
 }
 
 fn subtitle_menu(app: &App, open: Signal<bool>) -> View {
@@ -619,12 +647,12 @@ fn subtitle_menu(app: &App, open: Signal<bool>) -> View {
             if tracks.is_empty() {
                 return Vec::new();
             }
-            let off = (None, "Désactivés".to_owned(), tracks.iter().all(|track| !track.selected));
+            let off = (None, "Off".to_owned(), tracks.iter().all(|track| !track.selected));
             let tracks = tracks.iter().map(|track| (Some(track.id), track_label(track), track.selected));
             std::iter::once(off).chain(tracks).collect()
         })
     });
-    track_menu("Sous-titres", Icon::Captions, open, choices, with!([app] move |id| app.select_subtitle(id)))
+    track_menu("Subtitles", Icon::Captions, open, choices, with!([app] move |id| app.select_subtitle(id)))
 }
 
 /// A track, its label, and whether it is the one.
@@ -690,27 +718,27 @@ fn track_label(track: &Track) -> String {
         (Some(language), Some(title)) => format!("{language}, {title}"),
         (Some(language), None) => language,
         (None, Some(title)) => title.to_owned(),
-        (None, None) => format!("Piste {}", track.id),
+        (None, None) => format!("Track {}", track.id),
     }
 }
 
 fn language_name(code: &str) -> String {
     let code = language(code);
     let name = match code.as_str() {
-        "fra" => "Français",
-        "eng" => "Anglais",
-        "ara" => "Arabe",
-        "spa" => "Espagnol",
-        "deu" => "Allemand",
-        "ita" => "Italien",
-        "por" => "Portugais",
-        "nld" => "Néerlandais",
-        "tur" => "Turc",
-        "rus" => "Russe",
-        "pol" => "Polonais",
-        "jpn" => "Japonais",
-        "kor" => "Coréen",
-        "zho" => "Chinois",
+        "fra" => "French",
+        "eng" => "English",
+        "ara" => "Arabic",
+        "spa" => "Spanish",
+        "deu" => "German",
+        "ita" => "Italian",
+        "por" => "Portuguese",
+        "nld" => "Dutch",
+        "tur" => "Turkish",
+        "rus" => "Russian",
+        "pol" => "Polish",
+        "jpn" => "Japanese",
+        "kor" => "Korean",
+        "zho" => "Chinese",
         "und" => "",
         other => return other.to_uppercase(),
     };
@@ -750,9 +778,9 @@ mod tests {
             width: None,
             height: None,
         };
-        assert_eq!(track_label(&track(Some("fre"), None)), "Français");
-        assert_eq!(track_label(&track(Some("en"), Some("SDH"))), "Anglais, SDH");
-        assert_eq!(track_label(&track(Some("und"), Some(" "))), "Piste 3");
+        assert_eq!(track_label(&track(Some("fre"), None)), "French");
+        assert_eq!(track_label(&track(Some("en"), Some("SDH"))), "English, SDH");
+        assert_eq!(track_label(&track(Some("und"), Some(" "))), "Track 3");
         assert_eq!(track_label(&track(Some("swe"), None)), "SWE");
     }
 }

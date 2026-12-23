@@ -1,17 +1,18 @@
 //! A part of the catalogue: the page of its categories, and the page of one
 //! category with its titles.
 use super::{
-    cards::{grid, kind_icon, kind_name, tile_rows},
+    cards::{grid, kind_icon, kind_name, tile_rows, waiting_grid},
     parts::*,
 };
 use crate::{
     app::{App, Load, Peek, Route, Shelf},
+    motion::{Ease, QUICK, watch_pointer, while_on},
     ui::{rgb, *},
     with,
 };
 use iptv_core::{Category, Item, Kind, Sort};
 use std::{rc::Rc, time::Duration};
-use zgx::{compose::prelude::*, reactive::Signal};
+use zgx::{compose::prelude::*, reactive::Signal, theme::mix};
 use zgx_components::{SelectOption, select};
 
 const LINE: f32 = 44.;
@@ -64,14 +65,14 @@ pub fn screen(app: &App, kind: Kind, cx: &mut Context) -> View {
     let about = with!([app, matching] move || {
         let id = app.source.get();
         let name = app.sources.with(|all| all.iter().find(|s| Some(s.id) == id).map(|s| s.name.clone()));
-        let count = counted(matching.get(), "catégorie", "catégories");
+        let count = counted(matching.get(), "category", "categories");
         name.map_or(count.clone(), |name| format!("{name} · {count}"))
     });
     let search = shelf.filter.clone();
     let tools = switch(
         with!([app] move || app.viewport.get().0 >= 1280.),
         with!([app] move |wide, _| {
-            let field = page_search("Chercher une catégorie", search.clone(), 32.);
+            let field = page_search("Search a category", search.clone(), 32.);
             match wide {
                 true => row().gap(20.).items_center().child(adult_lock(&app)).child(field.w(280.)),
                 false => column().w_full().max_w(448.).gap(12.).items_stretch().child(field).child(adult_lock(&app)),
@@ -89,10 +90,10 @@ pub fn screen(app: &App, kind: Kind, cx: &mut Context) -> View {
         }),
         with!([app, shelf, lines, hidden_open] move |(none, failed, no_line, wanted), _| match (none, failed) {
             (None, None) => waiting(),
-            (None, Some(error)) => empty(Icon::Alert, "Ça n'a pas marché", &error),
+            (None, Some(error)) => empty(Icon::Alert, "Something went wrong", &error),
             (Some(true), _) => nothing(&app, kind),
             (Some(false), _) if no_line => {
-                empty(kind_icon(kind), "Aucune catégorie", &format!("Aucun nom ne contient « {wanted} »."))
+                empty(kind_icon(kind), "No matching categories", &format!("No category name contains \"{wanted}\"."))
             }
             (Some(false), _) => {
                 index(&app, kind, lines.clone(), shelf.categories_offset.clone(), hidden_open.clone())
@@ -102,13 +103,13 @@ pub fn screen(app: &App, kind: Kind, cx: &mut Context) -> View {
     column()
         .w_full()
         .h_full()
-        .px(40.)
         .pt(24.)
         .gap(16.)
         .items_stretch()
         .child(
             div()
                 .w_full()
+                .px(40.)
                 .gap(16.)
                 .reactive_style(header)
                 .child(page_header(kind_name(kind), text_signal(about)).flex_grow(1.).flex_basis(0.).min_w(0.))
@@ -182,13 +183,16 @@ fn index(app: &App, kind: Kind, lines: Signal<Vec<Line>>, offset: Signal<f32>, o
         6,
         with!([lines] move || lines.with(Vec::len)),
         move |at| lines.with(|lines| lines[at].clone()),
-        move |_, line, _| match line {
-            Line::Shown(categories) => shown_line(&app, kind, categories),
-            Line::HiddenTitle(count) => hidden_title(count, &open),
-            Line::Hidden(category) => hidden_line(&app, kind, category),
+        move |_, line, _| {
+            match line {
+                Line::Shown(categories) => shown_line(&app, kind, categories),
+                Line::HiddenTitle(count) => hidden_title(count, &open),
+                Line::Hidden(category) => hidden_line(&app, kind, category),
+            }
+            .px(40.)
         },
     )
-    .scrollbar_style(thin_bar())
+    .scrollbar_style(edge_bar())
     .w_full()
     .flex_grow(1.)
     .flex_basis(0.)
@@ -231,20 +235,18 @@ fn cell(app: &App, kind: Kind, category: Named) -> View {
     let app = app.clone();
     component(move |cx| {
         let over = cx.state(false);
+        let lit = while_on(cx, QUICK, Ease::Out, &over);
         let Named { id, name, pinned, count } = category;
         let pin = with!([app, id] move || change(&app, kind, &id, Change::Pin(!pinned)));
         let hide = with!([app, id, name] move || {
             change(&app, kind, &id, Change::Hide(true));
-            app.tell(format!("{name} est masquée. Elle reste en bas de la page."));
+            app.tell(format!("{name} hidden. It stays at the bottom of the page."));
         });
         let end = switch(with!([over] move || over.get()), move |over, _| match over {
             true => row()
                 .gap(2.)
-                .child(
-                    ghost_icon(Icon::Pin, 28., if pinned { "Détacher" } else { "Épingler en haut" })
-                        .on_click(pin.clone()),
-                )
-                .child(ghost_icon(Icon::EyeOff, 28., "Masquer").on_click(hide.clone())),
+                .child(ghost_icon(Icon::Pin, 28., if pinned { "Unpin" } else { "Pin" }).on_click(pin.clone()))
+                .child(ghost_icon(Icon::EyeOff, 28., "Hide").on_click(hide.clone())),
             false => muted(thousands(count), 12.),
         });
         let open = with!([app, name] move || {
@@ -262,7 +264,7 @@ fn cell(app: &App, kind: Kind, category: Named) -> View {
             .cursor(Cursor::Pointer)
             .role(zgx::semantics::Role::Button)
             .accessible_label(name.clone())
-            .hover(|s| s.text_color(rgb(PRIMARY)))
+            .reactive_style(move || Styles::new().text_color(mix(rgb(TEXT), rgb(PRIMARY), lit.get())))
             .when(pinned, |view| view.child(icon_filled(Icon::Pin, 12., MUTED)))
             .child(text(name).text_size(15.).truncate().flex_grow(1.).flex_basis(0.).min_w(0.))
             .child(end.shrink_0())
@@ -272,7 +274,7 @@ fn cell(app: &App, kind: Kind, category: Named) -> View {
 }
 
 fn hidden_title(count: usize, open: &Signal<bool>) -> View {
-    let label = format!("Masquées ({count})");
+    let label = format!("Hidden ({count})");
     plain(label.clone())
         .w_full()
         .h(LINE)
@@ -293,31 +295,18 @@ fn hidden_line(app: &App, kind: Kind, category: Named) -> View {
         .gap(12.)
         .items_center()
         .child(muted(category.name, 14.).truncate().flex_grow(1.).flex_basis(0.).min_w(0.))
-        .child(ghost("Afficher").on_click(show))
+        .child(ghost("Show").on_click(show))
 }
 
 fn adult_lock(app: &App) -> View {
-    const LABEL: &str = "Verrouiller les catégories adultes";
+    const LABEL: &str = "Lock adult categories";
     let on = with!([app] move || app.settings.with(|settings| settings.adult_lock));
     plain(LABEL)
         .role(zgx::semantics::Role::Switch)
         .gap(8.)
         .items_center()
         .justify_start()
-        .child(
-            row()
-                .w(24.)
-                .h(14.)
-                .p(1.)
-                .rounded(7.)
-                .shrink_0()
-                .items_center()
-                .reactive_style(move || match on() {
-                    true => Styles::new().bg(rgb(PRIMARY)).justify_end(),
-                    false => Styles::new().bg(rgb(RAISED_MORE)).justify_start(),
-                })
-                .child(div().size(12., 12.).rounded(6.).bg(rgb(KNOB))),
-        )
+        .child(switch_mark(on, 24., 12., 1., RAISED_MORE))
         .child(muted(LABEL, 14.))
         .on_click(with!([app] move || {
             app.change_settings(|settings| settings.adult_lock = !settings.adult_lock, true);
@@ -326,9 +315,9 @@ fn adult_lock(app: &App) -> View {
 
 fn nothing(app: &App, kind: Kind) -> View {
     if app.syncing.with_untracked(Option::is_some) {
-        return empty(kind_icon(kind), "Le catalogue arrive", "Il se télécharge, cela prend quelques secondes.");
+        return empty(kind_icon(kind), "The catalog is on its way", "It is downloading, this takes a few seconds.");
     }
-    empty(kind_icon(kind), "Rien ici", "Cette partie du catalogue est vide chez votre fournisseur.")
+    empty(kind_icon(kind), "Nothing here", "Your provider has nothing in this part of the catalog.")
 }
 
 /// The titles of one category.
@@ -350,7 +339,7 @@ pub fn category(app: &App, kind: Kind, id: String, name: String, cx: &mut Contex
     );
     let about = move || match count.get() {
         Load::Ready(count) if count.is_some() => {
-            let (one, many) = if kind == Kind::Live { ("chaîne", "chaînes") } else { ("titre", "titres") };
+            let (one, many) = if kind == Kind::Live { ("channel", "channels") } else { ("title", "titles") };
             format!("{} · {}", kind_name(kind), counted(count.unwrap_or_default(), one, many))
         }
         _ => kind_name(kind).to_owned(),
@@ -378,21 +367,21 @@ pub fn category(app: &App, kind: Kind, id: String, name: String, cx: &mut Contex
         }),
     );
     let placeholder = match kind {
-        Kind::Live => "Chercher une chaîne dans cette catégorie",
-        Kind::Movie => "Chercher un film dans cette catégorie",
-        Kind::Series => "Chercher une série dans cette catégorie",
+        Kind::Live => "Search channels in this category",
+        Kind::Movie => "Search movies in this category",
+        Kind::Series => "Search series in this category",
     };
     column()
         .w_full()
         .h_full()
-        .px(40.)
         .pt(24.)
         .gap(24.)
         .items_stretch()
-        .child(page_header(name, text_signal(about)))
+        .child(page_header(name, text_signal(about)).px(40.))
         .child(
             row()
                 .w_full()
+                .px(40.)
                 .gap(16.)
                 .items_center()
                 .justify_between()
@@ -430,21 +419,21 @@ fn matches(app: &App, kind: Kind, found: Signal<Load<Vec<Item>>>, cx: &mut Conte
         found,
         with!([app] move |found: Rc<Vec<Item>>, _| {
             if found.is_empty() {
-                return empty(Icon::Search, "Aucun résultat", "Essayez un autre mot dans cette catégorie.");
+                return empty(Icon::Search, "No results", "Try another term in this category.");
             }
             tile_rows(&app, kind, found.iter().cloned().map(|item| (Rc::new(item), true)).collect())
         }),
     );
-    scroll(cx.state(0.)).scrollbar_style(thin_bar()).w_full().flex_grow(1.).flex_basis(0.).child(results)
+    scroll(cx.state(0.)).scrollbar_style(edge_bar()).w_full().flex_grow(1.).flex_basis(0.).child(results.px(40.))
 }
 
 fn titles(app: &App, shelf: &Shelf) -> View {
     switch(
         with!([shelf] move || (shelf.loaded.get(), shelf.error.get(), shelf.items.with(Vec::is_empty))),
         with!([app, shelf] move |(loaded, error, none), _| match (loaded, error, none) {
-            (false, ..) => waiting(),
-            (true, Some(error), true) => empty(Icon::Alert, "Ça n'a pas marché", &error),
-            (true, None, true) => empty(kind_icon(shelf.kind), "Rien dans cette catégorie", "Essayez une autre catégorie."),
+            (false, ..) => waiting_grid(&app, shelf.kind),
+            (true, Some(error), true) => empty(Icon::Alert, "Something went wrong", &error),
+            (true, None, true) => empty(kind_icon(shelf.kind), "Nothing in this category", "Try another category."),
             _ => {
                 let more = with!([app, shelf] move || app.more(&shelf));
                 grid(&app, shelf.kind, shelf.items.clone(), shelf.offset.clone(), more)
@@ -472,13 +461,12 @@ fn sorting(app: &App, shelf: &Shelf, cx: &mut Context) -> View {
         }
     }));
     cx.retain(effect);
-    let mut options =
-        vec![SelectOption::new("provider", "Ordre du fournisseur"), SelectOption::new("name", "De A à Z")];
+    let mut options = vec![SelectOption::new("provider", "Provider order"), SelectOption::new("name", "A to Z")];
     if shelf.kind != Kind::Live {
-        options.push(SelectOption::new("recent", "Ajouts récents"));
-        options.push(SelectOption::new("rating", "Mieux notés"));
+        options.push(SelectOption::new("recent", "Recently added"));
+        options.push(SelectOption::new("rating", "Top rated"));
     }
-    select("Trier", sort, options, "Trier").w(196.).rounded(6.).shrink_0()
+    select("Sort", sort, options, "Sort").w(196.).rounded(6.).shrink_0()
 }
 
 #[cfg(test)]

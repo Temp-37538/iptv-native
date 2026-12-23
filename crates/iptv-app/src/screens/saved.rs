@@ -4,29 +4,43 @@ use super::{
     parts::*,
 };
 use crate::{
-    app::{App, Load, key},
+    app::{App, Load, Route, key},
     clock,
     media::picture,
     ui::{rgb, *},
     with,
 };
-use iptv_core::{Item, Kind, Listed};
+use iptv_core::{Engine, Item, Kind, Listed};
 use std::{rc::Rc, time::Duration};
 use zgx::compose::prelude::*;
 use zgx_components::{Toast, Toaster};
 
 /// Which of the two lists is shown.
 #[derive(Clone, Copy, PartialEq)]
-enum List {
+pub enum List {
     Favorites,
     WatchLater,
 }
 
 impl List {
-    fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
-            List::Favorites => "Favoris",
-            List::WatchLater => "À regarder plus tard",
+            List::Favorites => "Favorites",
+            List::WatchLater => "Watch Later",
+        }
+    }
+
+    pub fn route(self) -> Route {
+        match self {
+            List::Favorites => Route::Favorites,
+            List::WatchLater => Route::WatchLater,
+        }
+    }
+
+    pub fn read(self, engine: &Engine) -> Result<Vec<Listed>, iptv_core::Error> {
+        match self {
+            List::Favorites => engine.favorites(),
+            List::WatchLater => engine.watch_later(),
         }
     }
 
@@ -44,35 +58,49 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
         cx,
         with!([app] move || {
             app.version.get();
-            move |engine: &iptv_core::Engine| match list {
-                List::Favorites => engine.favorites(),
-                List::WatchLater => engine.watch_later(),
-            }
+            move |engine: &Engine| list.read(engine)
         }),
     );
     let about = with!([answer] move || match answer.get() {
-        Load::Ready(entries) => counted(entries.len() as u64, "élément", "éléments"),
+        Load::Ready(entries) => counted(entries.len() as u64, "item", "items"),
         _ => String::new(),
     });
+    let nothing = switch_or_none(
+        with!([answer] move || matches!(answer.get(), Load::Ready(entries) if entries.is_empty())),
+        move |none, _| none.then(|| nothing(list)),
+    );
     let lines = loaded(
         answer,
         with!([app] move |entries: Rc<Vec<Listed>>, _| {
             if entries.is_empty() {
-                return match list {
-                    List::Favorites => {
-                        empty(Icon::Heart, "Aucun favori", "Le cœur d'un film, d'une série ou d'une chaîne l'ajoute ici.")
-                    }
-                    List::WatchLater => {
-                        empty(Icon::Bookmark, "Rien de prévu", "Le marque-page d'un film ou d'une série l'ajoute ici.")
-                    }
-                };
+                return row();
             }
             let lines = entries.iter().flat_map(|entry| [line(&app, list, entry), divider()]);
             column().w_full().items_stretch().child(divider()).children(lines.collect::<Vec<_>>())
         }),
     );
     let content = column().gap(24.).items_stretch().child(page_header(list.title(), text_signal(about))).child(lines);
-    narrow_page(cx.state(0.), content)
+    div()
+        .relative()
+        .flex_col()
+        .w_full()
+        .h_full()
+        .items_stretch()
+        .child(nothing.absolute().left(0.).top(0.).w_full().h_full())
+        .child(narrow_page(cx.state(0.), content))
+}
+
+/// Said in the middle of the whole page, its title aside.
+fn nothing(list: List) -> View {
+    let message = match list {
+        List::Favorites => empty(Icon::Heart, "No favorites yet", "Add favorites from channel, movie or series pages"),
+        List::WatchLater => empty(
+            Icon::Clock,
+            "No items in Watch Later",
+            "Add items to watch later from channel, movie or series pages",
+        ),
+    };
+    column().w_full().h_full().justify_center().child(message)
 }
 
 /// A poster for a film or a series, a square logo for a channel.
@@ -96,28 +124,28 @@ fn thumbnail(app: &App, item: &Item) -> View {
         .child(picture(app, item.image.as_deref(), fit, size, 0., missing))
 }
 
-fn line(app: &App, list: List, entry: &Listed) -> View {
+pub fn line(app: &App, list: List, entry: &Listed) -> View {
     let item = Rc::new(entry.item.clone());
     let available = entry.available;
     let kind = match item.kind {
-        Kind::Live => "Chaîne",
-        Kind::Movie => "Film",
-        Kind::Series => "Série",
+        Kind::Live => "Channel",
+        Kind::Movie => "Movie",
+        Kind::Series => "Series",
     };
-    let added = clock::date(entry.saved_at).map(|day| format!("Ajouté le {day}"));
+    let added = clock::date(entry.saved_at).map(|day| format!("Added {day}"));
     // Only worth saying when there are several.
     let source = app.sources.with_untracked(|all| {
         let source = all.iter().find(|source| source.id == item.source_id);
         source.filter(|_| all.len() > 1).map(|source| source.name.clone())
     });
-    let gone = (!available).then(|| "Retiré par le fournisseur".to_owned());
+    let gone = (!available).then(|| "Removed by the provider".to_owned());
     let about = [Some(kind.to_owned()), added, source, gone].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let remove = with!([app, item] move || {
         list.toggle(&app, &item);
         let undo = with!([app, item] move || list.toggle(&app, &item));
-        let toast = Toast::new(format!("{} retiré de la liste", item.name))
+        let toast = Toast::new(format!("Removed {} from the list", item.name))
             .duration(Duration::from_secs(6))
-            .action("Annuler", undo);
+            .action("Cancel", undo);
         Toaster::of(&app.runtime).show(toast);
     });
     row()
@@ -152,5 +180,5 @@ fn line(app: &App, list: List, entry: &Listed) -> View {
                         .child(muted(about, 12.).truncate()),
                 ),
         )
-        .child(ghost_icon(Icon::Trash, 32., "Retirer").on_click(remove))
+        .child(ghost_icon(Icon::Trash, 32., "Remove").on_click(remove))
 }

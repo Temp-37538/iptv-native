@@ -1,7 +1,7 @@
 //! The sources, playback, the adult lock and the hidden categories.
-use super::{cards::kind_name, home::subscription};
+use super::{cards::kind_name, home::subscription, parts::*};
 use crate::{
-    app::{App, Form, Peek},
+    app::{App, Peek, Route},
     clock,
     ui::{rgb, *},
     with,
@@ -17,20 +17,17 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
     )
     .flex_col()
     .w_full()
-    .gap(12.)
     .items_stretch();
-    let add = primary(Some(Icon::Plus), "Ajouter une source").on_click(with!([app] move || {
-        app.form.set(Some(Form::Add));
-    }));
+    let add = primary(Some(Icon::Plus), "Add playlist").on_click(with!([app] move || app.go(Route::AddSource(None))));
     let content = column()
         .max_w(820.)
         .gap(40.)
         .items_stretch()
-        .child(serif("Réglages", 40.).heading(1))
-        .child(part("Apparence", appearance(app)))
-        .child(part("Sources", column().w_full().gap(16.).items_stretch().child(sources).child(row().child(add))))
-        .child(part("Lecture", playback(app, cx)))
-        .child(part("Contenu", hidden(app, cx)));
+        .child(page_title("Settings"))
+        .child(part("Appearance", appearance(app)))
+        .child(part("Playlists", column().w_full().gap(16.).items_stretch().child(sources).child(row().child(add))))
+        .child(part("Playback", playback(app, cx)))
+        .child(part("Content", hidden(app, cx)));
     page(cx.state(0.), content)
 }
 
@@ -44,50 +41,42 @@ impl std::hash::Hash for ById {
 }
 
 fn part(title: &str, content: View) -> View {
-    column().w_full().gap(16.).items_stretch().child(section(title)).child(content)
+    column().w_full().gap(16.).items_stretch().child(section_title(title)).child(content)
 }
 
 fn block() -> View {
-    column().w_full().p(20.).gap(16.).items_stretch().rounded(16.).bg(rgb(CARD)).border_1().border_color(rgb(BORDER))
+    column().w_full().gap(20.).items_stretch()
 }
 
 fn source_card(app: &App, source: Source, cx: &mut Context) -> View {
     let id = source.id;
     let account = app.watch(cx, move || move |engine: &iptv_core::Engine| engine.account(id));
-    let kind = if source.source_type == SourceType::Xtream { "Compte Xtream" } else { "Playlist M3U" };
+    let kind = if source.source_type == SourceType::Xtream { "Xtream account" } else { "M3U playlist" };
     let synced = match source.synced_at.and_then(clock::date) {
-        Some(day) => format!("catalogue du {day} à {}", clock::hour(source.synced_at.unwrap_or_default())),
-        None => "catalogue pas encore téléchargé".into(),
+        Some(day) => format!("catalog from {day} at {}", clock::hour(source.synced_at.unwrap_or_default())),
+        None => "catalog not downloaded yet".into(),
     };
     let status = text_signal(move || match account.get() {
         crate::app::Load::Ready(account) => match account.as_ref() {
             Some(account) => {
                 let limit = account.max_connections.map(|most| match most {
-                    1 => " · 1 écran à la fois".to_owned(),
-                    _ => format!(" · {most} écrans à la fois"),
+                    1 => " · 1 screen at a time".to_owned(),
+                    _ => format!(" · {most} screens at a time"),
                 });
                 format!("{}{}", subscription(account), limit.unwrap_or_default())
             }
             None => String::new(),
         },
-        crate::app::Load::Wait => "Vérification du compte".into(),
+        crate::app::Load::Wait => "Checking the account".into(),
         crate::app::Load::Failed(error) => error,
     });
-    // Asked twice: the favourites and the progress go too.
-    let sure = cx.state(false);
-    let remove = switch(
-        with!([sure] move || sure.get()),
-        with!([app, sure] move |asked, _| match asked {
-            false => icon_button(Icon::Trash, "Supprimer").on_click(with!([sure] move || { sure.set(true); })),
-            true => row()
-                .gap(8.)
-                .child(secondary(None, "Garder").h(34.).on_click(with!([sure] move || { sure.set(false); })))
-                .child(danger("Supprimer, favoris compris").h(34.).on_click(with!([app] move || app.remove_source(id)))),
-        }),
-    );
-    block().p(18.).child(
+    let remove = icon_button(Icon::Trash, "Delete").on_click(with!([app, source] move || {
+        app.deleting.set(Some(source.clone()));
+    }));
+    column().w_full().items_stretch().child(divider()).child(
         row()
             .w_full()
+            .py(16.)
             .gap(14.)
             .items_center()
             .child(
@@ -106,12 +95,9 @@ fn source_card(app: &App, source: Source, cx: &mut Context) -> View {
                     .gap(2.)
                     .items_center()
                     .shrink_0()
-                    .child(
-                        icon_button(Icon::Refresh, "Mettre à jour le catalogue")
-                            .on_click(with!([app] move || app.sync(id))),
-                    )
-                    .child(icon_button(Icon::Pencil, "Modifier").on_click(with!([app, source] move || {
-                        app.form.set(Some(Form::Change(source.clone())));
+                    .child(icon_button(Icon::Refresh, "Refresh catalog").on_click(with!([app] move || app.sync(id))))
+                    .child(icon_button(Icon::Pencil, "Edit").on_click(with!([app, source] move || {
+                        app.editing.set(Some(source.clone()));
                     })))
                     .child(remove),
             ),
@@ -136,17 +122,9 @@ fn toggle(title: &str, about: &str, on: Signal<bool>) -> View {
         .child(
             plain(title.to_owned())
                 .role(zgx::semantics::Role::Switch)
-                .w(44.)
-                .h(26.)
-                .p(3.)
                 .rounded(13.)
                 .shrink_0()
-                .items_center()
-                .reactive_style(move || match state.get() {
-                    true => Styles::new().bg(rgb(PRIMARY)).justify_end(),
-                    false => Styles::new().bg(rgb(SWITCH_OFF)).justify_start(),
-                })
-                .child(div().size(20., 20.).rounded(10.).bg(rgb(KNOB)))
+                .child(switch_mark(move || state.get(), 44., 20., 3., SWITCH_OFF))
                 .on_click(with!([on] move || { on.update(|on| *on = !*on); })),
         )
 }
@@ -161,9 +139,9 @@ fn appearance(app: &App) -> View {
             .w_full()
             .gap(8.)
             .items_center()
-            .child(text("Thème").font_weight(500).flex_grow(1.).flex_basis(0.))
-            .child(choice("Sombre", Theme::Dark))
-            .child(choice("Clair", Theme::Light)),
+            .child(text("Theme").font_weight(500).flex_grow(1.).flex_basis(0.))
+            .child(choice("Dark", Theme::Dark))
+            .child(choice("Light", Theme::Light)),
     )
 }
 
@@ -191,11 +169,11 @@ fn playback(app: &App, cx: &mut Context) -> View {
                 .w_full()
                 .gap(24.)
                 .items_center()
-                .child(text("Volume au démarrage").font_weight(500).flex_grow(1.).flex_basis(0.))
+                .child(text("Starting volume").font_weight(500).flex_grow(1.).flex_basis(0.))
                 .child(slider("Volume", volume.clone(), 0. ..=100.).w(220.))
-                .child(text_signal(move || format!("{:.0} %", volume.get())).text_color(rgb(MUTED)).w(48.)),
+                .child(text_signal(move || format!("{:.0}%", volume.get())).text_color(rgb(MUTED)).w(48.)),
         )
-        .child(toggle("Enchaîner les épisodes", "L'épisode suivant démarre à la fin du précédent.", auto_next))
+        .child(toggle("Auto next", "The next episode starts when the previous one ends.", auto_next))
 }
 
 fn hidden(app: &App, cx: &mut Context) -> View {
@@ -224,7 +202,7 @@ fn hidden(app: &App, cx: &mut Context) -> View {
         list,
         with!([app] move |list: Rc<Vec<(Kind, Category)>>, _| {
             if list.is_empty() {
-                return muted("Aucune catégorie masquée.", 13.);
+                return muted("No hidden categories.", 13.);
             }
             column().w_full().gap(4.).items_stretch().children(
                 list.iter()
@@ -241,15 +219,15 @@ fn hidden(app: &App, cx: &mut Context) -> View {
                             .items_center()
                             .child(text(category.name.clone()).truncate().flex_grow(1.).flex_basis(0.))
                             .child(muted(kind_name(kind), 12.))
-                            .child(secondary(None, "Réafficher").h(32.).on_click(show))
+                            .child(secondary(None, "Show").h(32.).on_click(show))
                     })
                     .collect::<Vec<_>>(),
             )
         }),
     );
     block()
-        .child(toggle("Verrou adulte", "Retire les catégories pour adultes de partout, recherche comprise.", lock))
-        .child(div().w_full().h(1.).bg(rgb(BORDER)))
-        .child(text("Catégories masquées").font_weight(500))
+        .child(toggle("Adult lock", "Removes adult categories everywhere, search included.", lock))
+        .child(divider())
+        .child(text("Hidden categories").font_weight(500))
         .child(lines)
 }

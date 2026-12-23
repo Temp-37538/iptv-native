@@ -6,8 +6,8 @@ mod remote;
 use awake::Awake;
 use iptv_core::{
     Engine, Episode, Season, Series, Target,
-    playback::{LIVE_RETRY_RESET, SubtitleTrack, choose_subtitle, live_retry, mpv_volume},
-    progress::{NextKind, Pace, episode_label},
+    playback::{LIVE_RETRY_RESET, LanguageTrack, TrackChoice, choose_track, live_retry, mpv_volume},
+    progress::{Pace, episode_label},
     time::now_ms,
 };
 use mpv_engine::{EndReason, Event, Library, Player, PlayerOptions, PropValue};
@@ -71,7 +71,7 @@ pub fn play(
     stop: &AtomicBool,
     tell: &dyn Fn(Notice),
 ) -> Result<(), String> {
-    let library = Library::open_default().map_err(|_| "libmpv-2.dll est introuvable à côté du programme.")?;
+    let library = Library::open_default().map_err(|_| "libmpv-2.dll is missing next to the program.")?;
     let own_window = [
         ("force-window", "yes"),
         ("autofit-larger", "90%x90%"),
@@ -121,9 +121,9 @@ struct Playback<'a> {
     awake: Awake,
 }
 
-/// What tells a subtitle track apart from one title to the next.
-pub fn subtitle(track: &Track) -> SubtitleTrack {
-    SubtitleTrack { id: track.id, language: track.lang.clone(), title: track.title.clone() }
+/// What tells a track apart from one title to the next.
+pub fn language_track(track: &Track) -> LanguageTrack {
+    LanguageTrack { id: track.id, language: track.lang.clone(), title: track.title.clone() }
 }
 
 fn say(error: iptv_core::Error) -> String {
@@ -140,6 +140,8 @@ impl Playback<'_> {
         let address = self.engine.address(self.source_id, target).map_err(say)?;
         let _ = self.player.set_title(name);
         let load = |from: Option<f64>| self.player.load(address.reveal(), from).map_err(|error| error.to_string());
+        // mpv would keep the number of the track chosen in the title before.
+        let _ = self.player.select_default_audio();
         load(start.map(|seconds| seconds as f64))?;
 
         let mut pace = Pace::default();
@@ -191,8 +193,10 @@ impl Playback<'_> {
                     return Ok(None);
                 }
                 Event::EndFile { reason: EndReason::Eof, .. } if !live => {
-                    save(position, duration, true, position >= duration * 0.9);
-                    return self.next(name, target);
+                    // Cut before its end, it is not watched and nothing follows.
+                    let ended = position > 0. && position >= duration * 0.9;
+                    save(position, duration, true, ended);
+                    return if ended { self.next(name, target) } else { Ok(None) };
                 }
                 Event::EndFile { reason: reason @ (EndReason::Eof | EndReason::Error), error } => {
                     playing_since = None;
@@ -207,9 +211,9 @@ impl Playback<'_> {
                     let http = self.player.last_http_status().map(|code| format!(" (HTTP {code})")).unwrap_or_default();
                     let error = error.filter(|_| reason == EndReason::Error);
                     return Err(match error.as_deref() {
-                        None => format!("Le flux s'est interrompu{http}"),
-                        Some("loading failed") => format!("Le flux ne s'ouvre pas{http}"),
-                        Some(error) => format!("Le lecteur a rendu une erreur : {error}{http}"),
+                        None => format!("The stream stopped{http}"),
+                        Some("loading failed") => format!("The stream does not open{http}"),
+                        Some(error) => format!("The player reported an error: {error}{http}"),
                     });
                 }
                 _ => {}
@@ -217,15 +221,22 @@ impl Playback<'_> {
         }
     }
 
-    /// Shows the subtitles last chosen, then tells what the title has.
+    /// Takes the language and the subtitles last chosen, then tells what the
+    /// title has.
     fn opened(&self) -> Result<(), String> {
         let tracks = |kind| {
             let all = self.player.tracks().unwrap_or_default();
             all.into_iter().filter(|track| track.kind == kind).collect::<Vec<_>>()
         };
-        let subtitles: Vec<_> = tracks(TrackKind::Sub).iter().map(subtitle).collect();
-        let choice = self.engine.settings().map_err(say)?.subtitle;
-        let _ = self.player.select_subtitle(choose_subtitle(&subtitles, choice.as_ref()));
+        let settings = self.engine.settings().map_err(say)?;
+        let find = |kind, choice: Option<&TrackChoice>| {
+            choose_track(&tracks(kind).iter().map(language_track).collect::<Vec<_>>(), choice)
+        };
+        // Without that language, the audio stays the title's own choice.
+        if let Some(id) = find(TrackKind::Audio, settings.audio.as_ref()) {
+            let _ = self.player.select_audio(Some(id));
+        }
+        let _ = self.player.select_subtitle(find(TrackKind::Sub, settings.subtitle.as_ref()));
         (self.tell)(Notice::Tracks { audio: tracks(TrackKind::Audio), subtitles: tracks(TrackKind::Sub) });
         Ok(())
     }
@@ -243,17 +254,7 @@ impl Playback<'_> {
             return Ok(None);
         }
         let series = self.engine.series(self.source_id, series_id).map_err(say)?;
-        let next = self.engine.next_episode(self.source_id, &series).map_err(say)?;
-        let Some((id, NextKind::Next | NextKind::Resume)) = next else { return Ok(None) };
-        if matches!(target, Target::Episode { id: played, .. } if *played == id) {
-            // Cut before its end: it is not watched, and must not loop.
-            return Ok(None);
-        }
-        let Some((season, episode)) = series.episodes().find(|(_, episode)| episode.id == id) else {
-            return Ok(None);
-        };
-        let name = episode_name(&series, name, season, episode);
-        Ok(Some((name, Target::Episode { series_id: series_id.clone(), id })))
+        Ok(neighbors(&series, name, target).1)
     }
 }
 
@@ -266,10 +267,14 @@ fn episode_name(series: &Series, name: &str, season: &Season, episode: &Episode)
 /// A title and how to play it.
 pub type Entry = (String, Target);
 
-/// The episodes before and after `target`, in watching order.
+/// The episodes before and after `target`, in watching order, from one season
+/// to the next. Nothing before the first nor after the last: the specials,
+/// kept after the last season, only follow each other.
 pub fn neighbors(series: &Series, name: &str, target: &Target) -> (Option<Entry>, Option<Entry>) {
     let Target::Episode { series_id, id } = target else { return (None, None) };
-    let episodes: Vec<_> = series.episodes().collect();
+    let Some((current, _)) = series.episodes().find(|(_, episode)| episode.id == *id) else { return (None, None) };
+    let special = |season: &Season| season.number == 0;
+    let episodes: Vec<_> = series.episodes().filter(|(season, _)| special(season) == special(current)).collect();
     let Some(at) = episodes.iter().position(|(_, episode)| episode.id == *id) else { return (None, None) };
     let entry = |at: usize| {
         let (season, episode) = episodes.get(at)?;
@@ -294,7 +299,10 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        let mut series = Series { seasons: vec![season(1, &["a", "b"]), season(2, &["c"])], ..Default::default() };
+        let mut series = Series {
+            seasons: vec![season(1, &["a", "b"]), season(2, &["c"]), season(0, &["x", "y"])],
+            ..Default::default()
+        };
         series.details.name = "Le Bureau".into();
         let target = |id: &str| Target::Episode { series_id: "7".into(), id: id.into() };
         let around = |id: &str| neighbors(&series, "", &target(id));
@@ -304,6 +312,7 @@ mod tests {
             (Some(("Le Bureau S1 E01".into(), target("a"))), Some(("Le Bureau S2 E01".into(), target("c"))))
         );
         assert_eq!(around("c"), (Some(("Le Bureau S1 E02".into(), target("b"))), None));
+        assert_eq!(around("x"), (None, Some(("Le Bureau S0 E02".into(), target("y")))), "the specials");
         assert_eq!(around("gone"), (None, None));
         assert_eq!(neighbors(&series, "", &Target::Movie { id: "a".into() }), (None, None));
     }

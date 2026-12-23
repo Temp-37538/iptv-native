@@ -9,7 +9,7 @@ from urllib.parse import urlparse, parse_qs
 from PIL import Image, ImageDraw, ImageFont
 R0=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 V=f'{R0}/spikes/media/test.mp4'; H='http://127.0.0.1:8098'
-F=f'{R0}/crates/iptv-app/assets/fonts/InstrumentSerif_400Regular.ttf'
+F=f'{R0}/crates/iptv-app/assets/fonts/InstrumentSerif_400Regular_Italic.ttf'
 A="Le Dernier|La Grande|Un Autre|Les Enfants de la|Sous la|Une Nuit de|Retour vers la|Au bout de la|L'Étoile de la|Les Ombres de la".split('|')
 B="Lumière|Forêt|Tempête|Rivière|Montagne|Frontière|Promesse|Mémoire|Marée|Citadelle|Brume|Vallée".split('|')
 def nm(i): return f"{A[i%10]} {B[(i//10+i)%12]}"+("" if i<120 else f" {i//120+1}")

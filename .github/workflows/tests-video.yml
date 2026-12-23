@@ -36,11 +36,11 @@ jobs:
     env:
       # Runtime C statique : rien d'autre a installer.
       RUSTFLAGS: -C target-feature=+crt-static
-      LIBMPV_URL: https://github.com/Temp-37538/moderniptvplayer/releases/download/libmpv-2026-11-03-46787be250/mpv-dev-lgpl-x86_64-20261103-git-46787be250.7z
-      LIBMPV_SHA256: ce2563d352aac81c2e6e9b2b63e846ec847f4bdabdec74fb14c5b29049c161d7
+      LIBMPV_URL: https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip
+      LIBMPV_SHA256: 8e5f77430efc53ef175804ba6618527e3af0448a0dcabf04d3cc72659d1a6fce
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ${{ matrix.folder }}
       - name: Build
@@ -49,13 +49,13 @@ jobs:
       - name: Fetch libmpv and gather the files
         run: |
           set -euo pipefail
-          curl -fsSL -o mpv.7z "$LIBMPV_URL"
-          echo "$LIBMPV_SHA256  mpv.7z" | sha256sum -c -
+          curl -fsSL -o mpv.zip "$LIBMPV_URL"
+          echo "$LIBMPV_SHA256  mpv.zip" | sha256sum -c -
           mkdir -p out
-          7z e mpv.7z libmpv-2.dll -r -oout -y > /dev/null
+          7z e mpv.zip libmpv-2.dll -r -oout -y > /dev/null
           cp "${{ matrix.program }}" spikes/media/test.mp4 out/
           ls -la out
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.name }}
           path: out/

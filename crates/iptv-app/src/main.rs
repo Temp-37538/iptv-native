@@ -5,6 +5,8 @@ mod app;
 mod bridge;
 mod clock;
 mod media;
+mod motion;
+mod native;
 mod playback;
 mod screens;
 mod ui;
@@ -24,7 +26,7 @@ const FONTS: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/Inter_400Regular.ttf"),
     include_bytes!("../assets/fonts/Inter_500Medium.ttf"),
     include_bytes!("../assets/fonts/Inter_600SemiBold.ttf"),
-    include_bytes!("../assets/fonts/InstrumentSerif_400Regular.ttf"),
+    include_bytes!("../assets/fonts/InstrumentSerif_400Regular_Italic.ttf"),
 ];
 
 fn main() {
@@ -39,7 +41,7 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let folder = data_folder().ok_or("Dossier de données introuvable")?;
+    let folder = data_folder().ok_or("Data folder not found")?;
     std::fs::create_dir_all(&folder)?;
     let engine = Engine::open(folder.join("iptv.db"), vault(), HttpOptions::default());
     let engine = engine.map(Arc::new).map_err(app::say);
@@ -56,6 +58,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             height: 820.,
             min_size: Some((940., 600.)),
             titlebar: Titlebar::Inset,
+            // As tall as the header they are in.
+            caption_height: Some(screens::HEADER_HEIGHT.into()),
             frame_autosave: Some("principale".into()),
             ..Default::default()
         })
@@ -92,7 +96,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 .text_color(rgb(ui::TEXT))
                                 .font_family(ui::SANS)
                                 .justify_center()
-                                .child(ui::empty(ui::Icon::Alert, "Impossible d'ouvrir vos données", &error)),
+                                .child(ui::empty(ui::Icon::Alert, "Unable to open your data", &error)),
                         );
                     }
                 }
@@ -155,6 +159,9 @@ fn register_themes(themes: &Themes) {
                 .with(tok::ACCENT_HOVER, rgb(ui::PRIMARY_HOVER))
                 .with(tok::ACCENT_TEXT, rgb(ui::ON_PRIMARY))
                 .with(tok::DANGER, rgb(ui::DANGER))
+                .with(tok::SCROLLBAR_THUMB, ui::fade(ui::SCROLLBAR, 0.5))
+                .with(tok::SCROLLBAR_THUMB_ACTIVE, rgb(ui::SCROLLBAR))
+                .with(tok::SCROLLBAR_TRACK, ui::fade(ui::SCROLLBAR, 0.2))
                 .with(tok::SELECTION, ui::fade(ui::PRIMARY, 0.35))
                 .with(tok::FOCUS_RING, ui::fade(ui::PRIMARY, 0.7)),
         );

@@ -1,26 +1,51 @@
 //! The home page: what was started, and the sources.
 use super::{
-    cards::{content_width, kind_name, placeholder},
+    cards::{ZOOM, content_width, growing_poster, kind_name, placeholder},
     parts::*,
 };
 use crate::{
-    app::{App, Form, Load, Route},
-    media::picture,
+    app::{App, Load, Route},
+    motion::{Ease, on_hover, opening, watch_pointer, while_on},
     ui::{rgb, *},
     with,
 };
 use iptv_core::{Continue, Item, Kind, SourceType, Target, playback, time::now_ms};
 use std::rc::Rc;
-use zgx::{canvas::GradientStop, compose::prelude::*, reactive::Signal};
+use zgx::{canvas::GradientStop, compose::prelude::*, reactive::Signal, theme::mix};
 
 const CARD_GAP: f32 = 16.;
 
-pub fn screen(app: &App, cx: &mut Context) -> View {
+pub fn screen(app: &App) -> View {
+    switch(
+        with!([app] move || app.sources.with(Vec::is_empty)),
+        with!([app] move |none, cx| if none { welcome(&app, cx) } else { library(&app, cx) }),
+    )
+    .flex_col()
+    .items_stretch()
+    .w_full()
+    .h_full()
+}
+
+/// Nothing yet: the first source to add.
+fn welcome(app: &App, cx: &mut Context) -> View {
+    let about = "Add an Xtream or M3U playlist to start watching live TV, movies and series. You can add more later.";
+    let content = column()
+        .max_w(576.)
+        .pt(24.)
+        .items_start()
+        .child(page_title("Welcome"))
+        .child(muted(about, 16.).pt(12.).line_height(28.).text_wrap(true))
+        .child(
+            primary(Some(Icon::Plus), "Add playlist")
+                .mt(24.)
+                .on_click(with!([app] move || app.go(Route::AddSource(None)))),
+        );
+    page(cx.state(0.), content)
+}
+
+fn library(app: &App, cx: &mut Context) -> View {
     let quick = |symbol: Icon, label: &'static str, route: Route| {
-        secondary(Some(symbol), label)
-            .h(36.)
-            .px(14.)
-            .bg(rgb(BACKGROUND))
+        secondary_on(Some(symbol), label, rgb(BACKGROUND), rgb(RAISED))
             .border_color(fade(BORDER, 0.8))
             .on_click(with!([app] move || app.go(route.clone())))
     };
@@ -32,8 +57,8 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
         }),
     );
     let about = with!([started] move || match started.get() {
-        Load::Ready(list) if !list.is_empty() => "Reprenez où vous en étiez, ou ouvrez une de vos playlists.",
-        _ => "Ouvrez une de vos playlists pour commencer.",
+        Load::Ready(list) if !list.is_empty() => "Pick up where you left off, or open one of your playlists.",
+        _ => "Open one of your playlists to start watching.",
     });
     let rail_offset = cx.state(0.);
     let content = column()
@@ -41,16 +66,16 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
         .child(
             column()
                 .pb(40.)
-                .child(page_title("Bon retour"))
+                .child(page_title("Welcome back"))
                 .child(text_signal(move || about().to_owned()).text_size(16.).text_color(rgb(MUTED)).pt(8.))
                 .child(
                     row()
                         .pt(20.)
                         .gap(8.)
                         .flex_wrap()
-                        .child(quick(Icon::Search, "Recherche", Route::Search))
-                        .child(quick(Icon::Heart, "Favoris", Route::Favorites))
-                        .child(quick(Icon::Bookmark, "À regarder plus tard", Route::WatchLater)),
+                        .child(quick(Icon::Search, "Search", Route::Search))
+                        .child(quick(Icon::Heart, "Favorites", Route::Favorites))
+                        .child(quick(Icon::Clock, "Watch Later", Route::WatchLater)),
                 ),
         )
         .child(
@@ -81,7 +106,7 @@ fn rail(app: &App, list: Rc<Vec<Continue>>, offset: Signal<f32>) -> View {
     });
     let arrow = |forward: bool| {
         let (symbol, label) =
-            if forward { (Icon::ChevronRight, "Suivants") } else { (Icon::ChevronLeft, "Précédents") };
+            if forward { (Icon::ChevronRight, "Scroll right") } else { (Icon::ChevronLeft, "Scroll left") };
         let useful = with!([offset, last] move || match forward {
             true => offset.get() < last() - 4.,
             false => offset.get() > 4.,
@@ -98,10 +123,9 @@ fn rail(app: &App, list: Rc<Vec<Continue>>, offset: Signal<f32>) -> View {
         });
         switch_or_none(useful, move |useful, _| {
             useful.then(|| {
-                icon_button(symbol, label)
+                icon_button_on(symbol, label, fade(BACKGROUND, 0.9))
                     .size(36., 36.)
                     .rounded(18.)
-                    .bg(fade(BACKGROUND, 0.9))
                     .border_1()
                     .border_color(rgb(BORDER))
                     .reactive_style(side.clone())
@@ -119,7 +143,7 @@ fn rail(app: &App, list: Rc<Vec<Continue>>, offset: Signal<f32>) -> View {
     column()
         .gap(16.)
         .items_stretch()
-        .child(section_title("Continuer à regarder"))
+        .child(section_title("Continue watching"))
         .child(div().relative().w_full().child(scroll_x(offset).w_full().child(cards)).child(previous).child(next))
 }
 
@@ -144,8 +168,8 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
         None => (Target::Movie { id: entry.id.clone() }, entry.name.clone()),
     };
     let left = match (entry.position, entry.duration) {
-        (0, _) => Some("À suivre".to_owned()),
-        (position, length) if length > position => Some(format!("{} restantes", duration(length - position))),
+        (0, _) => Some("Next episode".to_owned()),
+        (position, length) if length > position => Some(format!("{} left", duration(length - position))),
         _ => None,
     };
     // Only worth saying when there are several.
@@ -153,7 +177,7 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
         let source = all.iter().find(|source| source.id == entry.source_id);
         source.filter(|_| all.len() > 1).map(|source| source.name.clone())
     });
-    let kind = label.unwrap_or_else(|| "Film".into());
+    let kind = label.unwrap_or_else(|| "Movie".into());
     let line = [Some(kind), left, source].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let play = with!([app, item] move || app.play(item.source_id, &name, target.clone()));
     let forget = with!([app, item] move || {
@@ -163,6 +187,7 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
     let ratio = if entry.duration > 0 { entry.position as f32 / entry.duration as f32 } else { 0. };
     component(with!([app] move |cx| {
         let over = cx.state(false);
+        let zoom = while_on(cx, ZOOM, Ease::Out, &over);
         let shade = [
             GradientStop { offset: 0., color: rgba(0) },
             GradientStop { offset: 1., color: rgba(0x0000_00b3) },
@@ -185,14 +210,7 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
             .overflow_hidden()
             .border_1()
             .border_color(fade(BORDER, 0.5))
-            .child(picture(
-                &app,
-                item.image.as_deref(),
-                ObjectFit::Cover,
-                (width - 2., height - 2.),
-                11.,
-                placeholder(Icon::Play, 32.),
-            ))
+            .child(growing_poster(&app, &item, (width - 2., height - 2.), placeholder(Icon::Play, 32.), zoom))
             .child(
                 div()
                     .absolute()
@@ -203,7 +221,7 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
                     .bg_gradient(std::f32::consts::FRAC_PI_2, shade),
             )
             .child(
-                plain(format!("Lire {}", item.name))
+                plain(format!("Play {}", item.name))
                     .absolute()
                     .left(0.)
                     .top(0.)
@@ -216,12 +234,11 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
             .child(row().absolute().left(8.).bottom(8.).child(bar(ratio, width - 18.)))
             .child(switch_or_none(with!([over] move || over.get()), move |over, _| {
                 over.then(|| {
-                    icon_button(Icon::X, "Retirer de la liste")
+                    icon_button_on(Icon::X, "Remove from Continue watching", fade(BACKGROUND, 0.85))
                         .absolute()
                         .top(8.)
                         .right(8.)
                         .size(32., 32.)
-                        .bg(fade(BACKGROUND, 0.85))
                         .on_click(forget.clone())
                 })
             }));
@@ -253,10 +270,8 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
 /// Every source, on a line each.
 fn playlists(app: &App) -> View {
     let count = app.sources.clone();
-    let add = outline(Icon::Plus, "Ajouter une source").on_click(with!([app] move || {
-        app.form.set(Some(Form::Add));
-    }));
-    let title = column().gap(2.).child(section_title("Vos playlists")).child(
+    let add = outline(Icon::Plus, "Add playlist").on_click(with!([app] move || app.go(Route::AddSource(None))));
+    let title = column().gap(2.).child(section_title("Your playlists")).child(
         text_signal(move || counted(count.with(Vec::len) as u64, "source", "sources"))
             .text_size(14.)
             .text_color(rgb(MUTED)),
@@ -287,32 +302,22 @@ fn playlist(app: &App, id: i64, name: &str, m3u: bool, cx: &mut Context) -> View
             None => kind.to_owned(),
         },
         Load::Wait => kind.to_owned(),
-        Load::Failed(_) => format!("{kind} · Statut indisponible"),
+        Load::Failed(_) => format!("{kind} · Status unavailable"),
     });
     let part = |kind: Kind| {
-        ghost(kind_name(kind)).on_click(with!([app] move || {
+        ghost(if kind == Kind::Live { "Live TV" } else { kind_name(kind) }).on_click(with!([app] move || {
             app.select_source(id);
             app.go(Route::Browse(kind));
         }))
     };
-    // Asked twice: the favourites and the progress go too.
-    let sure = cx.state(false);
     let parts = [Kind::Live, Kind::Movie, Kind::Series].map(part);
-    let actions = row().gap(4.).items_center().children(parts).child(more_menu(app, id, sure.clone(), cx));
-    let confirm = row()
-        .gap(8.)
-        .items_center()
-        .child(secondary(None, "Garder").h(32.).on_click(with!([sure] move || { sure.set(false); })))
-        .child(danger("Supprimer, favoris compris").h(32.).on_click(with!([app] move || app.remove_source(id))));
-    // Both stay built: the menu closes in the one it hides.
-    let shown_when =
-        |wanted: bool| with!([sure] move || if sure.get() == wanted { Styles::new() } else { Styles::new().hidden() });
+    let actions = row().gap(4.).items_center().children(parts).child(more_menu(app, id, cx));
     row()
         .w_full()
         .py(16.)
         .gap(24.)
         .items_center()
-        .child(
+        .child(on_hover(
             column()
                 .flex_grow(1.)
                 .flex_basis(0.)
@@ -322,19 +327,18 @@ fn playlist(app: &App, id: i64, name: &str, m3u: bool, cx: &mut Context) -> View
                 .cursor(Cursor::Pointer)
                 .role(zgx::semantics::Role::Button)
                 .accessible_label(name.to_owned())
-                .hover(|s| s.text_color(rgb(PRIMARY)))
                 .child(text(name.to_owned()).text_size(16.).font_weight(600).letter_spacing(-0.4).truncate())
                 .child(status.text_size(14.).text_color(rgb(MUTED)).truncate())
                 .on_click(with!([app] move || {
                     app.select_source(id);
-                    app.go(Route::Browse(Kind::Live));
+                    app.go(Route::Source);
                 })),
-        )
-        .child(actions.reactive_style(shown_when(false)))
-        .child(confirm.reactive_style(shown_when(true)))
+            |part| Styles::new().text_color(mix(rgb(TEXT), rgb(PRIMARY), part)),
+        ))
+        .child(actions)
 }
 
-fn more_menu(app: &App, id: i64, sure: Signal<bool>, cx: &mut Context) -> View {
+fn more_menu(app: &App, id: i64, cx: &mut Context) -> View {
     let entry = |label: &'static str, color: Shade| {
         menu_item(label)
             .h(32.)
@@ -344,36 +348,36 @@ fn more_menu(app: &App, id: i64, sure: Signal<bool>, cx: &mut Context) -> View {
             .hover(|s| s.bg(rgb(RAISED)))
             .child(text(label).text_size(14.).text_color(rgb(color)))
     };
-    let edit = with!([app] move || {
-        let source = app.sources.with_untracked(|all| all.iter().find(|source| source.id == id).cloned());
-        app.form.set(source.map(Form::Change));
-    });
-    menu("Plus d'actions", cx.state(false), ghost_icon(Icon::Ellipsis, 32., "Plus d'actions"))
+    let source =
+        with!([app] move || app.sources.with_untracked(|all| all.iter().find(|source| source.id == id).cloned()));
+    let edit = with!([app, source] move || { app.editing.set(source()); });
+    let open = cx.state(false);
+    let style = opening(cx, &open);
+    menu("More actions", open, ghost_icon(Icon::Ellipsis, 32., "More actions"))
+        .reactive_style(style)
         .w(200.)
         .p(4.)
         .rounded(6.)
         .bg(rgb(CARD))
         .border_1()
         .border_color(rgb(BORDER))
-        .child(entry("Modifier", TEXT).on_click(edit))
-        .child(entry("Mettre à jour le catalogue", TEXT).on_click(with!([app] move || app.sync(id))))
+        .child(entry("Edit", TEXT).on_click(edit))
+        .child(entry("Refresh catalog", TEXT).on_click(with!([app] move || app.sync(id))))
         .child(div().w_full().h(1.).my(4.).bg(rgb(BORDER)))
-        .child(entry("Supprimer", DANGER).on_click(move || {
-            sure.set(true);
-        }))
+        .child(entry("Delete", DANGER).on_click(with!([app] move || { app.deleting.set(source()); })))
 }
 
 pub fn subscription(account: &iptv_core::Account) -> String {
     let until = account.expires_at.and_then(crate::clock::date);
     match playback::subscription(account, now_ms() / 1000) {
         playback::Subscription::Active => match until {
-            Some(until) => format!("Abonnement actif jusqu'au {until}"),
-            None => "Abonnement actif".into(),
+            Some(until) => format!("Expires {until}"),
+            None => "Active".into(),
         },
-        playback::Subscription::EndsIn(0) => "Abonnement terminé aujourd'hui".into(),
-        playback::Subscription::EndsIn(1) => "Abonnement terminé demain".into(),
-        playback::Subscription::EndsIn(days) => format!("Abonnement terminé dans {days} jours"),
-        playback::Subscription::Expired => "Abonnement expiré".into(),
-        playback::Subscription::Blocked => "Compte bloqué par le fournisseur".into(),
+        playback::Subscription::EndsIn(0) => "Expires today".into(),
+        playback::Subscription::EndsIn(1) => "Expires tomorrow".into(),
+        playback::Subscription::EndsIn(days) => format!("Expires in {days} days"),
+        playback::Subscription::Expired => "Expired".into(),
+        playback::Subscription::Blocked => "Account blocked by the provider".into(),
     }
 }
