@@ -580,9 +580,9 @@ fn mark(app: &App, item: &Rc<Item>, ids: Vec<String>, watched: bool, season: Opt
         match &season {
             Some(season) => {
                 let state = if watched { "watched" } else { "unwatched" };
-                app.act_undoable(work, format!("{season} marked as {state}"), App::progress_changed);
+                app.act_undoable(work, format!("{season} marked as {state}"), App::changed);
             }
-            None => app.act(work, |app, _| app.progress_changed()),
+            None => app.act(work, |app, _| app.changed()),
         }
     })
 }

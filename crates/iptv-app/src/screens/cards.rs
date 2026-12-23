@@ -100,10 +100,10 @@ impl Grid {
         }
     }
 
-    fn tile(self, app: &App, item: &Rc<Item>, available: bool) -> View {
+    fn tile(self, app: &App, item: &Rc<Item>) -> View {
         match self.kind {
             Kind::Live => channel_tile(app, item, self.tile),
-            _ => poster(app, item, self.tile, available),
+            _ => poster(app, item, self.tile),
         }
     }
 
@@ -142,7 +142,7 @@ fn growing_logo(app: &App, item: &Item, (width, height): (f32, f32), zoom: Signa
 }
 
 /// A title at the size of a poster. A channel's logo stands in the middle.
-pub fn poster(app: &App, item: &Rc<Item>, width: f32, available: bool) -> View {
+pub fn poster(app: &App, item: &Rc<Item>, width: f32) -> View {
     let (app, item) = (app.clone(), item.clone());
     component(move |cx| {
         let over = cx.state(false);
@@ -169,7 +169,6 @@ pub fn poster(app: &App, item: &Rc<Item>, width: f32, available: bool) -> View {
             .w(width)
             .shrink_0()
             .gap(8.)
-            .when(!available, |view| view.opacity(0.45))
             .on_event(watch_pointer(over))
             // The name is orange halfway through.
             .reactive_style(with!([zoom] move || {
@@ -205,7 +204,7 @@ pub fn poster(app: &App, item: &Rc<Item>, width: f32, available: bool) -> View {
                     .text_wrap(true)
                     .line_clamp(2),
             )
-            .on_click(with!([app, item] move || if available { open(&app, &item) }))
+            .on_click(with!([app, item] move || open(&app, &item)))
     })
 }
 
@@ -311,7 +310,7 @@ pub fn grid(
         }
         let build = with!([app, items] move |_: Signal<usize>, (at, count): (usize, usize), _: &mut Context| {
             let tiles = items.with_untracked(|items| {
-                items.iter().skip(at * grid.columns).take(count).map(|item| grid.tile(&app, item, true)).collect()
+                items.iter().skip(at * grid.columns).take(count).map(|item| grid.tile(&app, item)).collect()
             });
             grid.row(&app, tiles).px(40.).h(grid.row_height())
         });
@@ -353,11 +352,11 @@ pub fn waiting_grid(app: &App, kind: Kind) -> View {
 }
 
 /// A few tiles laid out in the page, which scrolls.
-pub fn tile_rows(app: &App, kind: Kind, items: Vec<(Rc<Item>, bool)>) -> View {
+pub fn tile_rows(app: &App, kind: Kind, items: Vec<Rc<Item>>) -> View {
     let app = app.clone();
     switch(with!([app] move || Grid::of(&app, kind)), move |grid, _| {
         let rows = items.chunks(grid.columns).map(|items| {
-            let tiles = items.iter().map(|(item, available)| grid.tile(&app, item, *available)).collect();
+            let tiles = items.iter().map(|item| grid.tile(&app, item)).collect();
             grid.row(&app, tiles).h(grid.row_height())
         });
         column().w_full().children(rows.collect::<Vec<_>>())

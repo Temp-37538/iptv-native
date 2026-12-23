@@ -184,7 +184,7 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
                 .justify_end()
                 .child(quiet("Cancel").on_click(with!([app] move || { app.editing.set(None); })))
                 .child(switch(with!([busy] move || busy.get()), move |busy, _| {
-                    primary(None, if busy { "Checking..." } else { "Save changes" })
+                    primary(if busy { "Checking..." } else { "Save changes" })
                         .disabled(busy)
                         .on_click(submit.clone())
                 })),

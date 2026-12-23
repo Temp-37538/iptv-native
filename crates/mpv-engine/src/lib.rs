@@ -89,14 +89,12 @@ type InitializeFn = unsafe extern "C" fn(*mut Handle) -> c_int;
 type TerminateDestroyFn = unsafe extern "C" fn(*mut Handle);
 type SetStringFn = unsafe extern "C" fn(*mut Handle, *const c_char, *const c_char) -> c_int;
 type GetPropertyStringFn = unsafe extern "C" fn(*mut Handle, *const c_char) -> *mut c_char;
-type GetPropertyFn = unsafe extern "C" fn(*mut Handle, *const c_char, c_int, *mut c_void) -> c_int;
 type CommandFn = unsafe extern "C" fn(*mut Handle, *mut *const c_char) -> c_int;
 type ObserveFn = unsafe extern "C" fn(*mut Handle, u64, *const c_char, c_int) -> c_int;
 type WaitEventFn = unsafe extern "C" fn(*mut Handle, f64) -> *mut RawEvent;
 type RequestLogFn = unsafe extern "C" fn(*mut Handle, *const c_char) -> c_int;
 type FreeFn = unsafe extern "C" fn(*mut c_void);
 type ErrorStringFn = unsafe extern "C" fn(c_int) -> *const c_char;
-type ApiVersionFn = unsafe extern "C" fn() -> std::ffi::c_ulong;
 
 mod render;
 pub use render::SoftwareRenderer;
@@ -110,14 +108,12 @@ pub struct Library {
     set_option_string: SetStringFn,
     set_property_string: SetStringFn,
     get_property_string: GetPropertyStringFn,
-    get_property: GetPropertyFn,
     command: CommandFn,
     observe_property: ObserveFn,
     wait_event: WaitEventFn,
     request_log_messages: RequestLogFn,
     free: FreeFn,
     error_string: ErrorStringFn,
-    client_api_version: ApiVersionFn,
     // Never unloaded: libmpv and the libraries behind it (ffmpeg, TLS) keep
     // threads, thread-local destructors and global state that outlive any
     // player. Unloading and reloading it in one process crashes (found by the
@@ -155,31 +151,14 @@ impl Library {
             set_option_string: sym!("mpv_set_option_string", SetStringFn),
             set_property_string: sym!("mpv_set_property_string", SetStringFn),
             get_property_string: sym!("mpv_get_property_string", GetPropertyStringFn),
-            get_property: sym!("mpv_get_property", GetPropertyFn),
             command: sym!("mpv_command", CommandFn),
             observe_property: sym!("mpv_observe_property", ObserveFn),
             wait_event: sym!("mpv_wait_event", WaitEventFn),
             request_log_messages: sym!("mpv_request_log_messages", RequestLogFn),
             free: sym!("mpv_free", FreeFn),
             error_string: sym!("mpv_error_string", ErrorStringFn),
-            client_api_version: sym!("mpv_client_api_version", ApiVersionFn),
             _lib: std::mem::ManuallyDrop::new(lib),
         }))
-    }
-
-    /// Opens the first of `paths` that loads. The error lists every attempt,
-    /// which is what a user needs to see when the DLL is missing or one of its
-    /// own dependencies (e.g. vulkan-1.dll) cannot be found.
-    pub fn open_first(paths: &[std::path::PathBuf]) -> Result<Arc<Library>> {
-        let mut attempts = Vec::new();
-        for path in paths {
-            match Library::open(path) {
-                Ok(lib) => return Ok(lib),
-                Err(Error::Load(text)) => attempts.push(text),
-                Err(other) => attempts.push(other.to_string()),
-            }
-        }
-        Err(Error::Load(if attempts.is_empty() { "no candidate path".into() } else { attempts.join(" | ") }))
     }
 
     /// Tries the usual file names for this platform, in the current directory
@@ -208,12 +187,6 @@ impl Library {
             }
         }
         Err(last)
-    }
-
-    /// `(major, minor)` of mpv's client API.
-    pub fn api_version(&self) -> (u32, u32) {
-        let v = unsafe { (self.client_api_version)() } as u32;
-        (v >> 16, v & 0xffff)
     }
 
     fn error(&self, code: c_int) -> Error {
@@ -348,15 +321,6 @@ impl Mpv {
         }
     }
 
-    fn get_f64(&self, name: &str) -> Option<f64> {
-        let n = cstring(name).ok()?;
-        let mut value: f64 = 0.0;
-        let code = unsafe {
-            (self.lib.get_property)(self.handle.as_ptr(), n.as_ptr(), FORMAT_DOUBLE, (&mut value as *mut f64).cast())
-        };
-        (code >= 0).then_some(value)
-    }
-
     fn observe(&self, id: u64, name: &str, format: c_int) -> Result<()> {
         let n = cstring(name)?;
         self.lib.check(unsafe { (self.lib.observe_property)(self.handle.as_ptr(), id, n.as_ptr(), format) })
@@ -464,12 +428,6 @@ impl Default for PlayerOptions {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SeekMode {
-    Absolute,
-    Relative,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TrackKind {
@@ -483,19 +441,10 @@ pub struct Track {
     pub id: i64,
     #[serde(rename = "type")]
     pub kind: TrackKind,
-    pub codec: Option<String>,
     pub lang: Option<String>,
     pub title: Option<String>,
     #[serde(default)]
-    pub default: bool,
-    #[serde(default)]
     pub selected: bool,
-    #[serde(rename = "demux-channel-count")]
-    pub channels: Option<i64>,
-    #[serde(rename = "demux-w")]
-    pub width: Option<i64>,
-    #[serde(rename = "demux-h")]
-    pub height: Option<i64>,
 }
 
 const LOG_LINES_KEPT: usize = 80;
@@ -503,30 +452,6 @@ const LOG_LINES_KEPT: usize = 80;
 pub struct Player {
     mpv: Mpv,
     logs: Mutex<VecDeque<String>>,
-    /// Fraction of the window kept free under the picture (see `set_video_margins`).
-    bottom_margin: Mutex<f64>,
-}
-
-/// Where mpv puts the text subtitles, in percent of the window height (100 is
-/// the bottom of the window). mpv puts them in the black borders, and with the
-/// picture kept inside a rectangle of the window those borders include the
-/// margins: the subtitles would end up under the margin, out of sight. Raising
-/// them by the bottom margin puts them at the bottom of the rectangle: in the
-/// black bar under the picture when there is one, over the picture otherwise.
-///
-/// Styled (ASS) and bitmap subtitles are not placed in the borders by mpv, and
-/// `sub-pos` would move them over the picture: they keep the default.
-fn subtitle_position(bottom_margin: f64, codec: Option<&str>) -> f64 {
-    match codec {
-        None
-        | Some("ass")
-        | Some("ssa")
-        | Some("hdmv_pgs_subtitle")
-        | Some("dvd_subtitle")
-        | Some("dvb_subtitle")
-        | Some("xsub") => 100.0,
-        Some(_) => 100.0 * (1.0 - bottom_margin.clamp(0.0, 0.95)),
-    }
 }
 
 impl Player {
@@ -575,16 +500,11 @@ impl Player {
         ] {
             mpv.observe(id, name, format)?;
         }
-        Ok(Player { mpv, logs: Mutex::new(VecDeque::new()), bottom_margin: Mutex::new(0.0) })
+        Ok(Player { mpv, logs: Mutex::new(VecDeque::new()) })
     }
 
     pub fn library(&self) -> &Arc<Library> {
         self.mpv.library()
-    }
-
-    /// mpv's own version string, e.g. `mpv 0.37.0`.
-    pub fn version(&self) -> Option<String> {
-        self.mpv.get_string("mpv-version")
     }
 
     /// Loads an http(s) stream, optionally starting at `start` seconds.
@@ -601,13 +521,6 @@ impl Player {
         self.mpv.command(&["loadfile", url, "replace"])
     }
 
-    /// Plays a file of this computer that the user chose.
-    pub fn load_file(&self, path: &Path) -> Result<()> {
-        let path = path.to_str().ok_or(Error::UnsupportedUrl)?;
-        self.mpv.set_property("options/start", "none")?;
-        self.mpv.command(&["loadfile", path, "replace"])
-    }
-
     /// The name shown in the window's title, instead of the address.
     pub fn set_title(&self, title: &str) -> Result<()> {
         // Control characters would be read from the provider's own names.
@@ -619,16 +532,9 @@ impl Player {
         self.mpv.set_property("pause", if paused { "yes" } else { "no" })
     }
 
-    pub fn seek(&self, seconds: f64, mode: SeekMode) -> Result<()> {
-        let mode = match mode {
-            SeekMode::Absolute => "absolute",
-            SeekMode::Relative => "relative",
-        };
-        self.mpv.command(&["seek", &format!("{seconds:.3}"), mode])
-    }
-
-    pub fn stop(&self) -> Result<()> {
-        self.mpv.command(&["stop"])
+    /// Goes to `seconds` from the start.
+    pub fn seek(&self, seconds: f64) -> Result<()> {
+        self.mpv.command(&["seek", &format!("{seconds:.3}"), "absolute"])
     }
 
     pub fn set_volume(&self, percent: f64) -> Result<()> {
@@ -637,14 +543,6 @@ impl Player {
 
     pub fn set_muted(&self, muted: bool) -> Result<()> {
         self.mpv.set_property("mute", if muted { "yes" } else { "no" })
-    }
-
-    pub fn position(&self) -> Option<f64> {
-        self.mpv.get_f64("time-pos")
-    }
-
-    pub fn duration(&self) -> Option<f64> {
-        self.mpv.get_f64("duration")
     }
 
     pub fn tracks(&self) -> Result<Vec<Track>> {
@@ -664,59 +562,9 @@ impl Player {
         self.mpv.set_property("aid", "auto")
     }
 
+    /// Selects a subtitle track by id, or turns the subtitles off with `None`.
     pub fn select_subtitle(&self, id: Option<i64>) -> Result<()> {
-        self.mpv.set_property("sid", &id.map_or("no".into(), |i| i.to_string()))?;
-        let track = id.and_then(|id| self.tracks().ok()?.into_iter().find(|t| t.kind == TrackKind::Sub && t.id == id));
-        self.apply_subtitle_position(track.as_ref())
-    }
-
-    /// Puts the subtitles of the selected track where they belong (see
-    /// `subtitle_position`). To call when a file has loaded: mpv has then chosen
-    /// a track by itself.
-    pub fn refresh_subtitle_position(&self) -> Result<()> {
-        let track = self.tracks()?.into_iter().find(|t| t.kind == TrackKind::Sub && t.selected);
-        self.apply_subtitle_position(track.as_ref())
-    }
-
-    fn apply_subtitle_position(&self, track: Option<&Track>) -> Result<()> {
-        let bottom = *self.bottom_margin.lock().unwrap_or_else(|e| e.into_inner());
-        let position = subtitle_position(bottom, track.and_then(|t| t.codec.as_deref()));
-        self.mpv.set_property("sub-pos", &format!("{position:.3}"))
-    }
-
-    /// Read-only access to a property, for diagnostics (`hwdec-current`,
-    /// `video-format`, `audio-codec-name`...). There is no setter.
-    pub fn property(&self, name: &str) -> Option<String> {
-        self.mpv.get_string(name)
-    }
-
-    /// Keeps the picture inside a rectangle of the window, as fractions of the
-    /// window size taken off each side (0.0 to 0.95). With the video drawn in
-    /// the whole window under a transparent web view, this is how the page
-    /// reserves the area where the video shows.
-    pub fn set_video_margins(&self, left: f64, right: f64, top: f64, bottom: f64) -> Result<()> {
-        let clamp = |v: f64| if v.is_finite() { v.clamp(0.0, 0.95) } else { 0.0 };
-        for (side, value) in [("left", left), ("right", right), ("top", top), ("bottom", bottom)] {
-            self.mpv.set_property(&format!("video-margin-ratio-{side}"), &format!("{:.5}", clamp(value)))?;
-        }
-        *self.bottom_margin.lock().unwrap_or_else(|e| e.into_inner()) = clamp(bottom);
-        self.refresh_subtitle_position()
-    }
-
-    /// Currently selected track id of a kind (`aid`, `sid`, `vid`).
-    pub fn selected(&self, property: &str) -> Option<i64> {
-        self.mpv.get_string(property).and_then(|s| s.parse().ok())
-    }
-
-    /// Names of the codecs this libmpv can decode (from `decoder-list`).
-    pub fn decoders(&self) -> Result<Vec<String>> {
-        #[derive(Deserialize)]
-        struct D {
-            codec: String,
-        }
-        let json = self.mpv.get_string("decoder-list").ok_or_else(|| Error::Decode("no decoder-list".into()))?;
-        let list: Vec<D> = serde_json::from_str(&json).map_err(|e| Error::Decode(e.to_string()))?;
-        Ok(list.into_iter().map(|d| d.codec).collect())
+        self.mpv.set_property("sid", &id.map_or("no".into(), |i| i.to_string()))
     }
 
     /// Waits up to `timeout_secs` for the next event and keeps the recent
@@ -737,108 +585,49 @@ impl Player {
     /// ffmpeg's log ("HTTP error 403 Forbidden").
     pub fn last_http_status(&self) -> Option<u16> {
         let logs = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-        logs.iter().rev().find_map(|line| {
-            let rest = &line[line.find("HTTP error ")? + "HTTP error ".len()..];
-            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-            digits.parse().ok()
-        })
-    }
-
-    pub fn recent_logs(&self) -> Vec<String> {
-        self.logs.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect()
+        logs.iter().rev().find_map(|line| http_status(line))
     }
 }
 
-// ------------------------------------------------------------- redaction --
-
-/// Removes what identifies an account from text meant to be shown or shared:
-/// for every http(s) URL, the credentials, the path and the query are dropped
-/// and only the scheme and host (with port) stay. Xtream stream URLs carry the
-/// username and password in the path, and mpv logs them ("Opening 'http://...'").
-pub fn redact_urls(text: &str) -> String {
-    let lower = text.to_ascii_lowercase();
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
-    while at < text.len() {
-        let found = [lower[at..].find("http://"), lower[at..].find("https://")].into_iter().flatten().min();
-        let Some(offset) = found else { break };
-        let start = at + offset;
-        out.push_str(&text[at..start]);
-        let scheme_len = if lower[start..].starts_with("https://") { 8 } else { 7 };
-        let end = text[start..]
-            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | '>' | ']' | ','))
-            .map_or(text.len(), |i| start + i);
-        let body = &text[start + scheme_len..end];
-        let authority_end = body.find(['/', '?', '#']).unwrap_or(body.len());
-        let host = body[..authority_end].rsplit('@').next().unwrap_or("");
-        out.push_str(&text[start..start + scheme_len]);
-        out.push_str(host);
-        if authority_end < body.len() {
-            out.push_str("/<redacted>");
-        }
-        at = end;
-    }
-    out.push_str(&text[at..]);
-    out
+fn http_status(line: &str) -> Option<u16> {
+    let (_, rest) = line.split_once("HTTP error ")?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::redact_urls;
+    use super::*;
 
     #[test]
-    fn drops_credentials_path_and_query_but_keeps_the_host() {
+    fn the_http_status_is_read_from_a_log_line() {
+        assert_eq!(http_status("[warn] ffmpeg: https: HTTP error 403 Forbidden"), Some(403));
+        assert_eq!(http_status("[warn] ffmpeg: https: HTTP error"), None);
+        assert_eq!(http_status("[info] cplayer: Opening done"), None);
+    }
+
+    #[test]
+    fn tracks_are_read_from_what_mpv_answers() {
+        let json = r#"[
+            {"id":1,"type":"video","selected":true,"codec":"h264","demux-w":1920},
+            {"id":2,"type":"audio","lang":"fre","title":"VF","selected":false,"codec":"aac"},
+            {"id":1,"type":"sub"}
+        ]"#;
+        let tracks: Vec<Track> = serde_json::from_str(json).unwrap();
+        let track = |id, kind, lang: Option<&str>, title: Option<&str>, selected| Track {
+            id,
+            kind,
+            lang: lang.map(Into::into),
+            title: title.map(Into::into),
+            selected,
+        };
         assert_eq!(
-            redact_urls("https://user:pass@host.example:8080/live/u/p/1.m3u8?token=abc"),
-            "https://host.example:8080/<redacted>"
+            tracks,
+            [
+                track(1, TrackKind::Video, None, None, true),
+                track(2, TrackKind::Audio, Some("fre"), Some("VF"), false),
+                track(1, TrackKind::Sub, None, None, false),
+            ]
         );
-        assert_eq!(redact_urls("http://cf.example/movie/USER/PASS/123.mkv"), "http://cf.example/<redacted>");
-    }
-
-    #[test]
-    fn works_inside_log_lines() {
-        assert_eq!(
-            redact_urls("Opening 'http://a.example/x/y.ts' for reading"),
-            "Opening 'http://a.example/<redacted>' for reading"
-        );
-        assert_eq!(
-            redact_urls("redirect http://a.example/p?x=1, then (https://b.example/q) done"),
-            "redirect http://a.example/<redacted>, then (https://b.example/<redacted>) done"
-        );
-    }
-
-    #[test]
-    fn leaves_other_text_and_bare_hosts_alone() {
-        assert_eq!(redact_urls("no url here"), "no url here");
-        assert_eq!(redact_urls("http://host.example"), "http://host.example");
-        assert_eq!(redact_urls("HTTP://Host.Example/Secret/Path"), "HTTP://Host.Example/<redacted>");
-        assert_eq!(redact_urls(""), "");
-    }
-}
-
-#[cfg(test)]
-mod subtitle_position_tests {
-    use super::subtitle_position;
-
-    #[test]
-    fn text_subtitles_are_raised_by_the_bottom_margin() {
-        assert_eq!(subtitle_position(0.0, Some("subrip")), 100.0);
-        assert!((subtitle_position(0.25, Some("subrip")) - 75.0).abs() < 1e-9);
-        assert!((subtitle_position(0.06, Some("webvtt")) - 94.0).abs() < 1e-9);
-        assert!((subtitle_position(0.1, Some("mov_text")) - 90.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn styled_and_bitmap_subtitles_keep_the_default() {
-        for codec in ["ass", "ssa", "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"] {
-            assert_eq!(subtitle_position(0.25, Some(codec)), 100.0, "{codec}");
-        }
-        assert_eq!(subtitle_position(0.25, None), 100.0);
-    }
-
-    #[test]
-    fn a_wild_margin_cannot_push_subtitles_off_the_window() {
-        assert!(subtitle_position(5.0, Some("subrip")) >= 0.0);
-        assert!(subtitle_position(-1.0, Some("subrip")) <= 100.0);
     }
 }

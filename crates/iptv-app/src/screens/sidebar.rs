@@ -26,7 +26,7 @@ const MOVE: Duration = Duration::from_millis(200);
 const LINKS_HEIGHT: f32 = 64.;
 
 /// Follows `target` in a straight line, over 200 ms.
-pub(super) fn glide(_: &App, cx: &mut Context, target: impl Fn() -> f32 + 'static) -> Signal<f32> {
+pub(super) fn glide(cx: &mut Context, target: impl Fn() -> f32 + 'static) -> Signal<f32> {
     follow(cx, target(), MOVE, Ease::Linear, target)
 }
 
@@ -34,7 +34,7 @@ pub fn sidebar(app: &App) -> View {
     let app = app.clone();
     component(move |cx| {
         // 0 folded, 1 unfolded.
-        let open = glide(&app, cx, with!([app] move || if app.sidebar_folded.get() { 0. } else { 1. }));
+        let open = glide(cx, with!([app] move || if app.sidebar_folded.get() { 0. } else { 1. }));
         let parts = [
             (Kind::Live, Icon::Tv, "TV", ["Browse channels", "Search channels"]),
             (Kind::Movie, Icon::Film, "Movies", ["Browse categories", "Search movies"]),
@@ -185,7 +185,7 @@ fn part(
     let (app, open) = (app.clone(), open.clone());
     component(move |cx| {
         let unfolded = with!([app] move || app.sidebar_parts.with(|parts| parts.contains(&kind)));
-        let turn = glide(&app, cx, with!([unfolded] move || if unfolded() { 1. } else { 0. }));
+        let turn = glide(cx, with!([unfolded] move || if unfolded() { 1. } else { 0. }));
         let chevron =
             icon_plain(Icon::ChevronRight, 16.).reactive_style(move || Styles::new().rotate(turn.get() * FRAC_PI_2));
         let trigger = menu_button(label, 32.)

@@ -73,7 +73,7 @@ fn card_width(app: &App) -> f32 {
 }
 
 fn title_card(app: &App, item: &Item, width: f32) -> View {
-    poster(app, &Rc::new(item.clone()), width, true)
+    poster(app, &Rc::new(item.clone()), width)
 }
 
 /// The middle of the pictures of a row, in parts of their width.
@@ -194,7 +194,7 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
         app.act_undoable(
             move |engine| engine.forget_progress(source_id, kind, &id),
             format!("Removed {} from Continue watching", item.name),
-            App::progress_changed,
+            App::changed,
         );
     });
     let ratio = if entry.duration > 0 { entry.position as f32 / entry.duration as f32 } else { 0. };

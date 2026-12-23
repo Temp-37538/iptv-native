@@ -61,7 +61,6 @@ impl Bars {
         let menus = [cx.state(false), cx.state(false)];
         let (awake, held) = (cx.state(true), cx.state(false));
         let opacity = glide(
-            app,
             cx,
             with!([app, awake, held, menus] move || if shown(&app, &awake, &held, &menus) { 1. } else { 0. }),
         );
@@ -835,14 +834,9 @@ mod tests {
         let track = |lang: Option<&str>, title: Option<&str>| Track {
             id: 3,
             kind: iptv_player::TrackKind::Sub,
-            codec: None,
             lang: lang.map(Into::into),
             title: title.map(Into::into),
-            default: false,
             selected: false,
-            channels: None,
-            width: None,
-            height: None,
         };
         assert_eq!(track_label(&track(Some("fre"), None)), "French");
         assert_eq!(track_label(&track(Some("en"), Some("SDH"))), "English, SDH");
