@@ -35,6 +35,9 @@ const PAGE: u64 = 240;
 /// How long what a provider said of an account is good for.
 const ACCOUNT_FRESH: Duration = Duration::from_secs(600);
 
+/// How long a channel is watched before it counts as such.
+const CHANNEL_WATCHED: Duration = Duration::from_secs(5);
+
 /// A title, wherever it is listed.
 pub type Key = (i64, Kind, String);
 
@@ -419,7 +422,20 @@ impl App {
     pub fn watch_channel(&self, item: Rc<Item>) {
         if self.channel.set(Some(item.clone())) {
             self.play(item.source_id, &item.name, Target::Live { id: item.id.clone() });
+            self.remember_channel(item);
         }
+    }
+
+    /// Kept among the recent ones, unless it is only passed by.
+    fn remember_channel(&self, item: Rc<Item>) {
+        let app = self.clone();
+        self.tasks.spawn(async move {
+            zgx::timer::sleep(CHANNEL_WATCHED).await;
+            if app.channel.with_untracked(|now| now.as_ref() == Some(&item)) {
+                let (source, id) = (item.source_id, item.id.clone());
+                app.attempt(move |engine| engine.channel_watched(source, &id), |_, _| {});
+            }
+        });
     }
 
     /// Whether what plays shows in its page, when not in full screen.
