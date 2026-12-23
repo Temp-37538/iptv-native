@@ -2,7 +2,7 @@
 
 Lecteur IPTV natif en Rust, sans serveur : interface zgx, lecture mpv, données locales.
 
-Le dépôt contient l'application, son moteur, un outil en ligne de commande pour l'essayer, et les tests vidéo. L'application affiche la vidéo dans sa propre fenêtre ; l'outil en ligne de commande l'ouvre dans une fenêtre mpv à part.
+Le dépôt contient l'application, son moteur et un outil en ligne de commande pour l'essayer. L'application affiche la vidéo dans sa propre fenêtre ; l'outil en ligne de commande l'ouvre dans une fenêtre mpv à part.
 
 ## Application
 
@@ -72,23 +72,3 @@ cargo clippy -p iptv-app -p iptv-core -p iptv-player -p iptv-cli --all-targets -
 ```
 
 Sous Linux, l'application et l'outil oublient les comptes en se fermant : seul le coffre de Windows est géré. L'application y demande aussi une session D-Bus. `IPTV_DOSSIER` choisit un autre dossier de données.
-
-## Tests vidéo
-
-Question : mpv peut-il afficher sa vidéo dans la fenêtre du framework, avec des boutons par-dessus, de façon fluide sous Windows ?
-
-- `spikes/video` : test 1, avec zgx (le choix préféré).
-- `spikes/video-gpui` : test 1 bis, avec GPUI (le plan B).
-- `spikes/commun` : ce que les deux partagent.
-
-### Lancer sous Windows
-
-1. Onglet **Actions**, workflow **Tests video**, dernière exécution : télécharger `test-1-zgx` et `test-1bis-gpui`.
-2. Extraire chaque archive dans son dossier et lancer le `.exe`. `test.mp4` démarre tout seul.
-3. Pour un vrai flux : coller l'adresse dans la fenêtre du test 1, ou lancer `test-video-gpui.exe "http://..."`.
-
-La ligne du bas donne les chiffres. Le test est réussi si « affichées » reste proche du nombre d'images de la source, en fenêtre comme en plein écran, avec le son. En cas d'échec au démarrage, le message est dans `erreur.txt`, à côté du programme.
-
-### Limites connues
-
-mpv dessine ici en mémoire (`sw`), puis l'image est envoyée à la carte graphique. C'est la voie la plus simple, pas la plus rapide : en 4K elle peut saturer. Cette version de libmpv sait aussi dessiner directement en Direct3D 11, ce qui sera l'étape suivante si besoin.
