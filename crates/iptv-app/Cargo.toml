@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+flate2 = "1.1"
 iptv-core = { path = "../iptv-core" }
 iptv-player = { path = "../iptv-player" }
 zgx = { workspace = true }

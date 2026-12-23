@@ -10,8 +10,10 @@ Le dépôt contient l'application, son moteur, un outil en ligne de commande pou
 
 ### La lancer sous Windows
 
-1. Onglet **Actions**, workflow **Interface**, dernière exécution : télécharger `iptv-native` et extraire tout le contenu.
-2. Lancer `iptv-native.exe`. `libmpv-2.dll` doit rester à côté.
+1. Onglet **Actions**, workflow **Interface**, dernière exécution : télécharger `IPTV-0.1.N.exe`. Chaque version poussée a le sien, gardé 90 jours.
+2. Le lancer : rien à installer ni à extraire. Pour mettre à jour, remplacer le fichier par le nouveau ; les données restent.
+
+L'exe contient `libmpv-2.dll` et le dépose au premier lancement dans `%LOCALAPPDATA%\iptv-native\mpv`. Une construction sans la variable `IPTV_LIBMPV` ne le contient pas : elle le cherche à côté du programme.
 
 Windows peut afficher un avertissement, le programme n'étant pas signé : « Informations complémentaires », puis « Exécuter quand même ». Si rien ne s'ouvre, la raison est dans `%LOCALAPPDATA%\iptv-native\erreur.txt`.
 
