@@ -352,7 +352,8 @@ impl App {
         let app = self.clone();
         self.tasks.spawn(async move {
             zgx::timer::sleep(Duration::from_millis(500)).await;
-            if app.playback.volume_turn.get() == turn {
+            let kept = app.settings.with_untracked(|settings| settings.volume);
+            if app.playback.volume_turn.get() == turn && kept != volume {
                 app.change_settings(move |settings| settings.volume = volume, false);
             }
         });
