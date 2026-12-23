@@ -78,4 +78,4 @@ Le curseur se cache avec les boutons sous Windows seulement (`native.rs`) : zgx 
 - `python3 outils/faux_fournisseur.py` imite un fournisseur sur `http://127.0.0.1:8098`.
 - Sous Linux sans écran : `libdbus-1-dev`, `libmpv2`, `xvfb`, `openbox`, `xdotool`, `libxkbcommon-x11-0` et `imagemagick`. Lancer l'appli dans `dbus-run-session`, avec `IPTV_DOSSIER` pour un dossier jetable et `IPTV_MPV="vo=x11,ao=null"`. Les comptes y sont oubliés à la fermeture.
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings` et `cargo test`, avec les `-p` indiqués dans le `README`.
-- GitHub Actions, workflow **Interface** : construit `iptv-native` (l'exécutable) et `ouverture-windows` (une photo de l'appli ouverte sous Windows). Les essais sous Windows, c'est le propriétaire qui les fait.
+- GitHub Actions, workflow **Interface** : construit `IPTV-Setup-0.1.N.exe` (l'installateur, un par version poussée) et `ouverture-windows` (une photo de l'appli ouverte sous Windows). Les essais sous Windows, c'est le propriétaire qui les fait.
