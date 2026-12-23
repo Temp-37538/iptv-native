@@ -294,16 +294,16 @@ fn playlists(app: &App) -> View {
 }
 
 fn playlist(app: &App, id: i64, name: &str, m3u: bool, cx: &mut Context) -> View {
-    let account = app.watch(cx, move || move |engine: &iptv_core::Engine| engine.account(id));
+    app.check_account(id);
     let kind = if m3u { "M3U" } else { "Xtream" };
-    let status = text_signal(move || match account.get() {
+    let status = text_signal(with!([app] move || match app.account(id) {
         Load::Ready(account) => match account.as_ref() {
             Some(account) => format!("{kind} · {}", subscription(account)),
             None => kind.to_owned(),
         },
         Load::Wait => kind.to_owned(),
         Load::Failed(_) => format!("{kind} · Status unavailable"),
-    });
+    }));
     let part = |kind: Kind| {
         ghost(if kind == Kind::Live { "Live TV" } else { kind_name(kind) }).on_click(with!([app] move || {
             app.select_source(id);

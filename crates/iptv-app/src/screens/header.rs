@@ -75,16 +75,11 @@ pub fn header(app: &App) -> View {
         .w_full()
         .h(HEIGHT)
         .shrink_0()
-        .pl(40.)
+        .px(40.)
         .gap(4.)
         .items_center()
         .border_edges(Insets { bottom: 1., ..Default::default() })
         .border_color(rgb(BORDER))
-        // Clear of the window's own buttons.
-        .reactive_style(with!([app] move || {
-            let buttons = app.controls.get().map_or(0., |buttons| buttons.width + 24.);
-            Styles::new().pr(buttons.max(40.))
-        }))
         .window_drag()
         .child(
             switch(trail, with!([app] move |(crumbs, narrow), _| breadcrumb(&app, crumbs, narrow)))

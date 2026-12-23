@@ -1,20 +1,24 @@
 //! What the screens share: the engine, where the user is, what is playing.
-use crate::{bridge, media::Images, playback::Playback};
-use iptv_core::{Engine, Error, Item, ItemQuery, Kind, Settings, Sort, Source, SourceType, Target};
+use crate::{
+    bridge,
+    media::Images,
+    playback::Playback,
+    screens::shell::{SIDEBAR_FOLDED, SIDEBAR_WIDTH},
+};
+use iptv_core::{Account, Engine, Error, Item, ItemQuery, Kind, Settings, Sort, Source, SourceType, Target};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     future::Future,
     ops::Deref,
     rc::Rc,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use zgx::{
     background::BackgroundPool,
     compose::Context,
     reactive::{Runtime, Signal},
-    scene::Rect,
 };
 use zgx_components::{Toast, ToastKind, Toaster};
 use zgx_desktop::{TaskSpawner, WindowHandle};
@@ -26,6 +30,8 @@ macro_rules! with {
 }
 
 const PAGE: u64 = 240;
+/// How long what a provider said of an account is good for.
+const ACCOUNT_FRESH: Duration = Duration::from_secs(600);
 
 /// A title, wherever it is listed.
 pub type Key = (i64, Kind, String);
@@ -112,8 +118,6 @@ pub struct Shared {
     pub runtime: Runtime,
     pub tasks: TaskSpawner,
     pub viewport: Signal<(f32, f32)>,
-    /// The window's own buttons, over the header.
-    pub controls: Signal<Option<Rect>>,
     pool: BackgroundPool,
 
     pub route: Signal<Route>,
@@ -125,6 +129,9 @@ pub struct Shared {
     pub channel: Signal<Option<Rc<Item>>>,
 
     pub sources: Signal<Vec<Source>>,
+    /// What the provider last said of each account, and when it was asked.
+    accounts: Signal<HashMap<i64, Load<Option<Account>>>>,
+    accounts_asked: RefCell<HashMap<i64, Instant>>,
     pub source: Signal<Option<i64>>,
     /// The source being synchronised and how far it is.
     pub syncing: Signal<Option<(i64, String)>>,
@@ -136,6 +143,8 @@ pub struct Shared {
     pub theme_turns: Cell<bool>,
     pub settings: Signal<Settings>,
     pub sidebar_folded: Signal<bool>,
+    /// How wide it is now, between folded and unfolded as it moves.
+    pub sidebar_width: Signal<f32>,
     /// The parts whose links are unfolded in the sidebar.
     pub sidebar_parts: Signal<Vec<Kind>>,
     pub favorites: Signal<HashSet<Key>>,
@@ -168,7 +177,6 @@ impl App {
         runtime: Runtime,
         tasks: TaskSpawner,
         viewport: Signal<(f32, f32)>,
-        controls: Signal<Option<Rect>>,
         window: WindowHandle,
     ) -> Result<Self, String> {
         let sources = engine.sources().map_err(say)?;
@@ -197,11 +205,14 @@ impl App {
             ahead: RefCell::default(),
             source: r.signal(sources.first().map(|source| source.id)),
             sources: r.signal(sources),
+            accounts: r.signal(HashMap::new()),
+            accounts_asked: RefCell::default(),
             syncing: r.signal(None),
             editing: r.signal(None),
             deleting: r.signal(None),
             theme_turns: Cell::new(false),
             sidebar_folded: r.signal(settings.sidebar_folded),
+            sidebar_width: r.signal(if settings.sidebar_folded { SIDEBAR_FOLDED } else { SIDEBAR_WIDTH }),
             sidebar_parts: r.signal(settings.sidebar_parts.clone()),
             settings: r.signal(settings),
             favorites: r.signal(HashSet::new()),
@@ -216,7 +227,6 @@ impl App {
             images,
             tasks,
             viewport,
-            controls,
             runtime: runtime.clone(),
         }));
         app.refresh_lists();
@@ -450,8 +460,47 @@ impl App {
         }
     }
 
+    /// The account of a source as last known, `None` for an M3U file.
+    pub fn account(&self, id: i64) -> Load<Option<Account>> {
+        self.accounts.with(|accounts| accounts.get(&id).cloned()).unwrap_or(Load::Wait)
+    }
+
+    /// Asks the provider about an account, unless it just did. What is known
+    /// stays in sight meanwhile.
+    pub fn check_account(&self, id: i64) {
+        if self.accounts_asked.borrow().get(&id).is_some_and(|asked| asked.elapsed() < ACCOUNT_FRESH) {
+            return;
+        }
+        let asked = Instant::now();
+        self.accounts_asked.borrow_mut().insert(id, asked);
+        self.attempt(
+            move |engine| engine.account(id),
+            move |app, answer| {
+                // The account changed since: another answer is to come.
+                if app.accounts_asked.borrow().get(&id) != Some(&asked) {
+                    return;
+                }
+                let answer = match answer {
+                    Ok(account) => Load::Ready(Rc::new(account)),
+                    Err(error) => {
+                        app.accounts_asked.borrow_mut().remove(&id);
+                        Load::Failed(error)
+                    }
+                };
+                app.accounts.update(|accounts| {
+                    accounts.insert(id, answer);
+                });
+            },
+        );
+    }
+
     /// After a source was added, or its account changed.
     pub fn source_ready(&self, id: i64) {
+        self.accounts.update(|accounts| {
+            accounts.remove(&id);
+        });
+        self.accounts_asked.borrow_mut().remove(&id);
+        self.check_account(id);
         self.refresh_sources();
         self.editing.set(None);
         if self.source.get_untracked() != Some(id) {

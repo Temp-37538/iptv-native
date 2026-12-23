@@ -23,18 +23,17 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
         let id = app.source.get();
         app.sources.with(|all| all.iter().find(|source| Some(source.id) == id).map(|source| source.name.clone()))
     });
-    let account = app.watch(
-        cx,
-        with!([app] move || {
-            let id = app.source.get();
-            move |engine: &iptv_core::Engine| id.map_or(Ok(None), |id| engine.account(id))
-        }),
-    );
-    let about = text_signal(move || match account.get() {
+    let effect = app.runtime.effect(with!([app] move || {
+        if let Some(id) = app.source.get() {
+            app.check_account(id);
+        }
+    }));
+    cx.retain(effect);
+    let about = text_signal(with!([app] move || match app.source.get().map_or(Load::Wait, |id| app.account(id)) {
         Load::Ready(account) => account.as_ref().as_ref().map(subscription).unwrap_or_default(),
         Load::Wait => String::new(),
         Load::Failed(_) => "Status unavailable".into(),
-    });
+    }));
     let header = switch(name, |name, _| page_title(name.unwrap_or_default()));
     let header = column()
         .w_full()

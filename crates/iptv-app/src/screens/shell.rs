@@ -16,6 +16,8 @@ use zgx::{
 pub const SIDEBAR_WIDTH: f32 = 256.;
 /// Folded to its icons.
 pub const SIDEBAR_FOLDED: f32 = 48.;
+/// The strip above everything, for the window's own buttons and to move it.
+pub const TITLE_BAR: f32 = 32.;
 /// The buttons on the side of a mouse, as zgx numbers them everywhere.
 const MOUSE_BACK: PointerButton = PointerButton::Other(4);
 const MOUSE_FORWARD: PointerButton = PointerButton::Other(5);
@@ -24,8 +26,7 @@ pub const MARGINS: f32 = 80.;
 
 /// The room right of the sidebar.
 pub fn main_width(app: &App) -> f32 {
-    let sidebar = if app.sidebar_folded.get() { SIDEBAR_FOLDED } else { SIDEBAR_WIDTH };
-    app.viewport.get().0 - sidebar
+    app.viewport.get().0 - app.sidebar_width.get()
 }
 
 pub fn shell(app: &App) -> View {
@@ -99,5 +100,9 @@ fn inside(app: &App) -> View {
         .flex_grow(1.)
         .flex_basis(0.),
     );
-    row().w_full().h_full().items_stretch().child(sidebar(app)).child(main)
+    let screens = row().w_full().flex_grow(1.).flex_basis(0.).min_h(0.).items_stretch().child(sidebar(app)).child(main);
+    let strip = div().w_full().shrink_0().bg(rgb(SIDEBAR)).window_drag().reactive_style(with!([app] move || {
+        Styles::new().h(if app.playback.fullscreen.get() { 0. } else { TITLE_BAR })
+    }));
+    column().items_stretch().child(strip).child(screens)
 }
