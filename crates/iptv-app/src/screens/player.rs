@@ -44,6 +44,8 @@ struct Bars {
     app: App,
     awake: Signal<bool>,
     held: Signal<bool>,
+    /// The mouse is on the player: elsewhere its cursor never hides.
+    over: Signal<bool>,
     menus: [Signal<bool>; 2],
     /// From 0, gone, to 1: the controls come and go in a fade.
     opacity: Signal<f32>,
@@ -61,7 +63,16 @@ impl Bars {
             cx,
             with!([app, awake, held, menus] move || if shown(&app, &awake, &held, &menus) { 1. } else { 0. }),
         );
-        Self { app: app.clone(), awake, held, menus, opacity, scrub: cx.state(None), turn: Rc::default() }
+        Self {
+            app: app.clone(),
+            awake,
+            held,
+            over: cx.state(false),
+            menus,
+            opacity,
+            scrub: cx.state(None),
+            turn: Rc::default(),
+        }
     }
 
     fn shown(&self) -> bool {
@@ -161,6 +172,15 @@ fn keyboard_and_mouse(app: &App, bars: Bars, view: View) -> View {
         .focus(|s| s.stroke(0., rgba(0), StrokeAlign::Inside))
         .on_event(keys)
         .on_event(with!([bars] move |event| {
+            match event.event {
+                InputEvent::PointerEnter => {
+                    bars.over.set(true);
+                }
+                InputEvent::PointerLeave => {
+                    bars.over.set(false);
+                }
+                _ => {}
+            }
             let moved = matches!(event.event, InputEvent::PointerMove { .. } | InputEvent::PointerDown { .. });
             if moved && event.phase != EventPhase::Bubble {
                 bars.wake();
@@ -179,14 +199,13 @@ fn keyboard_and_mouse(app: &App, bars: Bars, view: View) -> View {
             player.retain(app.runtime.effect(with!([app, take_keyboard] move || {
                 app.playback.stage.with(|_| take_keyboard());
             })));
-            let cursor = CursorHider::default();
-            player.retain(app.runtime.effect(move || {
-                let shown = bars.shown();
-                cursor.hide(!shown);
-                if !shown {
+            player.retain(app.runtime.effect(with!([bars] move || {
+                if !bars.shown() {
                     take_keyboard();
                 }
-            }));
+            })));
+            let cursor = CursorHider::default();
+            player.retain(app.runtime.effect(move || cursor.hide(!bars.shown() && bars.over.get())));
         })
 }
 
