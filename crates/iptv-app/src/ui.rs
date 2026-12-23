@@ -298,16 +298,16 @@ pub fn small(label: &str) -> View {
     base(label).size(32., 32.).rounded(6.).hover(|s| s.bg(rgb(RAISED))).active(|s| s.bg(rgb(RAISED_MORE)))
 }
 
-/// A choice among a few: a word, framed when it is the one.
+/// A choice among a few: a word in a thick frame, brighter when it is the one.
 pub fn choice(label: &str, chosen: impl Fn() -> bool + 'static) -> View {
     base(label)
-        .h(32.)
+        .h(34.)
         .px(12.)
         .rounded(6.)
-        .border_1()
+        .border(2.)
         .reactive_style(move || match chosen() {
-            true => Styles::new().bg(fade(RAISED, 0.6)).border_color(fade(TEXT, 0.3)).text_color(rgb(TEXT)),
-            false => Styles::new().bg(rgba(0)).border_color(rgba(0)).text_color(rgb(MUTED)),
+            true => Styles::new().bg(fade(RAISED, 0.6)).border_color(fade(TEXT, 0.45)).text_color(rgb(TEXT)),
+            false => Styles::new().bg(rgba(0)).border_color(rgb(BORDER)).text_color(rgb(MUTED)),
         })
         .hover(|s| s.text_color(rgb(TEXT)))
         .child(text(label.to_owned()).text_size(14.).font_weight(500))

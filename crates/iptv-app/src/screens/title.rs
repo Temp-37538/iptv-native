@@ -428,7 +428,7 @@ fn series_page(
         let target = Target::Episode { series_id: item.id.clone(), id: id.clone() };
         let title = format!("{name} {}", episode_label(season.number, episode.number));
         let play = with!([app, item] move || app.play_title(&item, &title, target.clone()));
-        Some(resume_button(what, &place, show.progress.get(id).copied()).on_click(play))
+        Some(resume_button(&app, what, &place, show.progress.get(id).copied()).on_click(play))
     });
     let next =
         switch_or_none(with!([latest] move || latest.get()), with!([newest] move |answer, _| next(&newest(answer))));
@@ -456,7 +456,7 @@ fn series_page(
 }
 
 /// The episode to go on with, under the poster.
-fn resume_button(what: &str, place: &str, resume: Option<Resume>) -> View {
+fn resume_button(app: &App, what: &str, place: &str, resume: Option<Resume>) -> View {
     let ratio = resume
         .filter(|r| !r.completed && r.position > 0 && r.duration > 0)
         .map(|r| r.position as f32 / r.duration as f32);
@@ -484,7 +484,9 @@ fn resume_button(what: &str, place: &str, resume: Option<Resume>) -> View {
                 .child(text(place.to_owned()).text_size(14.).line_height(20.).font_weight(500).truncate()),
         )
         .when_some(ratio, |view, ratio| {
-            view.child(row().absolute().left(0.).bottom(0.).child(bar(ratio, POSTER_ALONE).h(2.)))
+            // As wide as the poster over it, inside the border.
+            let line = switch(with!([app] move || poster_width(&app) - 2.), move |width, _| bar(ratio, width).h(2.));
+            view.child(row().absolute().left(0.).bottom(0.).child(line))
         });
     tinted(view, fade(RAISED, 0.), fade(RAISED, 0.4))
 }

@@ -105,16 +105,16 @@ pub fn header(app: &App) -> View {
         .child(home)
 }
 
-/// A square button whose outline shows where to click, orange under the
+/// A wide button whose thick outline shows where to click, orange under the
 /// pointer.
 fn framed(symbol: Icon, label: &str) -> View {
     let view = plain(label)
-        .size(36., 36.)
+        .size(60., 36.)
         .shrink_0()
         .rounded(8.)
         .items_center()
         .justify_center()
-        .border_1()
+        .border(2.)
         .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Outside))
         .child(icon_plain(symbol, 16.));
     on_hover(view, |part| {

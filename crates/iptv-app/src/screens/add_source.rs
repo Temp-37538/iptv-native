@@ -51,17 +51,11 @@ fn choice(app: &App, cx: &mut Context) -> View {
             "Import your playlist from an M3U URL link provided by your IPTV service",
         ));
     let content = column()
-        .items_center()
-        .child(page_title("Add playlist").text_align(TextAlign::Center))
-        .child(
-            muted("Choose how you want to add your IPTV playlist to get started", 16.)
-                .text_align(TextAlign::Center)
-                .pt(8.)
-                .pb(32.),
-        )
+        .items_start()
+        .child(page_title("Add playlist"))
+        .child(muted("Choose how you want to add your IPTV playlist to get started", 16.).pt(8.).pb(32.))
         .child(cards);
-    let height = with!([app] move || Styles::new().min_h((app.viewport.get().1 * 0.8 - super::header::HEIGHT).max(0.)));
-    page(cx.state(0.), content.justify_center().reactive_style(height))
+    page(cx.state(0.), content)
 }
 
 fn card(app: &App, kind: SourceType, symbol: Icon, about: &str) -> View {
@@ -228,5 +222,5 @@ fn form(app: &App, kind: SourceType, cx: &mut Context) -> View {
         .child(page_title(title(kind)).pt(16.))
         .child(muted(about, 14.).pt(8.).line_height(20.).text_wrap(true))
         .child(fields.pt(32.).child(name).child(send.w_full().pt(8.)).child(message(error)).on_event(on_key));
-    page(cx.state(0.), column().items_center().child(content))
+    page(cx.state(0.), column().items_start().child(content))
 }
