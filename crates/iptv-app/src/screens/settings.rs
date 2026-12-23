@@ -1,5 +1,9 @@
 //! The sources, playback, the adult lock and the hidden categories.
-use super::{cards::kind_name, home::subscription, parts::*};
+use super::{
+    cards::{content_width, kind_name},
+    home::subscription,
+    parts::*,
+};
 use crate::{
     app::{App, Peek, Route},
     clock,
@@ -18,17 +22,30 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
     .flex_col()
     .w_full()
     .items_stretch();
-    let add = primary(Some(Icon::Plus), "Add playlist").on_click(with!([app] move || app.go(Route::AddSource(None))));
-    let content = column()
-        .max_w(820.)
-        .gap(40.)
-        .items_stretch()
-        .child(page_title("Settings"))
-        .child(part("Appearance", appearance(app)))
-        .child(part("Playlists", column().w_full().gap(16.).items_stretch().child(sources).child(row().child(add))))
-        .child(part("Playback", playback(app, cx)))
-        .child(part("Content", hidden(app, cx)));
-    page(cx.state(0.), content)
+    let add = outline(Icon::Plus, "Add playlist").on_click(with!([app] move || app.go(Route::AddSource(None))));
+    let half = |first: View, second: View| {
+        column().gap(40.).items_stretch().child(first).child(second).reactive_style(with!([app] move || {
+            match in_two(&app) {
+                true => Styles::new().flex_grow(1.).flex_basis(0.).min_w(0.),
+                false => Styles::new().w_full(),
+            }
+        }))
+    };
+    let sources = column().w_full().gap(16.).items_stretch().child(sources).child(row().child(add));
+    let parts = div()
+        .child(half(part("Appearance", appearance(app)), part("Playlists", sources)))
+        .child(half(part("Playback", playback(app, cx)), part("Content", hidden(app, cx))))
+        .reactive_style(with!([app] move || match in_two(&app) {
+            true => Styles::new().w_full().flex_row().items_start().gap(80.),
+            false => Styles::new().w_full().max_w(820.).flex_col().items_stretch().gap(40.),
+        }));
+    page(cx.state(0.), column().gap(40.).items_start().child(page_title("Settings")).child(parts))
+}
+
+/// The parts are side by side where one column would leave half the window
+/// empty.
+fn in_two(app: &App) -> bool {
+    content_width(app) >= 1240.
 }
 
 /// A source as a key, whole: a new name or date makes a new card.
@@ -104,34 +121,35 @@ fn source_card(app: &App, source: Source) -> View {
     )
 }
 
-/// A switch with what it does.
+/// A box to tick, with what it does: the whole line takes the click.
 fn toggle(title: &str, about: &str, on: Signal<bool>) -> View {
     let state = on.clone();
-    row()
+    plain(title.to_owned())
+        .role(zgx::semantics::Role::CheckBox)
         .w_full()
         .gap(24.)
         .items_center()
+        .justify_start()
+        .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Outside))
         .child(
             column()
                 .flex_grow(1.)
                 .flex_basis(0.)
+                .min_w(0.)
                 .gap(3.)
+                .items_start()
                 .child(text(title.to_owned()).font_weight(500))
                 .child(muted(about, 13.).text_wrap(true)),
         )
-        .child(
-            plain(title.to_owned())
-                .role(zgx::semantics::Role::Switch)
-                .rounded(13.)
-                .shrink_0()
-                .child(switch_mark(move || state.get(), 44., 20., 3., SWITCH_OFF))
-                .on_click(with!([on] move || { on.update(|on| *on = !*on); })),
-        )
+        .child(tick_box(move || state.get()))
+        .on_click(move || {
+            on.update(|on| *on = !*on);
+        })
 }
 
 fn appearance(app: &App) -> View {
-    let choice = |label: &str, theme: Theme| {
-        pill(label, with!([app] move || app.settings.with(|settings| settings.theme == theme)))
+    let theme = |label: &str, theme: Theme| {
+        choice(label, with!([app] move || app.settings.with(|settings| settings.theme == theme)))
             .on_click(with!([app] move || app.change_settings(move |settings| settings.theme = theme, false)))
     };
     block().child(
@@ -140,8 +158,8 @@ fn appearance(app: &App) -> View {
             .gap(8.)
             .items_center()
             .child(text("Theme").font_weight(500).flex_grow(1.).flex_basis(0.))
-            .child(choice("Dark", Theme::Dark))
-            .child(choice("Light", Theme::Light)),
+            .child(theme("Dark", Theme::Dark))
+            .child(theme("Light", Theme::Light)),
     )
 }
 
@@ -170,10 +188,15 @@ fn playback(app: &App, cx: &mut Context) -> View {
                 .gap(24.)
                 .items_center()
                 .child(text("Starting volume").font_weight(500).flex_grow(1.).flex_basis(0.))
-                .child(slider("Volume", volume.clone(), 0. ..=100.).w(220.))
+                .child(bare_slider("Volume", volume.clone()).w(220.))
                 .child(text_signal(move || format!("{:.0}%", volume.get())).text_color(rgb(MUTED)).w(48.)),
         )
         .child(toggle("Auto next", "The next episode starts when the previous one ends.", auto_next))
+}
+
+/// zgx's slider without the box around it.
+fn bare_slider(label: &str, value: Signal<f32>) -> View {
+    slider(label, value, 0. ..=100.).h(20.).p(0.).bg(rgba(0)).border(0.).cursor(Cursor::Pointer)
 }
 
 fn hidden(app: &App, cx: &mut Context) -> View {
@@ -219,7 +242,7 @@ fn hidden(app: &App, cx: &mut Context) -> View {
                             .items_center()
                             .child(text(category.name.clone()).truncate().flex_grow(1.).flex_basis(0.))
                             .child(muted(kind_name(kind), 12.))
-                            .child(secondary(None, "Show").h(32.).on_click(show))
+                            .child(ghost("Show").on_click(show))
                     })
                     .collect::<Vec<_>>(),
             )

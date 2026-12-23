@@ -2,16 +2,26 @@
 use super::add_source;
 use crate::{
     app::{App, Route},
-    motion::opening,
+    motion::{on_hover, opening},
     ui::{rgb, *},
     with,
 };
 use iptv_core::Kind;
-use zgx::{compose::prelude::*, scene::Insets};
+use zgx::{compose::prelude::*, scene::Insets, theme::mix};
 
 pub const HEIGHT: f32 = 64.;
 /// Under this window width, the crumbs in the middle go behind a menu.
 const ALL_CRUMBS: f32 = 1024.;
+/// From this one on, long names have room.
+const LONG_CRUMBS: f32 = 1536.;
+
+/// What the crumbs have.
+#[derive(Clone, Copy, PartialEq)]
+enum Room {
+    Few,
+    All,
+    Long,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 struct Crumb {
@@ -68,9 +78,14 @@ pub fn header(app: &App) -> View {
             _ => app.source.get(),
         };
         let source = app.sources.with(|all| all.iter().find(|s| Some(s.id) == id).map(|s| s.name.clone()));
-        (crumbs(&route, source), app.viewport.get().0 < ALL_CRUMBS)
+        let room = match app.viewport.get().0 {
+            LONG_CRUMBS.. => Room::Long,
+            ALL_CRUMBS.. => Room::All,
+            _ => Room::Few,
+        };
+        (crumbs(&route, source), room)
     });
-    let home = ghost(Icon::Home, "Home").on_click(with!([app] move || app.go(Route::Home))).tooltip("Home");
+    let home = framed(Icon::Home, "Home").on_click(with!([app] move || app.go(Route::Home))).tooltip("Home");
     row()
         .w_full()
         .h(HEIGHT)
@@ -82,12 +97,33 @@ pub fn header(app: &App) -> View {
         .border_color(rgb(BORDER))
         .window_drag()
         .child(
-            switch(trail, with!([app] move |(crumbs, narrow), _| breadcrumb(&app, crumbs, narrow)))
+            switch(trail, with!([app] move |(crumbs, room), _| breadcrumb(&app, crumbs, room)))
                 .flex_grow(1.)
                 .flex_basis(0.)
                 .min_w(0.),
         )
         .child(home)
+}
+
+/// A square button whose outline shows where to click, orange under the
+/// pointer.
+fn framed(symbol: Icon, label: &str) -> View {
+    let view = plain(label)
+        .size(36., 36.)
+        .shrink_0()
+        .rounded(8.)
+        .items_center()
+        .justify_center()
+        .border_1()
+        .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Outside))
+        .child(icon_plain(symbol, 16.));
+    on_hover(view, |part| {
+        Styles::new().border_color(mix(fade(TEXT, 0.45), rgb(PRIMARY), part)).text_color(mix(
+            rgb(TEXT),
+            rgb(PRIMARY),
+            part,
+        ))
+    })
 }
 
 /// A square button with an icon, as the site's in its header and sidebar.
@@ -107,10 +143,11 @@ pub fn ghost_frame(label: &str) -> View {
     tinted(view, fade(RAISED, 0.), fade(RAISED, 0.5))
 }
 
-fn breadcrumb(app: &App, crumbs: Vec<Crumb>, narrow: bool) -> View {
+fn breadcrumb(app: &App, crumbs: Vec<Crumb>, room: Room) -> View {
     let last = crumbs.len() - 1;
     // The first, the parent and the current page always show.
-    let middle = if narrow { 1..last.max(2) - 1 } else { 1..1 };
+    let middle = if room == Room::Few { 1..last.max(2) - 1 } else { 1..1 };
+    let widest = if room == Room::Long { 384. } else { 192. };
     let mut parts = Vec::new();
     for (at, crumb) in crumbs.iter().enumerate() {
         if middle.contains(&at) {
@@ -123,7 +160,7 @@ fn breadcrumb(app: &App, crumbs: Vec<Crumb>, narrow: bool) -> View {
         if at > 0 {
             parts.push(separator());
         }
-        let label = text(crumb.label.clone()).truncate().max_w(192.);
+        let label = text(crumb.label.clone()).truncate().max_w(widest);
         parts.push(if at == last {
             label.text_color(rgb(TEXT)).tooltip(crumb.label.clone())
         } else {
@@ -155,7 +192,7 @@ fn hidden_crumbs(app: &App, crumbs: Vec<Crumb>) -> View {
             .hover(|s| s.text_color(rgb(TEXT)))
             .child(icon_plain(Icon::Ellipsis, 16.));
         let entries = crumbs.into_iter().map(|Crumb { label, route }| {
-            menu_item(label.clone())
+            entry(label.clone())
                 .px(8.)
                 .py(6.)
                 .rounded(6.)

@@ -1,7 +1,7 @@
 //! One field for the whole catalogue.
 use super::{
     cards::{content_width, kind_icon, kind_name, open},
-    parts::page_header,
+    parts::{in_columns, page_header},
 };
 use crate::{
     app::{App, Peek},
@@ -14,9 +14,16 @@ use std::{rc::Rc, time::Duration};
 use zgx::compose::prelude::*;
 
 const LIMIT: u64 = 60;
-/// From this width on, the results are on two columns.
-const TWO_COLUMNS: f32 = 720.;
 const KINDS: [Kind; 3] = [Kind::Live, Kind::Movie, Kind::Series];
+
+fn columns(width: f32) -> usize {
+    match width {
+        2200.0.. => 4,
+        1240.0.. => 3,
+        720.0.. => 2,
+        _ => 1,
+    }
+}
 
 pub fn screen(app: &App, cx: &mut Context) -> View {
     // Searched once the typing pauses.
@@ -61,8 +68,8 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
         let name = app.sources.with(|all| all.iter().find(|s| Some(s.id) == id).map(|s| s.name.clone()));
         name.map_or_else(String::new, |name| format!("Search channels, movies, and series from {name}."))
     });
-    let choice = |kind: Option<Kind>, label: &'static str| {
-        pill(label, with!([app] move || app.query_kind.get() == kind)).on_click(with!([app] move || {
+    let only = |kind: Option<Kind>, label: &'static str| {
+        choice(label, with!([app] move || app.query_kind.get() == kind)).on_click(with!([app] move || {
             app.query_kind.set(kind);
         }))
     };
@@ -84,10 +91,10 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
                 .child(
                     row()
                         .gap(8.)
-                        .child(choice(None, "All"))
-                        .child(choice(Some(Kind::Live), "Channels"))
-                        .child(choice(Some(Kind::Movie), "Movies"))
-                        .child(choice(Some(Kind::Series), "Series")),
+                        .child(only(None, "All"))
+                        .child(only(Some(Kind::Live), "Channels"))
+                        .child(only(Some(Kind::Movie), "Movies"))
+                        .child(only(Some(Kind::Series), "Series")),
                 ),
         )
         .child(page(app.search_offset.clone(), results))
@@ -132,21 +139,13 @@ fn results(app: &App, found: &[Vec<Item>], wanted: &str) -> View {
             .child(text(kind_name(*kind)).text_size(18.).font_weight(600).letter_spacing(-0.45).heading(2))
             .child(muted(format!("({}{more})", items.len()), 14.));
         let items: Vec<Rc<Item>> = items.iter().cloned().map(Rc::new).collect();
-        let lines = switch(
-            with!([app] move || if content_width(&app) >= TWO_COLUMNS { 2 } else { 1 }),
-            with!([app] move |columns, _| {
-                let lines = items.chunks(columns).map(|line| {
-                    let missing = columns - line.len();
-                    row()
-                        .w_full()
-                        .gap(32.)
-                        .children(line.iter().map(|item| result(&app, item)).collect::<Vec<_>>())
-                        .children((0..missing).map(|_| div().flex_grow(1.).flex_basis(0.)).collect::<Vec<_>>())
-                });
-                column().w_full().items_stretch().children(lines.collect::<Vec<_>>())
-            }),
+        let count = items.len();
+        let lines = in_columns(
+            with!([app] move || columns(content_width(&app))),
+            count,
+            with!([app] move |at| result(&app, &items[at])),
         );
-        column().w_full().gap(12.).items_stretch().child(title).child(lines.w_full())
+        column().w_full().gap(12.).items_stretch().child(title).child(lines)
     });
     column().w_full().gap(32.).items_stretch().children(parts.collect::<Vec<_>>())
 }
@@ -170,9 +169,7 @@ fn result(app: &App, item: &Rc<Item>) -> View {
             row().items_center().justify_center().child(icon(symbol, 24., FAINT))
         }));
     plain(item.name.clone())
-        .flex_grow(1.)
-        .flex_basis(0.)
-        .min_w(0.)
+        .w_full()
         .py(8.)
         .gap(16.)
         .items_center()

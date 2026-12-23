@@ -854,6 +854,42 @@ impl Engine {
         Ok(entries)
     }
 
+    /// Remembers that a channel was watched just now.
+    pub fn channel_watched(&self, source_id: i64, id: &str) -> Result<()> {
+        self.store().save_channel(source_id, id, now_ms())
+    }
+
+    /// The channels last watched, from every source, latest first.
+    pub fn recent_channels(&self, limit: usize) -> Result<Vec<Item>> {
+        let store = self.store();
+        let mut open = Vec::new();
+        for item in store.watched_channels()? {
+            if open.len() == limit {
+                break;
+            }
+            match self.check_open(&store, item.source_id, Kind::Live, &item.id) {
+                Ok(()) => open.push(item),
+                Err(Error::Blocked) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(open)
+    }
+
+    /// What the providers added last, from every source, latest first. Those
+    /// that give no date have nothing here.
+    pub fn recently_added(&self, kind: Kind, limit: usize) -> Result<Vec<Item>> {
+        let mut all = Vec::new();
+        for source in self.sources()? {
+            let sort = Sort::Recent;
+            let query = ItemQuery { source_id: source.id, kind, category: None, sort, offset: 0, limit: limit as u64 };
+            all.extend(self.items(&query)?.into_iter().filter(|item| item.added.is_some()));
+        }
+        all.sort_by_key(|item| std::cmp::Reverse(item.added));
+        all.truncate(limit);
+        Ok(all)
+    }
+
     /// Takes a title off "continue watching": a film loses its position, a
     /// series the progress of all its episodes.
     pub fn forget_progress(&self, source_id: i64, kind: Kind, id: &str) -> Result<Before> {

@@ -75,9 +75,9 @@ pub fn edit_source(app: &App) -> View {
         modal("Source", open)
             .reactive_style(style)
             .on_dismiss(close)
-            .w(462.)
+            .w(502.)
             .p(0.)
-            .bg(rgb(OVERLAY))
+            .bg(rgb(BACKGROUND))
             .rounded(12.)
             .border_1()
             .border_color(rgb(BORDER))
@@ -134,6 +134,7 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
         });
     });
 
+    let half = |label: &str, input: View| labelled(label, input).flex_grow(1.).flex_basis(0.).min_w(0.);
     let fields = column().w_full().gap(16.).items_stretch();
     let fields = if is_xtream {
         fields
@@ -141,11 +142,17 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
                 "Server URL",
                 icon_field(Icon::Globe, "Server URL", "http://example.com:8080", server, |f| f),
             ))
-            .child(labelled("Username", icon_field(Icon::User, "Username", "Enter your username", username, |f| f)))
-            .child(labelled(
-                "Password",
-                icon_field(Icon::Lock, "Password", "Enter your password", password, |f| f.secure(true)),
-            ))
+            // Side by side: the whole form fits in the smallest window.
+            .child(
+                row()
+                    .w_full()
+                    .gap(16.)
+                    .child(half("Username", icon_field(Icon::User, "Username", "Enter your username", username, |f| f)))
+                    .child(half(
+                        "Password",
+                        icon_field(Icon::Lock, "Password", "Enter your password", password, |f| f.secure(true)),
+                    )),
+            )
     } else {
         fields.child(labelled(
             "M3U URL",
@@ -154,7 +161,7 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
     };
     let on_key = on_enter(submit.clone());
     column()
-        .w(460.)
+        .w(500.)
         .p(28.)
         .gap(18.)
         .items_stretch()
@@ -175,7 +182,7 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
                 .pt(4.)
                 .gap(10.)
                 .justify_end()
-                .child(secondary(None, "Cancel").on_click(with!([app] move || { app.editing.set(None); })))
+                .child(quiet("Cancel").on_click(with!([app] move || { app.editing.set(None); })))
                 .child(switch(with!([busy] move || busy.get()), move |busy, _| {
                     primary(None, if busy { "Checking..." } else { "Save changes" })
                         .disabled(busy)
@@ -200,7 +207,7 @@ pub fn delete_source(app: &App) -> View {
             .on_dismiss(close.clone())
             .w(462.)
             .p(0.)
-            .bg(rgb(OVERLAY))
+            .bg(rgb(BACKGROUND))
             .rounded(12.)
             .border_1()
             .border_color(rgb(BORDER))
@@ -219,7 +226,7 @@ pub fn delete_source(app: &App) -> View {
                         .pt(4.)
                         .gap(10.)
                         .justify_end()
-                        .child(secondary(None, "Cancel").on_click(close.clone()))
+                        .child(quiet("Cancel").on_click(close.clone()))
                         .child(danger("Delete").on_click(delete));
                     Some(
                         column()

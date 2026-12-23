@@ -1,6 +1,6 @@
 //! The favourites and what to watch later, from every source.
 use super::{
-    cards::{kind_icon, open},
+    cards::{content_width, kind_icon, open},
     parts::*,
 };
 use crate::{
@@ -13,6 +13,15 @@ use crate::{
 use iptv_core::{Engine, Item, Kind, Listed};
 use std::rc::Rc;
 use zgx::compose::prelude::*;
+
+/// The lists stay on one column in a window of a common size.
+fn columns(width: f32) -> usize {
+    match width {
+        1700.0.. => 3,
+        1100.0.. => 2,
+        _ => 1,
+    }
+}
 
 pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
     let list = if favorites { List::Favorites } else { List::WatchLater };
@@ -37,8 +46,12 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
             if entries.is_empty() {
                 return row();
             }
-            let lines = entries.iter().flat_map(|entry| [line(&app, list, entry), divider()]);
-            column().w_full().items_stretch().child(divider()).children(lines.collect::<Vec<_>>())
+            let count = entries.len();
+            let cell = with!([app] move |at: usize| {
+                column().w_full().items_stretch().child(line(&app, list, &entries[at])).child(divider())
+            });
+            let columns = with!([app] move || columns(content_width(&app)));
+            column().w_full().items_stretch().child(divider()).child(in_columns(columns, count, cell))
         }),
     );
     let content = column().gap(24.).items_stretch().child(page_header(list.title(), text_signal(about))).child(lines);
@@ -49,7 +62,7 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
         .h_full()
         .items_stretch()
         .child(nothing.absolute().left(0.).top(0.).w_full().h_full())
-        .child(narrow_page(cx.state(0.), content))
+        .child(page(cx.state(0.), content))
 }
 
 /// Said in the middle of the whole page, its title aside.
@@ -105,7 +118,8 @@ pub fn line(app: &App, list: List, entry: &Listed) -> View {
     let remove = with!([app, item] move || app.put_in_list(&item, list, false));
     row()
         .w_full()
-        .py(12.)
+        // As tall for a channel as for a poster: columns stay level.
+        .h(84.)
         .gap(16.)
         .items_center()
         .child(
