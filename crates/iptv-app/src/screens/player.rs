@@ -12,7 +12,7 @@ use iptv_core::{Target, playback::language, time::timestamp};
 use iptv_player::{Entry, Track};
 use std::{cell::Cell, rc::Rc, time::Duration};
 use zgx::{
-    compose::prelude::*,
+    compose::{Placement, PlacementEdge, PlacementSide, prelude::*},
     input::{EventContext, EventPhase, InputEvent, Key, Modifiers, PointerButton},
     reactive::Signal,
     theme::ThemeOverride,
@@ -28,7 +28,8 @@ const VOLUME_STEP: f32 = 10.;
 const WHITE: Shade = Shade::fixed(0xffffff);
 const BLACK: Shade = Shade::fixed(0);
 const FIELD: Shade = Shade::fixed(0x171717);
-const SYMBOL: Shade = Shade::fixed(0xcccccc);
+/// Only for the line of the playback and for what is chosen.
+const ORANGE: Shade = Shade::fixed(0xfd9057);
 
 pub fn player(app: &App) -> View {
     let open = with!([app] move || app.player_covers());
@@ -333,8 +334,8 @@ fn message(app: &App) -> View {
                     .child(
                         row()
                             .gap(8.)
-                            .child(labelled("Try again").on_click(again()))
-                            .child(labelled("Close").on_click(close())),
+                            .child(boxed("Try again").on_click(again()))
+                            .child(boxed("Close").on_click(close())),
                     ),
             ),
             Stage::Ended => {
@@ -345,8 +346,8 @@ fn message(app: &App) -> View {
                     full().bg(rgb(BLACK)).gap(12.).child(text(over).text_size(14.)).child(
                         row()
                             .gap(8.)
-                            .child(labelled(restart).on_click(again()))
-                            .child(labelled("Close").on_click(close())),
+                            .child(boxed(restart).on_click(again()))
+                            .child(boxed("Close").on_click(close())),
                     ),
                 )
             }
@@ -362,7 +363,7 @@ fn message(app: &App) -> View {
     }))
 }
 
-/// The site's button over the picture.
+/// A button over the picture, with nothing around it until the pointer comes.
 fn over(label: &str) -> View {
     plain(label)
         .h(32.)
@@ -370,31 +371,51 @@ fn over(label: &str) -> View {
         .items_center()
         .justify_center()
         .rounded(6.)
-        .bg(fade(WHITE, 0.1))
-        .hover(|s| s.bg(fade(WHITE, 0.2)))
+        .text_color(rgb(WHITE))
+        .hover(|s| s.bg(fade(WHITE, 0.16)))
         .focus(|s| s.stroke(2., fade(WHITE, 0.7), StrokeAlign::Outside))
         .disabled_style(|s| s.opacity(0.4))
 }
 
+/// One that stands in the middle of the picture, in place of the controls.
+fn boxed(label: &str) -> View {
+    labelled(label).px(12.).bg(fade(WHITE, 0.12)).hover(|s| s.bg(fade(WHITE, 0.24)))
+}
+
 fn labelled(label: &str) -> View {
-    over(label).px(12.).child(text(label.to_owned()).text_size(14.).font_weight(500))
+    over(label).px(8.).child(text(label.to_owned()).text_size(14.).font_weight(500))
 }
 
 /// Named by its tooltip, which its user adds last: it wraps the button.
 fn round(symbol: Icon, label: &str) -> View {
-    over(label).w(36.).child(icon(symbol, 16., WHITE))
+    over(label).w(36.).child(icon(symbol, 18., WHITE))
 }
 
-fn shade(from: f32, to: f32) -> [GradientStop; 2] {
-    [GradientStop { offset: 0., color: fade(BLACK, from) }, GradientStop { offset: 1., color: fade(BLACK, to) }]
+/// Black from the edge of the picture, dark enough behind the controls for
+/// them to show on a white one, then gone.
+fn shade(from_top: bool) -> [GradientStop; 3] {
+    let at = |offset: f32, alpha| GradientStop {
+        offset: if from_top { offset } else { 1. - offset },
+        color: fade(BLACK, alpha),
+    };
+    let mut stops = [at(0., 0.9), at(0.5, 0.6), at(1., 0.)];
+    if !from_top {
+        stops.reverse();
+    }
+    stops
 }
 
 /// From top to bottom, in zgx's angles.
 const DOWN: f32 = std::f32::consts::FRAC_PI_2;
 
 fn title_bar(app: &App, bars: &Bars) -> View {
+    // A film's page says its name, a series' not which episode plays.
     let name = with!([app] move || {
-        app.playback.playing.with(|playing| playing.as_ref().map(|p| p.name.clone()).unwrap_or_default())
+        let alone = app.playback.fullscreen.get();
+        app.playback.playing.with(|playing| match playing {
+            Some(Playing { name, target, .. }) if alone || matches!(target, Target::Episode { .. }) => name.clone(),
+            _ => String::new(),
+        })
     });
     let bar = row()
         .absolute()
@@ -403,11 +424,11 @@ fn title_bar(app: &App, bars: &Bars) -> View {
         .w_full()
         .px(16.)
         .pt(12.)
-        .pb(24.)
+        .pb(40.)
         .gap(12.)
         .items_center()
-        .bg_gradient(DOWN, shade(0.8, 0.))
-        .child(text_signal(name).text_size(14.).font_weight(500).truncate().flex_grow(1.).flex_basis(0.).min_w(0.))
+        .bg_gradient(DOWN, shade(true))
+        .child(text_signal(name).text_size(16.).font_weight(600).truncate().flex_grow(1.).flex_basis(0.).min_w(0.))
         .child(episodes(app))
         .child(round(Icon::X, "Close").w(32.).on_click(with!([app] move || app.dismiss_player())).tooltip("Close"));
     bars.strip(bar, || true)
@@ -451,11 +472,11 @@ fn episodes(app: &App) -> View {
                 .items_center()
                 .justify_center()
                 .border_1()
-                .border_color(fade(WHITE, 0.6))
-                .bg(if on { rgb(WHITE) } else { rgba(0) })
+                .border_color(if on { rgb(ORANGE) } else { fade(WHITE, 0.6) })
+                .bg(if on { rgb(ORANGE) } else { rgba(0) })
                 .when(on, |view| view.child(icon(Icon::Check, 11., BLACK)))
         }))
-        .child(text("Auto next").text_size(12.).text_color(fade(WHITE, 0.8)))
+        .child(text("Auto next").text_size(12.))
         .on_click(with!([app] move || app.change_settings(|settings| settings.auto_next = !settings.auto_next, false)));
     row().gap(8.).items_center().child(previous).child(next).child(follow).reactive_style(move || match is_episode() {
         true => Styles::new().flex(),
@@ -463,12 +484,12 @@ fn episodes(app: &App) -> View {
     })
 }
 
-/// zgx's slider with the site's looks: a thin white line, and a round knob
-/// over its own square one, out of sight.
-fn rail(label: &'static str, value: Signal<f32>, max: f32, width: Option<f32>) -> View {
+/// zgx's slider with the site's looks: a thin line, filled in `color`, and a
+/// round knob over its own square one, out of sight.
+fn rail(label: &'static str, value: Signal<f32>, max: f32, width: Option<f32>, color: Shade) -> View {
     component(move |cx| {
         let size = cx.state((0_f32, 0_f32));
-        let white = ThemeOverride::new().with(tok::ACCENT, rgb(WHITE)).with(tok::HOVER, fade(WHITE, 0.3));
+        let colors = ThemeOverride::new().with(tok::ACCENT, rgb(color)).with(tok::HOVER, fade(WHITE, 0.3));
         let line = slider(label, value.clone(), 0.0..=max);
         let line = line.w_full().cursor(Cursor::Pointer).h(20.).p(0.).bg(rgba(0)).border(0.).text_color(rgba(0));
         let knob = div().absolute().top(3.).size(14., 14.).rounded(7.).bg(rgb(WHITE)).pointer_events(false);
@@ -490,7 +511,7 @@ fn rail(label: &'static str, value: Signal<f32>, max: f32, width: Option<f32>) -
                     }));
                 }
             })
-            .child(theme_scope(white, line))
+            .child(theme_scope(colors, line))
             .child(knob)
     })
 }
@@ -507,7 +528,7 @@ fn controls(app: &App, bars: &Bars) -> View {
             round(symbol, label).on_click(with!([app] move || app.toggle_play())).tooltip(label)
         }),
     );
-    let seek = |label: &str, by: f32| labelled(label).px(8.).on_click(with!([app] move || seek_by(&app, by)));
+    let seek = |label: &str, by: f32| labelled(label).on_click(with!([app] move || seek_by(&app, by)));
     let (back, forward) = (seek("-10 s", -SEEK_STEP), seek("+10 s", SEEK_STEP));
     let scrub = bars.scrub.clone();
     let clock = text_signal(with!([app, scrub] move || {
@@ -516,15 +537,14 @@ fn controls(app: &App, bars: &Bars) -> View {
     }))
     .px(4.)
     .text_size(14.)
-    .font_features(FontFeatures::new([(*b"tnum", 1)]))
-    .text_color(fade(WHITE, 0.8));
+    .font_features(FontFeatures::new([(*b"tnum", 1)]));
     let on_video = |view: View| {
         view.reactive_style(with!([is_live] move || match is_live() {
             true => Styles::new().hidden(),
             false => Styles::new().flex(),
         }))
     };
-    let live = text("Live").px(4.).text_size(14.).font_weight(500).text_color(fade(WHITE, 0.8));
+    let live = text("Live").px(4.).text_size(14.).font_weight(500);
     let live = live.reactive_style(with!([is_live] move || match is_live() {
         true => Styles::new().flex(),
         false => Styles::new().hidden(),
@@ -540,15 +560,16 @@ fn controls(app: &App, bars: &Bars) -> View {
     let [audio_open, subtitles_open] = bars.menus.clone();
     let buttons = row()
         .w_full()
-        .gap(8.)
+        .gap(4.)
         .items_center()
         .child(play)
+        .child(on_video(row().gap(4.).items_center().child(back).child(forward)))
+        .child(volume(app).px(8.))
+        .child(on_video(clock))
         .child(live)
-        .child(on_video(row().gap(8.).items_center().child(back).child(forward).child(clock)))
-        .child(volume(app))
         .child(div().flex_grow(1.))
-        .child(audio_menu(app, audio_open))
         .child(subtitle_menu(app, subtitles_open))
+        .child(audio_menu(app, audio_open))
         .child(fullscreen);
     let bar = column()
         .absolute()
@@ -557,10 +578,10 @@ fn controls(app: &App, bars: &Bars) -> View {
         .w_full()
         .px(16.)
         .pb(12.)
-        .pt(40.)
+        .pt(64.)
         .gap(4.)
         .items_stretch()
-        .bg_gradient(DOWN, shade(0., 0.85))
+        .bg_gradient(DOWN, shade(false))
         .child(on_video(position(app, scrub)))
         .child(buttons);
     // A failure has its own buttons.
@@ -590,7 +611,7 @@ fn position(app: &App, scrub: Signal<Option<f32>>) -> View {
                 app.playback.seek_to(at.get_untracked() * duration);
             }
         });
-        rail("Position", at, 1., None).on_event(move |event| match &event.event {
+        rail("Position", at, 1., None, ORANGE).on_event(move |event| match &event.event {
             InputEvent::PointerDown { button: PointerButton::Primary, .. } => {
                 dragging.set(true);
             }
@@ -633,7 +654,13 @@ fn volume(app: &App) -> View {
                     .on_click(with!([app] move || app.playback.toggle_mute()))
             }),
         );
-        row().gap(6.).items_center().child(mute).child(rail("Volume", app.playback.volume.clone(), 100., Some(80.)))
+        row().gap(6.).items_center().child(mute).child(rail(
+            "Volume",
+            app.playback.volume.clone(),
+            100.,
+            Some(80.),
+            WHITE,
+        ))
     })
 }
 
@@ -677,21 +704,7 @@ fn track_menu(
     choices: impl Fn() -> Vec<Choice> + Clone + 'static,
     choose: impl Fn(Option<i64>) + Clone + 'static,
 ) -> View {
-    let current = with!([choices] move || {
-        choices().into_iter().find(|choice| choice.2).map(|choice| choice.1).unwrap_or_default()
-    });
-    let trigger = plain(label)
-        .w(120.)
-        .h(32.)
-        .px(8.)
-        .gap(6.)
-        .items_center()
-        .rounded(6.)
-        .bg(rgb(FIELD))
-        .border_1()
-        .border_color(fade(WHITE, 0.2))
-        .child(text_signal(current).text_size(14.).truncate().flex_grow(1.).flex_basis(0.).min_w(0.))
-        .child(icon(Icon::ChevronDown, 14., WHITE));
+    let trigger = round(symbol, label).tooltip(label);
     let entries = keyed(choices.clone(), move |(id, label, chosen): Choice, _| {
         let choose = choose.clone();
         menu_item(label.clone())
@@ -701,11 +714,22 @@ fn track_menu(
             .items_center()
             .rounded(4.)
             .hover(|s| s.bg(fade(WHITE, 0.12)))
-            .child(text(label).text_size(14.).text_color(rgb(WHITE)).truncate().flex_grow(1.).flex_basis(0.))
-            .when(chosen, |view| view.child(icon(Icon::Check, 14., WHITE)))
+            .child(
+                text(label)
+                    .text_size(14.)
+                    .text_color(rgb(if chosen { ORANGE } else { WHITE }))
+                    .truncate()
+                    .flex_grow(1.)
+                    .flex_basis(0.),
+            )
+            .when(chosen, |view| view.child(icon(Icon::Check, 14., ORANGE)))
             .on_click(move || choose(id))
     });
+    // Over the picture, from the button's right edge: below it, the menu of a
+    // full screen has no room.
+    let above = Placement { side: PlacementSide::Top, align: PlacementEdge::End, offset: 8. };
     let menu = menu(label, open, trigger)
+        .placement(above)
         .w(220.)
         .p(4.)
         .rounded(8.)
@@ -713,11 +737,9 @@ fn track_menu(
         .border_1()
         .border_color(fade(WHITE, 0.2))
         .child(entries.flex_col().w_full().items_stretch());
-    row().gap(6.).items_center().child(icon(symbol, 16., SYMBOL)).child(menu).reactive_style(move || {
-        match choices().is_empty() {
-            true => Styles::new().hidden(),
-            false => Styles::new().flex(),
-        }
+    row().child(menu).reactive_style(move || match choices().is_empty() {
+        true => Styles::new().hidden(),
+        false => Styles::new().flex(),
     })
 }
 
