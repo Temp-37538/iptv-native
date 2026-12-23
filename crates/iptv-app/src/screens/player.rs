@@ -1,6 +1,6 @@
 //! The player, in a page or over the whole window: the picture, and the site's
 //! controls.
-use super::sidebar::glide;
+use super::{pip, sidebar::glide};
 use crate::{
     app::{App, Peek},
     native::CursorHider,
@@ -8,7 +8,7 @@ use crate::{
     ui::{rgb, *},
     video, with,
 };
-use iptv_core::{Target, playback::language, time::timestamp};
+use iptv_core::{Item, Target, playback::language, time::timestamp};
 use iptv_player::{Entry, Track};
 use std::{cell::Cell, rc::Rc, time::Duration};
 use zgx::{
@@ -25,8 +25,8 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(250);
 const SEEK_STEP: f32 = 10.;
 const VOLUME_STEP: f32 = 10.;
 // Over a picture: the same in both themes.
-const WHITE: Shade = Shade::fixed(0xffffff);
-const BLACK: Shade = Shade::fixed(0);
+pub const WHITE: Shade = Shade::fixed(0xffffff);
+pub const BLACK: Shade = Shade::fixed(0);
 const FIELD: Shade = Shade::fixed(0x171717);
 /// Only for the line of the playback and for what is chosen.
 const ORANGE: Shade = Shade::fixed(0xfd9057);
@@ -135,7 +135,25 @@ fn frame(app: &App) -> View {
 /// The picture in its page, black while there is none here.
 pub fn screen(app: &App) -> View {
     let here = with!([app] move || app.plays_in_page());
-    switch(here, with!([app] move |here, cx| if here { in_page(&app, cx) } else { div().bg(rgb(BLACK)) }))
+    let pip = with!([app] move || app.playback.pip.get());
+    // A channel's page stays when picture in picture is closed.
+    let stopped = with!([app] move || app.channel.get().filter(|_| app.playback.playing.with(Option::is_none)));
+    switch(
+        move || (here(), pip(), stopped()),
+        with!([app] move |shown: (bool, bool, Option<Rc<Item>>), cx| match shown {
+            (true, ..) => in_page(&app, cx),
+            (_, true, _) => pip::elsewhere(&app),
+            (.., Some(channel)) => column()
+                .w_full()
+                .h_full()
+                .items_center()
+                .justify_center()
+                .bg(rgb(BLACK))
+                .text_color(rgb(WHITE))
+                .child(boxed("Watch").on_click(with!([app] move || app.play_channel(&channel)))),
+            _ => div().bg(rgb(BLACK)),
+        }),
+    )
 }
 
 /// In a page. A channel's has the name and the way out, a title's leaves them
@@ -239,7 +257,7 @@ fn action(key: &Key, modifiers: Modifiers, live: bool) -> Option<Action> {
     }
 }
 
-fn shortcuts(app: &App, event: &mut EventContext) {
+pub fn shortcuts(app: &App, event: &mut EventContext) {
     // What has the focus answers first: a button to Space, a slider to arrows.
     if event.phase == EventPhase::Capture || event.default_prevented() {
         return;
@@ -250,19 +268,29 @@ fn shortcuts(app: &App, event: &mut EventContext) {
     if action == Action::TogglePlay && event.phase == EventPhase::Bubble {
         return;
     }
+    act(app, action);
+    event.prevent_default();
+    event.stop_propagation();
+}
+
+fn act(app: &App, action: Action) {
     let playback = &app.playback;
+    let pip = playback.pip.get_untracked();
     match action {
+        Action::ToggleFullscreen | Action::Leave if pip => app.leave_pip(),
         Action::TogglePlay => app.toggle_play(),
         Action::Seek(by) => seek_by(app, by),
         Action::Volume(by) => {
             playback.volume.set((playback.volume.get_untracked() + by).clamp(0., 100.));
+            // The slider that says so is in the page.
+            if pip {
+                app.volume_changed();
+            }
         }
         Action::ToggleMute => playback.toggle_mute(),
         Action::ToggleFullscreen => playback.set_fullscreen(!playback.fullscreen.get_untracked()),
         Action::Leave => app.leave_player(),
     }
-    event.prevent_default();
-    event.stop_propagation();
 }
 
 fn seek_by(app: &App, seconds: f32) {
@@ -301,7 +329,7 @@ fn picture_clicks(app: &App) -> View {
 }
 
 /// What stands in for the picture while there is none.
-fn message(app: &App) -> View {
+pub fn message(app: &App) -> View {
     let full = || column().absolute().left(0.).top(0.).w_full().h_full().items_center().justify_center();
     let note = |label: &str| {
         row().px(12.).py(6.).rounded(6.).bg(fade(BLACK, 0.6)).child(text(label.to_owned()).text_size(14.))
@@ -378,7 +406,7 @@ fn over(label: &str) -> View {
 }
 
 /// One that stands in the middle of the picture, in place of the controls.
-fn boxed(label: &str) -> View {
+pub fn boxed(label: &str) -> View {
     labelled(label).px(12.).bg(fade(WHITE, 0.12)).hover(|s| s.bg(fade(WHITE, 0.24)))
 }
 
@@ -387,13 +415,13 @@ fn labelled(label: &str) -> View {
 }
 
 /// Named by its tooltip, which its user adds last: it wraps the button.
-fn round(symbol: Icon, label: &str) -> View {
+pub fn round(symbol: Icon, label: &str) -> View {
     over(label).w(36.).child(icon(symbol, 18., WHITE))
 }
 
 /// Black from the edge of the picture, dark enough behind the controls for
 /// them to show on a white one, then gone.
-fn shade(from_top: bool) -> [GradientStop; 3] {
+pub fn shade(from_top: bool) -> [GradientStop; 3] {
     let at = |offset: f32, alpha| GradientStop {
         offset: if from_top { offset } else { 1. - offset },
         color: fade(BLACK, alpha),
@@ -406,7 +434,7 @@ fn shade(from_top: bool) -> [GradientStop; 3] {
 }
 
 /// From top to bottom, in zgx's angles.
-const DOWN: f32 = std::f32::consts::FRAC_PI_2;
+pub const DOWN: f32 = std::f32::consts::FRAC_PI_2;
 
 fn title_bar(app: &App, bars: &Bars) -> View {
     // A film's page says its name, a series' not which episode plays.
@@ -570,6 +598,11 @@ fn controls(app: &App, bars: &Bars) -> View {
         .child(div().flex_grow(1.))
         .child(subtitle_menu(app, subtitles_open))
         .child(audio_menu(app, audio_open))
+        .child(
+            round(Icon::Pip, "Picture in picture")
+                .on_click(with!([app] move || app.open_pip()))
+                .tooltip("Picture in picture"),
+        )
         .child(fullscreen);
     let bar = column()
         .absolute()
