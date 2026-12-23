@@ -92,7 +92,6 @@ pub struct Shelf {
     pub kind: Kind,
     /// The one its titles are from, `None` until one is opened.
     pub category: Signal<Option<String>>,
-    pub sort: Signal<Sort>,
     pub items: Signal<Vec<Rc<Item>>>,
     pub offset: Signal<f32>,
     pub categories_offset: Signal<f32>,
@@ -121,7 +120,6 @@ pub struct Shared {
     history: RefCell<Vec<Route>>,
     /// The screens left by going back.
     ahead: RefCell<Vec<Route>>,
-    pub can_go_back: Signal<bool>,
 
     /// The one its page plays: the page stays from one channel to the next.
     pub channel: Signal<Option<Rc<Item>>>,
@@ -179,7 +177,6 @@ impl App {
         let shelf = |kind| Shelf {
             kind,
             category: r.signal(None),
-            sort: r.signal(Sort::default()),
             items: r.signal(Vec::new()),
             offset: r.signal(0.),
             categories_offset: r.signal(0.),
@@ -198,7 +195,6 @@ impl App {
             channel: r.signal(None),
             history: RefCell::default(),
             ahead: RefCell::default(),
-            can_go_back: r.signal(false),
             source: r.signal(sources.first().map(|source| source.id)),
             sources: r.signal(sources),
             syncing: r.signal(None),
@@ -327,7 +323,6 @@ impl App {
         let current = self.left();
         self.ahead.borrow_mut().clear();
         self.history.borrow_mut().push(current);
-        self.can_go_back.set(true);
         self.show(route);
     }
 
@@ -374,7 +369,6 @@ impl App {
     pub fn back(&self) {
         let previous = self.history.borrow_mut().pop();
         if let Some(previous) = previous {
-            self.can_go_back.set(!self.history.borrow().is_empty());
             self.ahead.borrow_mut().push(self.left());
             self.show(previous);
         }
@@ -385,7 +379,6 @@ impl App {
         let next = self.ahead.borrow_mut().pop();
         if let Some(next) = next {
             self.history.borrow_mut().push(self.left());
-            self.can_go_back.set(true);
             self.show(next);
         }
     }
@@ -427,7 +420,6 @@ impl App {
     fn use_source(&self, id: Option<i64>) {
         self.history.borrow_mut().clear();
         self.ahead.borrow_mut().clear();
-        self.can_go_back.set(false);
         for shelf in &self.shelves {
             shelf.category.set(None);
             shelf.categories_offset.set(0.);
@@ -535,12 +527,6 @@ impl App {
         }
     }
 
-    pub fn choose_sort(&self, shelf: &Shelf, sort: Sort) {
-        if shelf.sort.set(sort) {
-            self.reload_shelf(shelf);
-        }
-    }
-
     fn reload_shelf(&self, shelf: &Shelf) {
         shelf.turn.set(shelf.turn.get() + 1);
         shelf.busy.set(false);
@@ -562,11 +548,11 @@ impl App {
             return;
         }
         shelf.busy.set(true);
-        let (kind, sort, category) = (shelf.kind, shelf.sort.get_untracked(), shelf.category.get_untracked());
+        let (kind, category) = (shelf.kind, shelf.category.get_untracked());
         let offset = shelf.items.with_untracked(Vec::len) as u64;
         let job = self.run(move |engine| {
             let category = category.as_deref();
-            engine.items(&ItemQuery { source_id, kind, category, sort, offset, limit: PAGE })
+            engine.items(&ItemQuery { source_id, kind, category, sort: Sort::Provider, offset, limit: PAGE })
         });
         let (shelf, turn) = (shelf.clone(), shelf.turn.get());
         self.tasks.spawn(async move {
