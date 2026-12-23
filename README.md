@@ -24,6 +24,7 @@ Windows peut afficher un avertissement, le programme n'étant pas signé : « In
 - `Alt + ←` ou le bouton précédent de la souris : retour.
 - Un clic sur une chaîne : sa page, où elle se lance avec, à côté, les autres chaînes de sa catégorie. `p` et `n` passent à la précédente et à la suivante. Quitter la page arrête la lecture. Sous l'image : copier son lien, l'ouvrir ailleurs (ce lien contient les identifiants du compte), la garder pour plus tard, l'ajouter aux favoris. Le cœur de sa case l'ajoute aux favoris.
 - Un film ou un épisode se lit dans sa fiche ; la quitter arrête la lecture. En plein écran, la croix arrête et revient à la fiche, le bouton en bas à droite sort seulement du plein écran. Pour une chaîne, la croix ramène à sa page.
+- En bas à droite du lecteur, le picture in picture : la vidéo continue dans une petite fenêtre au-dessus des autres.
 - Dans le lecteur : espace ou `k` pour la pause, `←` `→` ou `j` `l` pour reculer et avancer de 10 s, `↑` `↓` pour le volume, `m` pour couper le son, `f` ou un double clic pour le plein écran, Échap pour en sortir puis fermer.
 
 ### Comment c'est fait
@@ -32,7 +33,7 @@ Windows peut afficher un avertissement, le programme n'étant pas signé : « In
 - `screens/` : un fichier par écran, `ui.rs` : les couleurs, les polices et les petits éléments repris du site.
 - `media.rs` : les affiches, gardées dans `%LOCALAPPDATA%\iptv-native\images` (400 Mo au plus, les plus anciennes partent d'abord).
 - `toaster.rs` : les messages en bas à droite, avec « Undo » quand l'action s'annule.
-- `playback.rs` : ce qui est en cours de lecture. `screens/player.rs` : le lecteur et ses boutons, `video.rs` : l'image de mpv envoyée à la carte graphique.
+- `playback.rs` : ce qui est en cours de lecture. `screens/player.rs` : le lecteur et ses boutons, `screens/pip.rs` : la petite fenêtre, `video.rs` : l'image de mpv envoyée à la carte graphique.
 - `crates/iptv-player` : la lecture (reprise, épisode suivant, chaîne qui coupe), partagée avec l'outil en ligne de commande.
 
 Polices Inter et Instrument Serif (licence OFL), icônes Lucide (licence ISC) : les licences sont à côté des fichiers, dans `crates/iptv-app/assets`.
@@ -67,8 +68,8 @@ Classement de la recherche, détection des catégories adultes, lecture des fich
 ### Développer
 
 ```
-cargo test -p iptv-app -p iptv-core -p iptv-player -p iptv-cli
-cargo clippy -p iptv-app -p iptv-core -p iptv-player -p iptv-cli --all-targets -- -D warnings
+cargo test -p iptv-app -p mpv-engine -p iptv-core -p iptv-player -p iptv-cli
+cargo clippy -p iptv-app -p mpv-engine -p iptv-core -p iptv-player -p iptv-cli --all-targets -- -D warnings
 ```
 
 Sous Linux, l'application et l'outil oublient les comptes en se fermant : seul le coffre de Windows est géré. L'application y demande aussi une session D-Bus. `IPTV_DOSSIER` choisit un autre dossier de données.

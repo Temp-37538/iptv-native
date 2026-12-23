@@ -20,9 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo fmt -p iptv-core -p iptv-player -p iptv-cli --check
-      - run: cargo clippy --locked -p iptv-core -p iptv-player -p iptv-cli --all-targets -- -D warnings
-      - run: cargo test --locked -p iptv-core -p iptv-player -p iptv-cli
+      - run: cargo fmt -p mpv-engine -p iptv-core -p iptv-player -p iptv-cli --check
+      - run: cargo clippy --locked -p mpv-engine -p iptv-core -p iptv-player -p iptv-cli --all-targets -- -D warnings
+      - run: cargo test --locked -p mpv-engine -p iptv-core -p iptv-player -p iptv-cli
 
   windows:
     runs-on: windows-latest
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Contient l'essai du vrai coffre de Windows.
-      - run: cargo test --locked -p iptv-core -p iptv-player -p iptv-cli
+      - run: cargo test --locked -p mpv-engine -p iptv-core -p iptv-player -p iptv-cli
       - run: cargo build --release --locked -p iptv-cli
       - name: Fetch libmpv and gather the files
         run: |
