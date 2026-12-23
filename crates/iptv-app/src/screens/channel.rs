@@ -1,6 +1,6 @@
 //! A channel: its picture in the page, and the others of its category beside
 //! it, to go from one to the next.
-use super::{cards::content_width, parts::*, player};
+use super::{cards::content_width, header, parts::*, player, shell::TITLE_BAR};
 use crate::{
     app::{App, Key, Load, Peek, key},
     media::picture,
@@ -18,9 +18,16 @@ use zgx::{
 
 /// From this window width on, the list is beside the picture.
 const SIDE_BY_SIDE: f32 = 1280.;
+/// The narrowest the list gets beside the picture.
 const LIST_WIDTH: f32 = 320.;
 const GAP: f32 = 20.;
-const WIDEST: f32 = 1600.;
+/// The page's width up to which the picture grows whatever the height.
+const WIDE: f32 = 1600.;
+/// What a page has above and below its picture: the header, the channel's
+/// name, the buttons and the margins.
+const AROUND: f32 = TITLE_BAR + header::HEIGHT + 220.;
+/// The buttons above the list, and the line under them.
+const LIST_TOP: f32 = 41.;
 const ROW: f32 = 44.;
 const OVERSCAN: usize = 8;
 /// What a row's background goes over on each side of the list.
@@ -58,8 +65,8 @@ pub fn screen(app: &App, first: Rc<Item>, category: Option<String>, cx: &mut Con
     );
     let screen = screen.rounded(8.).overflow_hidden().border_1().border_color(fade(BORDER, 0.6));
     let screen = screen.reactive_style(with!([app] move || {
-        let width = picture_width(&app);
-        Styles::new().w(width).h((width * 0.5625).round())
+        let (width, height) = picture_size(&app);
+        Styles::new().w(width).h(height)
     }));
     let buttons = switch(
         with!([app] move || app.channel.get()),
@@ -138,14 +145,24 @@ fn is_wide(app: &App) -> bool {
     app.viewport.get().0 >= SIDE_BY_SIDE
 }
 
-fn picture_width(app: &App) -> f32 {
-    let width = content_width(app).min(WIDEST);
-    if is_wide(app) { width - LIST_WIDTH - GAP } else { width }
+/// How wide the picture is beside the list, in a page of `content` by a window
+/// of `height`: as large as shows whole, the list taking what is left.
+fn beside_list(content: f32, height: f32) -> f32 {
+    let whole = (height - AROUND) * 16. / 9.;
+    let room = content - LIST_WIDTH - GAP;
+    whole.max(WIDE - LIST_WIDTH - GAP).min(room).round()
 }
 
-/// Beside the picture, or as wide as it when below.
+fn picture_size(app: &App) -> (f32, f32) {
+    let content = content_width(app);
+    let width = if is_wide(app) { beside_list(content, app.viewport.get().1) } else { content };
+    (width, (width * 0.5625).round())
+}
+
+/// What the picture leaves beside it, or as wide as it when below.
 fn list_width(app: &App) -> f32 {
-    if is_wide(app) { LIST_WIDTH } else { picture_width(app) }
+    let (picture, content) = (picture_size(app).0, content_width(app));
+    if is_wide(app) { content - picture - GAP } else { picture }
 }
 
 fn title(app: &App, item: &Rc<Item>) -> View {
@@ -243,7 +260,11 @@ fn switcher(app: &App, channels: &Channels, cx: &mut Context) -> View {
         .scrollbar_style(edge_bar())
         .ml(-BLEED)
         .reactive_style(with!([app, channels] move || {
-            let highest = if is_wide(&app) { (app.viewport.get().1 * 0.7).min(640.) } else { 384. };
+            // Beside a large picture, the list ends where it does.
+            let highest = match is_wide(&app) {
+                true => (app.viewport.get().1 * 0.7).min(640.).max(picture_size(&app).1 - LIST_TOP),
+                false => 384.,
+            };
             Styles::new()
                 .w(list_width(&app) + 2. * BLEED + BAR)
                 .h((channels.with(Vec::len) as f32 * ROW).min(highest))
@@ -302,4 +323,23 @@ fn line(app: &App, item: Rc<Item>) -> View {
     })
     .w_full()
     .pr(BAR)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_takes_what_the_picture_leaves() {
+        let list = |content, height| content - beside_list(content, height) - GAP;
+        // 1280x820, the sidebar open.
+        assert_eq!(list(944., 820.), LIST_WIDTH);
+        // 2560x1400, the sidebar folded then open: the picture shows whole.
+        for content in [2432., 2224.] {
+            let picture = beside_list(content, 1400.);
+            assert!(picture * 0.5625 + AROUND <= 1401. && list(content, 1400.) >= LIST_WIDTH, "{content}");
+        }
+        // Wide and low: the picture is no smaller than on a page of 1600.
+        assert_eq!(beside_list(2432., 800.), 1260.);
+    }
 }
