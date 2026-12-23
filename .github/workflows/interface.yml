@@ -1,10 +1,10 @@
 name: Interface
 
-# Construit l'installateur Windows de chaque version, et verifie que
-# l'application installee s'ouvre, se met a jour et se desinstalle.
+# Construit l'exe Windows de chaque version, un seul fichier, et verifie
+# qu'il s'ouvre et charge mpv.
 on:
   push:
-    paths: ["crates/**", "Cargo.*", "rustfmt.toml", "installateur/**", ".github/workflows/interface.yml"]
+    paths: ["crates/**", "Cargo.*", "rustfmt.toml", ".github/workflows/interface.yml"]
   workflow_dispatch:
 
 permissions:
@@ -23,6 +23,8 @@ jobs:
         shell: bash
     env:
       VERSION: 0.1.${{ github.run_number }}
+      # Mis dans l'exe par crates/iptv-app/build.rs.
+      IPTV_LIBMPV: ${{ github.workspace }}/libmpv-2.dll.gz
       # Runtime C statique : rien d'autre a installer.
       RUSTFLAGS: -C target-feature=+crt-static
       LIBMPV_URL: https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip
@@ -31,39 +33,31 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt -p iptv-app --check
-      - run: cargo test --release --locked -p iptv-app
-      - run: cargo build --release --locked -p iptv-app
-      - name: Fetch libmpv and gather the files
+      - name: Fetch libmpv
         run: |
           set -euo pipefail
           curl -fsSL -o mpv.zip "$LIBMPV_URL"
           echo "$LIBMPV_SHA256  mpv.zip" | sha256sum -c -
-          mkdir -p out
-          7z e mpv.zip libmpv-2.dll -r -oout -y > /dev/null
-          cp target/release/iptv-native.exe out/
-          ls -la out
-      - name: Build the installer
-        shell: pwsh
+          7z e mpv.zip libmpv-2.dll -r -y > /dev/null
+          gzip -9n libmpv-2.dll
+      - run: cargo test --release --locked -p iptv-app
+      - run: cargo build --release --locked -p iptv-app
+      - name: Name it after its version
         run: |
-          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" "/DVersion=$env:VERSION" installateur/iptv.iss
-          exit $LASTEXITCODE
+          mkdir out
+          cp target/release/iptv-native.exe "out/IPTV-$VERSION.exe"
+          ls -la out
       # Sans zip : le telechargement donne directement l'exe.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: installateur-pret/IPTV-Setup-${{ env.VERSION }}.exe
+          path: out/IPTV-${{ env.VERSION }}.exe
           archive: false
           if-no-files-found: error
           retention-days: 90
-      - name: Install it
-        shell: pwsh
-        run: |
-          $setup = Start-Process "installateur-pret/IPTV-Setup-$env:VERSION.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -PassThru -Wait
-          if ($setup.ExitCode) { Write-Error "Installation : code $($setup.ExitCode)"; exit 1 }
-          Get-ChildItem "$env:LOCALAPPDATA/Programs/IPTV"
       - name: Open it and take a picture
         shell: pwsh
         run: |
-          $app = Start-Process "$env:LOCALAPPDATA/Programs/IPTV/iptv-native.exe" -PassThru
+          $app = Start-Process "out/IPTV-$env:VERSION.exe" -PassThru
           Start-Sleep -Seconds 20
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -74,6 +68,9 @@ jobs:
           $reason = "$env:LOCALAPPDATA/iptv-native/erreur.txt"
           if (Test-Path $reason) { Get-Content $reason }
           if ($app.HasExited) { Write-Error "Ferme avec le code $($app.ExitCode)"; exit 1 }
+          $mpv = $app.Modules | Where-Object ModuleName -eq libmpv-2.dll
+          if (-not $mpv) { Write-Error "mpv n'est pas charge"; exit 1 }
+          "mpv : $($mpv.FileName)"
           "Titre : $($app.MainWindowTitle), memoire : $([int]($app.WorkingSet64 / 1MB)) Mo"
           $app.CloseMainWindow() | Out-Null
           if (-not $app.WaitForExit(5000)) { Write-Error "Ne se ferme pas"; exit 1 }
@@ -84,17 +81,3 @@ jobs:
           path: ouverture.png
           if-no-files-found: ignore
           retention-days: 14
-      - name: Update it, then remove it, keeping the data
-        shell: pwsh
-        run: |
-          $program = "$env:LOCALAPPDATA/Programs/IPTV"
-          $data = "$env:LOCALAPPDATA/iptv-native/iptv.db"
-          $before = (Get-FileHash $data).Hash
-          $silent = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
-          foreach ($file in "installateur-pret/IPTV-Setup-$env:VERSION.exe", "$program/unins000.exe") {
-            $step = Start-Process $file $silent -PassThru -Wait
-            if ($step.ExitCode) { Write-Error "$file : code $($step.ExitCode)"; exit 1 }
-            if ((Get-FileHash $data).Hash -ne $before) { Write-Error "$file a touche aux donnees"; exit 1 }
-          }
-          if (Test-Path "$program/iptv-native.exe") { Write-Error "Programme encore la"; exit 1 }
-          "Mise a jour et desinstallation : donnees intactes"

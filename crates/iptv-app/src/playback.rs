@@ -189,7 +189,9 @@ impl App {
                 }
                 let tell = |notice| sender.send(Ok(notice));
                 let output = Output::Embedded(&remote);
-                if let Err(error) = iptv_player::play(&engine, source_id, &name, target, output, &stop, &tell) {
+                let played = crate::libmpv::ready()
+                    .and_then(|()| iptv_player::play(&engine, source_id, &name, target, output, &stop, &tell));
+                if let Err(error) = played {
                     sender.send(Err(error));
                 }
             }

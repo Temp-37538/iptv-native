@@ -14,8 +14,9 @@ use mpv_engine::{EndReason, Event, Library, Player, PlayerOptions, PropValue};
 pub use mpv_engine::{Track, TrackKind};
 pub use remote::{Picture, Remote};
 use std::{
+    path::Path,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     time::{Duration, Instant},
@@ -60,6 +61,16 @@ pub enum Output<'a> {
 /// How often `Notice::At` is sent.
 const POSITION_EVERY: Duration = Duration::from_millis(250);
 
+static LIBRARY: OnceLock<Arc<Library>> = OnceLock::new();
+
+/// Plays with this libmpv from now on, rather than one found next to the
+/// program or on the system.
+pub fn use_library(path: &Path) -> Result<(), String> {
+    let library = Library::open(path).map_err(|error| error.to_string())?;
+    let _ = LIBRARY.set(library);
+    Ok(())
+}
+
 /// Plays `target`, then the next episodes if the settings say so, until the
 /// window is closed, `stop` is set or nothing follows.
 pub fn play(
@@ -71,7 +82,10 @@ pub fn play(
     stop: &AtomicBool,
     tell: &dyn Fn(Notice),
 ) -> Result<(), String> {
-    let library = Library::open_default().map_err(|_| "libmpv-2.dll is missing next to the program.")?;
+    let library = match LIBRARY.get() {
+        Some(library) => library.clone(),
+        None => Library::open_default().map_err(|_| "libmpv-2.dll is missing next to the program.")?,
+    };
     let own_window = [
         ("force-window", "yes"),
         ("autofit-larger", "90%x90%"),

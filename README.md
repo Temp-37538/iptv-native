@@ -10,10 +10,10 @@ Le dépôt contient l'application, son moteur, un outil en ligne de commande pou
 
 ### La lancer sous Windows
 
-1. Onglet **Actions**, workflow **Interface**, dernière exécution : télécharger `IPTV-Setup-0.1.N.exe`. Chaque version poussée a le sien, gardé 90 jours.
-2. Le lancer : il installe l'application, sans droits d'administrateur, et l'ouvre. Une nouvelle version s'installe par-dessus l'ancienne.
+1. Onglet **Actions**, workflow **Interface**, dernière exécution : télécharger `IPTV-0.1.N.exe`. Chaque version poussée a le sien, gardé 90 jours.
+2. Le lancer : rien à installer ni à extraire. Pour mettre à jour, remplacer le fichier par le nouveau ; les données restent.
 
-Ni la mise à jour ni la désinstallation ne touchent aux données. L'installateur est décrit dans `installateur/iptv.iss` (Inno Setup).
+L'exe contient `libmpv-2.dll` et le dépose au premier lancement dans `%LOCALAPPDATA%\iptv-native\mpv`. Une construction sans la variable `IPTV_LIBMPV` ne le contient pas : elle le cherche à côté du programme.
 
 Windows peut afficher un avertissement, le programme n'étant pas signé : « Informations complémentaires », puis « Exécuter quand même ». Si rien ne s'ouvre, la raison est dans `%LOCALAPPDATA%\iptv-native\erreur.txt`.
 

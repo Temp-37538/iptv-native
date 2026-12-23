@@ -4,6 +4,7 @@
 mod app;
 mod bridge;
 mod clock;
+mod libmpv;
 mod media;
 mod motion;
 mod native;
@@ -45,6 +46,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&folder)?;
     let engine = Engine::open(folder.join("iptv.db"), vault(), HttpOptions::default());
     let engine = engine.map(Arc::new).map_err(app::say);
+    // Ahead of the first playback, which reports the error if there is one.
+    std::thread::spawn(libmpv::ready);
     let running: Rc<RefCell<Option<App>>> = Rc::default();
 
     let mut application = Application::new().application_id("fr.temp37538.iptv-native")?;
