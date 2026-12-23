@@ -75,19 +75,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 cx.ui.set_find_in_page(false);
                 let app = engine.clone().and_then(|engine| {
                     let images = media::Images::new(folder.join("images")).map_err(|error| error.to_string())?;
-                    App::new(
-                        engine,
-                        images,
-                        cx.ui.runtime.clone(),
-                        cx.tasks.clone(),
-                        cx.viewport.clone(),
-                        cx.window.clone(),
-                        &cx.window_info,
-                    )
+                    App::new(engine, images, cx)
                 });
                 match app {
                     Ok(app) => {
                         cx.render(window(&app, themes));
+                        // The small window goes with this one.
+                        cx.on_closed(with!([app] move || app.end_pip()));
                         *running.borrow_mut() = Some(app);
                     }
                     Err(error) => {

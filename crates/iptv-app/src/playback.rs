@@ -1,13 +1,13 @@
 //! What plays in the window: the thread that runs it, and its state for the
 //! player to show.
 use crate::{
-    app::{App, Peek},
+    app::{App, Peek, Route},
     bridge,
     native::Place,
     with,
 };
 use iptv_core::{
-    Target,
+    Item, Kind, Target,
     playback::{TrackChoice, remember_track},
 };
 use iptv_player::{Entry, Notice, Output, Remote, Track};
@@ -21,8 +21,8 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use zgx::reactive::{Effect, Runtime, Signal};
-use zgx_desktop::WindowHandle;
+use zgx::reactive::{Effect, Signal};
+use zgx_desktop::{WindowContext, WindowFactory, WindowHandle, WindowInfo};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Playing {
@@ -34,6 +34,16 @@ pub struct Playing {
 impl Playing {
     pub fn live(&self) -> bool {
         matches!(self.target, Target::Live { .. })
+    }
+
+    /// Whether this is `item`, or an episode of it.
+    pub fn is_of(&self, item: &Item) -> bool {
+        let (kind, id) = match &self.target {
+            Target::Live { id } | Target::CatchUp { id, .. } => (Kind::Live, id),
+            Target::Movie { id } => (Kind::Movie, id),
+            Target::Episode { series_id, .. } => (Kind::Series, series_id),
+        };
+        (self.source_id, kind, id) == (item.source_id, item.kind, &item.id)
     }
 }
 
@@ -70,7 +80,14 @@ pub struct Playback {
     pub volume: Signal<f32>,
     pub muted: Signal<bool>,
     pub fullscreen: Signal<bool>,
-    window: WindowHandle,
+    /// What plays shows in a small window of its own.
+    pub pip: Signal<bool>,
+    pub pip_window: RefCell<Option<WindowHandle>>,
+    /// The page that what is in picture in picture comes back to.
+    pub pip_page: RefCell<Option<Route>>,
+    pub windows: WindowFactory,
+    pub window_info: WindowInfo,
+    pub window: WindowHandle,
     /// Before the full screen, for the window to come back to it.
     place: Rc<RefCell<Option<Place>>>,
     _place_restored: Effect,
@@ -82,8 +99,10 @@ pub struct Playback {
 }
 
 impl Playback {
-    /// `window_fullscreen` is what the window did, after `fullscreen` asked.
-    pub fn new(r: &Runtime, window: WindowHandle, window_fullscreen: Signal<bool>, volume: f32) -> Self {
+    pub fn new(cx: &WindowContext, volume: f32) -> Self {
+        let r = &cx.ui.runtime;
+        // What the window did, after `fullscreen` asked.
+        let window_fullscreen = cx.window_info.fullscreen.clone();
         let fullscreen = r.signal(false);
         let place: Rc<RefCell<Option<Place>>> = Rc::default();
         let place_restored = r.effect(with!([fullscreen, place] move || {
@@ -107,7 +126,12 @@ impl Playback {
             volume: r.signal(volume),
             muted: r.signal(false),
             fullscreen,
-            window,
+            pip: r.signal(false),
+            pip_window: RefCell::default(),
+            pip_page: RefCell::default(),
+            windows: cx.windows.clone(),
+            window_info: cx.window_info.clone(),
+            window: cx.window.clone(),
             place,
             _place_restored: place_restored,
             remote: RefCell::default(),
@@ -244,6 +268,8 @@ impl App {
                 remote.set_volume(playback.volume.get_untracked().into());
                 remote.set_muted(playback.muted.get_untracked());
                 self.look_around(source_id, name, target);
+                // The episode before this one was saved.
+                self.progress_changed();
             }
             Ok(Notice::Playing) => {
                 playback.stage.set(Stage::Playing);
@@ -337,6 +363,7 @@ impl App {
         self.playback.stop();
         self.playback.turn.set(self.playback.turn.get() + 1);
         self.playback.set_fullscreen(false);
+        self.end_pip();
         self.playback.playing.set(None);
     }
 

@@ -1,5 +1,6 @@
 //! The window's place around a full screen: a maximized window goes there in
-//! one step, without shrinking first, and comes back maximized.
+//! one step, without shrinking first, and comes back maximized. While there,
+//! its edges are no longer handles to resize it.
 use std::mem::size_of;
 
 type Window = isize;
@@ -47,6 +48,13 @@ const NO_TRANSITIONS: u32 = 3;
 const CORNERS: u32 = 33;
 const SQUARE: u32 = 1;
 const ROUND: u32 = 2;
+const WM_NCDESTROY: u32 = 0x82;
+const WM_NCHITTEST: u32 = 0x84;
+const HTCLIENT: isize = 1;
+/// This subclass among the window's others.
+const EDGES: usize = 1;
+
+type Procedure = unsafe extern "system" fn(Window, u32, usize, isize, usize, usize) -> isize;
 
 #[link(name = "user32")]
 unsafe extern "system" {
@@ -57,6 +65,36 @@ unsafe extern "system" {
     fn SetWindowPos(window: Window, after: Window, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
     fn MonitorFromWindow(window: Window, otherwise: u32) -> isize;
     fn GetMonitorInfoW(monitor: isize, info: *mut Monitor) -> i32;
+}
+
+#[link(name = "comctl32")]
+unsafe extern "system" {
+    fn SetWindowSubclass(window: Window, procedure: Procedure, id: usize, data: usize) -> i32;
+    fn RemoveWindowSubclass(window: Window, procedure: Procedure, id: usize) -> i32;
+    fn DefSubclassProc(window: Window, message: u32, wparam: usize, lparam: isize) -> isize;
+}
+
+/// Says that all of the window is its content. zgx keeps bands along the edges
+/// of one that is not maximized, to resize it with, in full screen too: a drag
+/// from the top of the screen shrank it.
+unsafe extern "system" fn no_edges(
+    window: Window,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+    id: usize,
+    _data: usize,
+) -> isize {
+    match message {
+        WM_NCHITTEST => return HTCLIENT,
+        // SAFETY: takes back the subclass `leave` put, on its own window.
+        WM_NCDESTROY => unsafe {
+            RemoveWindowSubclass(window, no_edges, id);
+        },
+        _ => {}
+    }
+    // SAFETY: forwards what Windows gave to the next procedure.
+    unsafe { DefSubclassProc(window, message, wparam, lparam) }
 }
 
 #[link(name = "dwmapi")]
@@ -94,14 +132,18 @@ impl Place {
         if placement.show == SHOW_MAXIMIZED {
             place.fill_screen();
         }
+        // SAFETY: our own window, from its thread; the procedure keeps nothing.
+        unsafe { SetWindowSubclass(window, no_edges, EDGES, 0) };
         Some(place)
     }
 
     /// Once the window has left the full screen.
     pub fn restore(self) {
         let Rect { left, top, right, bottom } = self.frame;
-        // SAFETY: moves our own window, from its thread.
+        // SAFETY: moves our own window, from its thread, and takes back the
+        // subclass `leave` put.
         unsafe {
+            RemoveWindowSubclass(self.window, no_edges, EDGES);
             if self.placement.show == SHOW_MAXIMIZED {
                 // From the size of the screen: with its own size at once,
                 // Windows shows it before it maximizes.

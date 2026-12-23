@@ -6,13 +6,25 @@ use crate::{
 };
 use zgx::{compose::prelude::*, reactive::Signal, theme::mix};
 
-/// The widest a page of text or of lines gets.
+/// The widest a text and its picture get.
 pub const NARROW: f32 = 896.;
 
-/// A page that scrolls as a whole, no wider than its text needs.
-pub fn narrow_page(offset: Signal<f32>, content: View) -> View {
-    page(offset, column().items_start().child(content.w_full().max_w(NARROW)))
+/// `count` cells on as many columns as asked, read line by line.
+pub fn in_columns(columns: impl Fn() -> usize + 'static, count: usize, cell: impl Fn(usize) -> View + 'static) -> View {
+    switch(columns, move |columns, _| {
+        let lines = (0..count).step_by(columns).map(|first| {
+            let cells = (first..first + columns).map(|at| {
+                let place = div().flex_col().items_stretch().flex_grow(1.).flex_basis(0.).min_w(0.);
+                if at < count { place.child(cell(at)) } else { place }
+            });
+            row().w_full().gap(COLUMN_GAP).children(cells.collect::<Vec<_>>())
+        });
+        column().w_full().items_stretch().children(lines.collect::<Vec<_>>())
+    })
+    .w_full()
 }
+
+const COLUMN_GAP: f32 = 32.;
 
 pub fn page_title(title: impl Into<String>) -> View {
     serif(title, 48.).line_height(50.4).letter_spacing(-1.2).heading(1)

@@ -283,6 +283,31 @@ fn hidden_and_adult_categories_are_left_out_everywhere() {
 }
 
 #[test]
+fn the_home_page_has_what_was_watched_and_what_is_new() {
+    let bench = bench();
+    let (id, engine) = (bench.source(), &bench.engine);
+    let wait = || std::thread::sleep(std::time::Duration::from_millis(3));
+    for channel in ["101", "102", "gone", "101"] {
+        engine.channel_watched(id, channel).unwrap();
+        wait();
+    }
+    // Once each, and only those the provider has.
+    assert_eq!(ids(&engine.recent_channels(10).unwrap()), ["101", "102"]);
+    assert_eq!(ids(&engine.recent_channels(1).unwrap()), ["101"]);
+    // A film without a date is not new.
+    assert_eq!(ids(&engine.recently_added(Kind::Movie, 10).unwrap()), ["201", "202", "203"]);
+    assert_eq!(ids(&engine.recently_added(Kind::Movie, 1).unwrap()), ["201"]);
+
+    engine.hide_category(id, Kind::Live, "1", true).unwrap();
+    engine.hide_category(id, Kind::Movie, "10", true).unwrap();
+    assert_eq!(ids(&engine.recent_channels(10).unwrap()), ["102"]);
+    assert!(engine.recently_added(Kind::Movie, 10).unwrap().is_empty());
+    engine.sync(id, |_| {}).unwrap();
+    engine.hide_category(id, Kind::Live, "1", false).unwrap();
+    assert_eq!(ids(&engine.recent_channels(10).unwrap()), ["101", "102"]);
+}
+
+#[test]
 fn addresses_are_built_for_the_player() {
     let bench = bench();
     let id = bench.source();

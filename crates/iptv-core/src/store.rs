@@ -10,7 +10,8 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, named_params, pa
 use std::{collections::HashMap, path::Path, time::Duration};
 
 /// One entry a version. A released entry never changes: add another.
-const MIGRATIONS: [&str; 1] = ["
+const MIGRATIONS: [&str; 2] = [
+    "
 CREATE TABLE sources (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -121,7 +122,20 @@ CREATE TABLE settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     json TEXT NOT NULL
 ) STRICT;
-"];
+",
+    "
+-- The channels watched, and when last. They stay when the provider drops one,
+-- which may come back.
+CREATE TABLE watched_channels (
+    source_id INTEGER NOT NULL REFERENCES sources ON DELETE CASCADE,
+    item_id TEXT NOT NULL,
+    watched_at INTEGER NOT NULL,
+    PRIMARY KEY (source_id, item_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX items_added ON items (source_id, kind, added);
+",
+];
 
 pub struct Store {
     pub db: Connection,
@@ -612,6 +626,22 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn save_channel(&self, source_id: i64, id: &str, now: i64) -> Result<()> {
+        self.db.execute("INSERT OR REPLACE INTO watched_channels VALUES (?1, ?2, ?3)", params![source_id, id, now])?;
+        Ok(())
+    }
+
+    /// The channels watched that the provider still has, latest first.
+    pub fn watched_channels(&self) -> Result<Vec<Item>> {
+        let mut query = self.db.prepare_cached(&format!(
+            "SELECT {ITEM} FROM watched_channels w
+             JOIN items i ON i.source_id = w.source_id AND i.kind = ?1 AND i.id = w.item_id
+             ORDER BY w.watched_at DESC, i.id"
+        ))?;
+        let rows = query.query_map([Kind::Live.code()], read_item)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn forget_progress(&self, source_id: i64, series_id: &str, item_id: Option<&str>) -> Result<()> {
         self.db.execute(
             "DELETE FROM progress WHERE source_id = ?1 AND series_id = ?2 AND (?3 IS NULL OR item_id = ?3)",
@@ -691,4 +721,26 @@ fn write_listing(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_database_of_the_first_version_keeps_what_it_holds() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(MIGRATIONS[0]).unwrap();
+        db.pragma_update(None, "user_version", 1).unwrap();
+        db.execute_batch(
+            "INSERT INTO sources (name, type, secret) VALUES ('TV', 0, 's');
+             INSERT INTO saved VALUES (0, 1, 1, '7', 'Film', NULL, 5);",
+        )
+        .unwrap();
+        migrate(&mut db).unwrap();
+        let store = Store { db };
+        assert_eq!(store.saved(0).unwrap().len(), 1);
+        store.save_channel(1, "3", 9).unwrap();
+        assert!(store.watched_channels().unwrap().is_empty());
+    }
 }

@@ -153,6 +153,7 @@ enum Line {
 
 fn columns(window: f32) -> usize {
     match window {
+        2200.0.. => 5,
         1536.0.. => 4,
         1024.0.. => 3,
         _ => 2,
@@ -161,9 +162,14 @@ fn columns(window: f32) -> usize {
 
 /// The categories read down each column, then those hidden.
 fn lay_out(shown: &[&Category], hidden: &[Category], columns: usize, open: bool) -> Vec<Line> {
-    let rows = shown.len().div_ceil(columns);
-    let mut lines: Vec<Line> = (0..rows)
-        .map(|at| Line::Shown(shown.iter().skip(at).step_by(rows).map(|category| Named::from(*category)).collect()))
+    // No column is left empty: the first ones take one more.
+    let (rows, more) = (shown.len() / columns, shown.len() % columns);
+    let start = |column: usize| column * rows + column.min(more);
+    let mut lines: Vec<Line> = (0..shown.len().div_ceil(columns))
+        .map(|at| {
+            let line = (0..columns).filter(|column| start(*column) + at < start(column + 1));
+            Line::Shown(line.map(|column| shown[start(column) + at].into()).collect())
+        })
         .collect();
     if !hidden.is_empty() {
         lines.push(Line::HiddenTitle(hidden.len()));
@@ -302,11 +308,11 @@ fn adult_lock(app: &App) -> View {
     const LABEL: &str = "Lock adult categories";
     let on = with!([app] move || app.settings.with(|settings| settings.adult_lock));
     plain(LABEL)
-        .role(zgx::semantics::Role::Switch)
+        .role(zgx::semantics::Role::CheckBox)
         .gap(8.)
         .items_center()
         .justify_start()
-        .child(switch_mark(on, 24., 12., 1., RAISED_MORE))
+        .child(tick_box(on))
         .child(muted(LABEL, 14.))
         .on_click(with!([app] move || {
             app.change_settings(|settings| settings.adult_lock = !settings.adult_lock, true);
@@ -456,5 +462,9 @@ mod tests {
         assert_eq!(read(&[named("x")], false), ["ace", "bd", "(1)"]);
         assert_eq!(read(&[named("x")], true), ["ace", "bd", "(1)", "-x"]);
         assert!(lay_out(&[], &[], 3, true).is_empty());
+        let all = ["a", "b", "c", "d", "e", "f", "g", "h", "i"].map(named);
+        let shown: Vec<&Category> = all.iter().collect();
+        let read: Vec<String> = lay_out(&shown, &[], 4, false).iter().map(names).collect();
+        assert_eq!(read, ["adfh", "begi", "c"]);
     }
 }

@@ -63,11 +63,16 @@ pub struct Grid {
 }
 
 impl Grid {
-    /// The site's columns for a window this wide, sharing `width`. Tiles grow
+    /// The site's columns for a window this wide, and more in the widest,
+    /// sharing `width`. Tiles grow
     /// by steps: the grid is not built again at each point of a resize.
     fn new(kind: Kind, window: f32, width: f32) -> Self {
         let columns = match (kind, window) {
+            (Kind::Live, 2400.0..) => 12,
+            (Kind::Live, 1920.0..) => 10,
             (Kind::Live, 1536.0..) => 8,
+            (_, 2400.0..) => 10,
+            (_, 1920.0..) => 8,
             (_, 1280.0..) => 6,
             (_, 1024.0..) => 5,
             _ => 4,
@@ -124,7 +129,20 @@ pub fn growing_poster(
     div().size(width, height).rounded(11.).overflow_hidden().child(image)
 }
 
-fn poster(app: &App, item: &Rc<Item>, width: f32, available: bool) -> View {
+fn growing_logo(app: &App, item: &Item, (width, height): (f32, f32), zoom: Signal<f32>) -> View {
+    let logo = picture(app, item.image.as_deref(), ObjectFit::Contain, (width * 0.7, width * 0.7), 0., || {
+        row().items_center().justify_center().child(icon(Icon::Tv, 40., FAINT))
+    });
+    row()
+        .size(width, height)
+        .items_center()
+        .justify_center()
+        .bg(fade(RAISED, 0.6))
+        .child(logo.reactive_style(move || Styles::new().scale(1. + 0.05 * zoom.get())))
+}
+
+/// A title at the size of a poster. A channel's logo stands in the middle.
+pub fn poster(app: &App, item: &Rc<Item>, width: f32, available: bool) -> View {
     let (app, item) = (app.clone(), item.clone());
     component(move |cx| {
         let over = cx.state(false);
@@ -166,13 +184,16 @@ fn poster(app: &App, item: &Rc<Item>, width: f32, available: bool) -> View {
                     .overflow_hidden()
                     .border_1()
                     .border_color(fade(BORDER, 0.3))
-                    .child(growing_poster(
-                        &app,
-                        &item,
-                        (width - 2., height - 2.),
-                        placeholder(kind_icon(item.kind), 40.),
-                        zoom,
-                    ))
+                    .child(match item.kind {
+                        Kind::Live => growing_logo(&app, &item, (width - 2., height - 2.), zoom),
+                        _ => growing_poster(
+                            &app,
+                            &item,
+                            (width - 2., height - 2.),
+                            placeholder(kind_icon(item.kind), 40.),
+                            zoom,
+                        ),
+                    })
                     .child(favorite),
             )
             .child(
@@ -190,7 +211,7 @@ fn poster(app: &App, item: &Rc<Item>, width: f32, available: bool) -> View {
 
 /// A channel in the grid: its logo carries the tile, its name and its number
 /// are under it.
-fn channel_tile(app: &App, item: &Rc<Item>, width: f32) -> View {
+pub fn channel_tile(app: &App, item: &Rc<Item>, width: f32) -> View {
     let (app, item) = (app.clone(), item.clone());
     let height = (width * 9. / 16.).round();
     // The site's padding is 18 % of the width, on the four sides.
@@ -212,7 +233,7 @@ fn channel_tile(app: &App, item: &Rc<Item>, width: f32) -> View {
                         .top(6.)
                         .right(6.)
                         .size(28., 28.)
-                        .rounded(14.)
+                        .rounded(6.)
                         .items_center()
                         .justify_center()
                         .bg(fade(BACKGROUND, 0.75))
@@ -351,8 +372,9 @@ mod tests {
     #[test]
     fn a_grid_has_the_columns_of_the_site() {
         let columns = |kind, window| Grid::new(kind, window, window - 300.).columns;
-        assert_eq!([940., 1024., 1280., 1920.].map(|window| columns(Kind::Movie, window)), [4, 5, 6, 6]);
-        assert_eq!([940., 1024., 1280., 1920.].map(|window| columns(Kind::Live, window)), [4, 5, 6, 8]);
+        let windows = [940., 1024., 1280., 1536., 1920., 2560.];
+        assert_eq!(windows.map(|window| columns(Kind::Movie, window)), [4, 5, 6, 6, 8, 10]);
+        assert_eq!(windows.map(|window| columns(Kind::Live, window)), [4, 5, 6, 8, 10, 12]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The look of the site: its colours, its two typefaces, its small parts.
 use crate::{
     app::{App, List, Load, key},
-    motion::{Ease, QUICK, follow, on_hover, pulsing},
+    motion::{on_hover, pulsing},
     with,
 };
 use iptv_core::{Item, Theme};
@@ -77,8 +77,6 @@ const ON_DANGER: Shade = shade(0xffffff, 0xfff9f4);
 const DANGER_HOVER: Shade = shade(0xec665b, 0xe55246);
 /// The icon in place of a missing image.
 pub const FAINT: Shade = shade(0x5c4c46, 0xbca59c);
-pub const SWITCH_OFF: Shade = shade(0x43342f, 0xe5d1c9);
-pub const KNOB: Shade = shade(0xf2e1d4, 0xffefe1);
 
 pub const SANS: &str = "Inter";
 pub const SERIF: &str = "Instrument Serif";
@@ -104,7 +102,7 @@ icons! {
     History = "history", Home = "house", List = "list-video", Movies = "clapperboard", Panel = "panel-left",
     Pencil = "pencil", Pin = "pin", Radio = "radio", Clipboard = "clipboard",
     ClipboardCheck = "clipboard-check", Clock = "clock", ExternalLink = "external-link", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
-    Audio = "audio-lines", Captions = "captions", Maximize = "maximize", Minimize = "minimize", Pause = "pause",
+    Audio = "audio-lines", Captions = "captions", Maximize = "maximize", Minimize = "minimize", Pause = "pause", Pip = "picture-in-picture",
     Replay = "rotate-ccw", Volume = "volume-2", VolumeOff = "volume-x",
     Moon = "moon", Sun = "sun",
     Series = "library", Settings = "settings", Trash = "trash", Tv = "tv", X = "x",
@@ -222,7 +220,6 @@ pub fn edge_bar() -> ScrollbarStyle {
 
 fn base(label: &str) -> View {
     plain(label)
-        .cursor(Cursor::Pointer)
         .items_center()
         .justify_center()
         .shrink_0()
@@ -251,11 +248,7 @@ pub fn tinted(view: View, rest: Color, over: Color) -> View {
     on_hover(view, move |part| Styles::new().bg(mix(rest, over, part)))
 }
 
-pub fn secondary(symbol: Option<Icon>, label: &str) -> View {
-    secondary_on(symbol, label, rgb(CARD), rgb(RAISED))
-}
-
-/// The same, on the background given.
+/// A button that stands back, on the background given.
 pub fn secondary_on(symbol: Option<Icon>, label: &str, rest: Color, over: Color) -> View {
     let view = base(label).h(36.).px(14.).rounded(6.).border_1().border_color(rgb(BORDER));
     let view = labelled(view, symbol.map(|symbol| icon(symbol, 16., MUTED)), label);
@@ -267,31 +260,37 @@ pub fn danger(label: &str) -> View {
     tinted(labelled(view, None, label), rgb(DANGER), rgb(DANGER_HOVER))
 }
 
-/// A round button with an icon, named by its tooltip.
+/// The one beside the button that acts, on the background of the page.
+pub fn quiet(label: &str) -> View {
+    secondary_on(None, label, rgb(BACKGROUND), rgb(RAISED))
+}
+
+/// An entry of a menu.
+pub fn entry(label: impl Into<String>) -> View {
+    menu_item(label.into()).cursor(Cursor::Pointer)
+}
+
+/// A square button with an icon, named by its tooltip.
 pub fn icon_button(symbol: Icon, label: &str) -> View {
     icon_button_on(symbol, label, fade(RAISED, 0.))
 }
 
 /// The same, on a background of its own.
 pub fn icon_button_on(symbol: Icon, label: &str, rest: Color) -> View {
-    let view = base(label).size(34., 34.).rounded(17.).child(icon(symbol, 17., MUTED));
+    let view = base(label).size(34., 34.).rounded(6.).child(icon(symbol, 17., MUTED));
     tinted(view, rest, rgb(RAISED)).active(|s| s.bg(rgb(RAISED_MORE)))
 }
 
-/// A switch, its knob sliding from one side to the other.
-pub fn switch_mark(on: impl Fn() -> bool + 'static, width: f32, knob: f32, margin: f32, off: Shade) -> View {
-    let height = knob + 2. * margin;
-    component(move |cx| {
-        let part = follow(cx, if on() { 1. } else { 0. }, QUICK, Ease::Out, move || if on() { 1. } else { 0. });
-        let slide = with!([part] move || Styles::new().ml(margin + (width - knob - 2. * margin) * part.get()));
-        row()
-            .size(width, height)
-            .rounded(height / 2.)
-            .shrink_0()
-            .items_center()
-            .reactive_style(move || Styles::new().bg(mix(rgb(off), rgb(PRIMARY), part.get())))
-            .child(div().size(knob, knob).rounded(knob / 2.).bg(rgb(KNOB)).reactive_style(slide))
+/// A box, ticked while `on` holds. What holds it takes the click.
+pub fn tick_box(on: impl Fn() -> bool + 'static) -> View {
+    switch(on, |on, _| {
+        let view = row().size(18., 18.).rounded(4.).items_center().justify_center().border_1();
+        match on {
+            true => view.bg(rgb(PRIMARY)).border_color(rgb(PRIMARY)).child(icon(Icon::Check, 13., ON_PRIMARY)),
+            false => view.border_color(fade(TEXT, 0.4)),
+        }
     })
+    .shrink_0()
 }
 
 /// The site's small square button, for what goes along a content.
@@ -299,19 +298,19 @@ pub fn small(label: &str) -> View {
     base(label).size(32., 32.).rounded(6.).hover(|s| s.bg(rgb(RAISED))).active(|s| s.bg(rgb(RAISED_MORE)))
 }
 
-/// A choice among a few, lit when it is the one.
-pub fn pill(label: &str, chosen: impl Fn() -> bool + 'static) -> View {
+/// A choice among a few: a word, framed when it is the one.
+pub fn choice(label: &str, chosen: impl Fn() -> bool + 'static) -> View {
     base(label)
         .h(32.)
         .px(12.)
-        .rounded(16.)
+        .rounded(6.)
         .border_1()
         .reactive_style(move || match chosen() {
-            true => Styles::new().bg(rgb(PRIMARY)).border_color(rgb(PRIMARY)).text_color(rgb(ON_PRIMARY)),
-            false => Styles::new().bg(rgb(CARD)).border_color(rgb(BORDER)).text_color(rgb(MUTED)),
+            true => Styles::new().bg(fade(RAISED, 0.6)).border_color(fade(TEXT, 0.3)).text_color(rgb(TEXT)),
+            false => Styles::new().bg(rgba(0)).border_color(rgba(0)).text_color(rgb(MUTED)),
         })
-        .hover(|s| s.brightness(1.1))
-        .child(text(label.to_owned()).text_size(13.).font_weight(500))
+        .hover(|s| s.text_color(rgb(TEXT)))
+        .child(text(label.to_owned()).text_size(14.).font_weight(500))
 }
 
 /// Runs `then` when Enter is pressed in a field.

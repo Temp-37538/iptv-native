@@ -1,6 +1,6 @@
 //! A channel: its picture in the page, and the others of its category beside
 //! it, to go from one to the next.
-use super::{cards::content_width, parts::*, player};
+use super::{cards::content_width, header, parts::*, player, shell::TITLE_BAR};
 use crate::{
     app::{App, Key, Load, Peek, key},
     media::picture,
@@ -18,9 +18,16 @@ use zgx::{
 
 /// From this window width on, the list is beside the picture.
 const SIDE_BY_SIDE: f32 = 1280.;
+/// The narrowest the list gets beside the picture.
 const LIST_WIDTH: f32 = 320.;
 const GAP: f32 = 20.;
-const WIDEST: f32 = 1600.;
+/// The page's width up to which the picture grows whatever the height.
+const WIDE: f32 = 1600.;
+/// What a page has above and below its picture: the header, the channel's
+/// name, the buttons and the margins.
+const AROUND: f32 = TITLE_BAR + header::HEIGHT + 220.;
+/// The buttons above the list, and the line under them.
+const LIST_TOP: f32 = 41.;
 const ROW: f32 = 44.;
 const OVERSCAN: usize = 8;
 /// What a row's background goes over on each side of the list.
@@ -51,15 +58,10 @@ pub fn screen(app: &App, first: Rc<Item>, category: Option<String>, cx: &mut Con
     cx.retain(effect);
 
     let heading = switch(current, with!([app] move |item, _| title(&app, &item)));
-    // The picture is here, unless it is over the whole window.
-    let screen = switch(
-        with!([app] move || app.plays_in_page() && !app.playback.fullscreen.get()),
-        with!([app] move |here, cx| if here { player::in_page(&app, cx) } else { div().bg(rgb(player::BLACK)) }),
-    );
-    let screen = screen.rounded(8.).overflow_hidden().border_1().border_color(fade(BORDER, 0.6));
+    let screen = player::screen(app).rounded(8.).overflow_hidden().border_1().border_color(fade(BORDER, 0.6));
     let screen = screen.reactive_style(with!([app] move || {
-        let width = picture_width(&app);
-        Styles::new().w(width).h((width * 0.5625).round())
+        let (width, height) = picture_size(&app);
+        Styles::new().w(width).h(height)
     }));
     let buttons = switch(
         with!([app] move || app.channel.get()),
@@ -138,14 +140,24 @@ fn is_wide(app: &App) -> bool {
     app.viewport.get().0 >= SIDE_BY_SIDE
 }
 
-fn picture_width(app: &App) -> f32 {
-    let width = content_width(app).min(WIDEST);
-    if is_wide(app) { width - LIST_WIDTH - GAP } else { width }
+/// How wide the picture is beside the list, in a page of `content` by a window
+/// of `height`: as large as shows whole, the list taking what is left.
+fn beside_list(content: f32, height: f32) -> f32 {
+    let whole = (height - AROUND) * 16. / 9.;
+    let room = content - LIST_WIDTH - GAP;
+    whole.max(WIDE - LIST_WIDTH - GAP).min(room).round()
 }
 
-/// Beside the picture, or as wide as it when below.
+fn picture_size(app: &App) -> (f32, f32) {
+    let content = content_width(app);
+    let width = if is_wide(app) { beside_list(content, app.viewport.get().1) } else { content };
+    (width, (width * 0.5625).round())
+}
+
+/// What the picture leaves beside it, or as wide as it when below.
 fn list_width(app: &App) -> f32 {
-    if is_wide(app) { LIST_WIDTH } else { picture_width(app) }
+    let (picture, content) = (picture_size(app).0, content_width(app));
+    if is_wide(app) { content - picture - GAP } else { picture }
 }
 
 fn title(app: &App, item: &Rc<Item>) -> View {
@@ -243,7 +255,11 @@ fn switcher(app: &App, channels: &Channels, cx: &mut Context) -> View {
         .scrollbar_style(edge_bar())
         .ml(-BLEED)
         .reactive_style(with!([app, channels] move || {
-            let highest = if is_wide(&app) { (app.viewport.get().1 * 0.7).min(640.) } else { 384. };
+            // Beside a large picture, the list ends where it does.
+            let highest = match is_wide(&app) {
+                true => (app.viewport.get().1 * 0.7).min(640.).max(picture_size(&app).1 - LIST_TOP),
+                false => 384.,
+            };
             Styles::new()
                 .w(list_width(&app) + 2. * BLEED + BAR)
                 .h((channels.with(Vec::len) as f32 * ROW).min(highest))
@@ -269,32 +285,33 @@ fn switcher(app: &App, channels: &Channels, cx: &mut Context) -> View {
 }
 
 fn line(app: &App, item: Rc<Item>) -> View {
-    let playing = with!([app, item] move || {
-        app.channel.with(|now| now.as_ref().is_some_and(|now| now.id == item.id))
+    // The one chosen, and whether it still plays.
+    let chosen = with!([app, item] move || {
+        let chosen = app.channel.with(|now| now.as_ref().is_some_and(|now| now.id == item.id));
+        (chosen, chosen && app.playback.playing.with(Option::is_some))
     });
     let app = app.clone();
     let number = item.number.filter(|number| *number > 0);
-    switch(playing, move |playing, _| {
+    switch(chosen, move |(chosen, playing), _| {
         let logo = picture(&app, item.image.as_deref(), ObjectFit::Contain, (28., 28.), 0., || {
             row().items_center().justify_center().child(icon(Icon::Radio, 16., FAINT))
         });
         let logo = row().size(32., 32.).rounded(4.).bg(fade(RAISED, 0.6)).items_center().justify_center().child(logo);
         let name = text(item.name.clone()).text_size(14.).line_height(18.).truncate();
         let names = column().flex_grow(1.).flex_basis(0.).min_w(0.).items_stretch();
-        let names = match playing {
-            true => names.child(name.font_weight(600)).child(muted("Now playing", 12.).line_height(15.)),
-            false => names.child(name),
-        };
+        let names = names
+            .child(name.when(chosen, |view| view.font_weight(600)))
+            .when(playing, |view| view.child(muted("Now playing", 12.).line_height(15.)));
         plain(item.name.clone())
             .w_full()
             .h(ROW)
             .px(BLEED)
             .gap(12.)
             .items_center()
-            .text_color(if playing { rgb(TEXT) } else { fade(TEXT, 0.85) })
+            .text_color(if chosen { rgb(TEXT) } else { fade(TEXT, 0.85) })
             .focus(|s| s.stroke(2., fade(PRIMARY, 0.7), StrokeAlign::Inside))
-            .when(playing, |view| view.bg(rgb(RAISED)))
-            .when(!playing, |view| view.hover(|s| s.bg(fade(RAISED, 0.5)).text_color(rgb(TEXT))))
+            .when(chosen, |view| view.bg(rgb(RAISED)))
+            .when(!chosen, |view| view.hover(|s| s.bg(fade(RAISED, 0.5)).text_color(rgb(TEXT))))
             .child(logo.shrink_0())
             .child(names)
             .when_some(number, |view, number| view.child(muted(number.to_string(), 12.).shrink_0()))
@@ -302,4 +319,23 @@ fn line(app: &App, item: Rc<Item>) -> View {
     })
     .w_full()
     .pr(BAR)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_takes_what_the_picture_leaves() {
+        let list = |content, height| content - beside_list(content, height) - GAP;
+        // 1280x820, the sidebar open.
+        assert_eq!(list(944., 820.), LIST_WIDTH);
+        // 2560x1400, the sidebar folded then open: the picture shows whole.
+        for content in [2432., 2224.] {
+            let picture = beside_list(content, 1400.);
+            assert!(picture * 0.5625 + AROUND <= 1401. && list(content, 1400.) >= LIST_WIDTH, "{content}");
+        }
+        // Wide and low: the picture is no smaller than on a page of 1600.
+        assert_eq!(beside_list(2432., 800.), 1260.);
+    }
 }
