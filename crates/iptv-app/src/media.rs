@@ -1,11 +1,13 @@
 //! Posters and logos: downloaded once, then read from the disk.
-use crate::app::App;
+use crate::{app::App, with};
 use iptv_core::Engine;
 use std::{
     fs,
+    future::Future,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
     sync::Arc,
+    task::{self, Poll, Waker},
     time::SystemTime,
 };
 use zgx::{
@@ -110,12 +112,20 @@ pub fn picture(
                 let job = job.map_err(|_| ImageLoadError::from("queue full"))?;
                 job.await.map_err(|_| ImageLoadError::from("dropped"))?.map_err(ImageLoadError::from)
             });
-            let shown = shown.clone();
-            cx.tasks().spawn(async move {
-                if let Ok(image) = request.await {
+            let mut request = Box::pin(request);
+            // One already in memory shows at once: a screen built again, for
+            // another width or another theme, does not blink.
+            match request.as_mut().poll(&mut task::Context::from_waker(Waker::noop())) {
+                Poll::Ready(Ok(image)) => {
                     shown.set(Some(image));
                 }
-            });
+                Poll::Ready(Err(_)) => {}
+                Poll::Pending => cx.tasks().spawn(with!([shown] async move {
+                    if let Ok(image) = request.await {
+                        shown.set(Some(image));
+                    }
+                })),
+            }
         }
         switch(
             move || shown.get(),

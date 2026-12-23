@@ -1,4 +1,4 @@
-//! The header: where the user is, the way back and the way home.
+//! The header: where the user is, and the way home.
 use super::add_source;
 use crate::{
     app::{App, Route},
@@ -70,34 +70,17 @@ pub fn header(app: &App) -> View {
         let source = app.sources.with(|all| all.iter().find(|s| Some(s.id) == id).map(|s| s.name.clone()));
         (crumbs(&route, source), app.viewport.get().0 < ALL_CRUMBS)
     });
-    let back = switch_or_none(
-        with!([app] move || app.can_go_back.get()),
-        with!([app] move |can, _| {
-            can.then(|| {
-                ghost(Icon::ArrowLeft, "Back")
-                    .on_click(with!([app] move || app.back()))
-                    .tooltip("Back (Alt + ←)")
-            })
-        }),
-    );
     let home = ghost(Icon::Home, "Home").on_click(with!([app] move || app.go(Route::Home))).tooltip("Home");
     row()
         .w_full()
         .h(HEIGHT)
         .shrink_0()
-        .pl(4.)
+        .px(40.)
         .gap(4.)
         .items_center()
         .border_edges(Insets { bottom: 1., ..Default::default() })
         .border_color(rgb(BORDER))
-        // Clear of the window's own buttons.
-        .reactive_style(with!([app] move || {
-            let buttons = app.controls.get().map_or(0., |buttons| buttons.width + 24.);
-            Styles::new().pr(buttons.max(40.))
-        }))
         .window_drag()
-        // In the margin: the way back never moves the crumbs.
-        .child(row().size(32., 32.).shrink_0().child(back))
         .child(
             switch(trail, with!([app] move |(crumbs, narrow), _| breadcrumb(&app, crumbs, narrow)))
                 .flex_grow(1.)

@@ -25,6 +25,10 @@ impl Ease {
     }
 }
 
+/// A frame that took longer, building a screen, counts for this much: the
+/// move goes on from where it was instead of jumping to its end.
+const LONGEST_STEP: Duration = Duration::from_millis(34);
+
 /// Starts at `from`, then follows `target`, each change taking `length`.
 /// Goes there at once where the system asks for less motion.
 pub fn follow(
@@ -50,9 +54,12 @@ pub fn follow(
         }
         let (mine, turn, value, frames) = (turn.get(), turn.clone(), value.clone(), frames.clone());
         tasks.spawn(async move {
-            let start = frames.next().await.time;
+            let mut before = frames.next().await.time;
+            let mut elapsed = Duration::ZERO;
             while turn.get() == mine {
-                let elapsed = frames.next().await.time - start;
+                let now = frames.next().await.time;
+                elapsed += (now - before).min(LONGEST_STEP);
+                before = now;
                 let part = (elapsed.as_secs_f32() / length.as_secs_f32()).min(1.);
                 if turn.get() == mine {
                     value.set(from + (to - from) * ease.at(part));

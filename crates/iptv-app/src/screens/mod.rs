@@ -15,4 +15,4 @@ pub mod sidebar;
 pub mod source;
 pub mod title;
 
-pub use header::HEIGHT as HEADER_HEIGHT;
+pub use shell::TITLE_BAR;

@@ -1,7 +1,7 @@
 //! Posters, channels, and the grids they fill.
 use super::shell::{MARGINS, main_width};
 use crate::{
-    app::{App, Route, key},
+    app::{App, List, Route, key},
     media::picture,
     motion::{Ease, pulsing, watch_pointer, while_on},
     ui::{rgb, *},
@@ -203,7 +203,7 @@ fn channel_tile(app: &App, item: &Rc<Item>, width: f32) -> View {
         // Channels have no page of their own: the heart is here.
         let heart = switch_or_none(
             with!([over] move || (over.get(), favorite())),
-            with!([app] move |(over, on), _| {
+            with!([app, item] move |(over, on), _| {
                 let label = if on { "Remove from Favorites" } else { "Add to Favorites" };
                 let symbol = if on { icon_filled(Icon::Heart, 14., PRIMARY) } else { icon(Icon::Heart, 14., MUTED) };
                 (over || on).then(|| {
@@ -217,7 +217,7 @@ fn channel_tile(app: &App, item: &Rc<Item>, width: f32) -> View {
                         .justify_center()
                         .bg(fade(BACKGROUND, 0.75))
                         .child(symbol)
-                        .on_click(with!([app, mark] move || app.toggle_favorite(&mark)))
+                        .on_click(with!([app, item] move || app.put_in_list(&item, List::Favorites, !on)))
                 })
             }),
         );

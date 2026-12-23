@@ -18,7 +18,7 @@ pub mod time;
 pub mod vault;
 mod xtream;
 
-pub use engine::{Engine, ItemQuery, Listed, Settings, Sort, SyncReport, Theme};
+pub use engine::{Before, Engine, ItemQuery, Listed, Settings, Sort, SyncReport, Theme};
 pub use error::{Error, Result};
 pub use model::*;
 pub use progress::{Continue, Resume};

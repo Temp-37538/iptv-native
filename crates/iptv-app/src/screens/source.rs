@@ -1,7 +1,7 @@
 //! The way into one source: its parts, and what was kept from it.
-use super::{home::subscription, parts::*, saved};
+use super::{cards::content_width, home::subscription, parts::*, saved};
 use crate::{
-    app::{App, Load, Route},
+    app::{App, List, Load, Route},
     motion::{Ease, QUICK, watch_pointer, while_on},
     ui::{rgb, *},
     with,
@@ -12,26 +12,28 @@ use zgx::{compose::prelude::*, reactive::Signal, theme::mix};
 
 /// How much of each list is shown.
 const PREVIEW: usize = 5;
-/// The four parts on one line, the two lists side by side.
+/// From this window width on, the two lists are side by side.
 const WIDE: f32 = 1024.;
+/// The room the four parts need to stay on one line. Under it, two by two.
+const ONE_LINE: f32 = 880.;
+const PART_GAP: f32 = 32.;
 
 pub fn screen(app: &App, cx: &mut Context) -> View {
     let name = with!([app] move || {
         let id = app.source.get();
         app.sources.with(|all| all.iter().find(|source| Some(source.id) == id).map(|source| source.name.clone()))
     });
-    let account = app.watch(
-        cx,
-        with!([app] move || {
-            let id = app.source.get();
-            move |engine: &iptv_core::Engine| id.map_or(Ok(None), |id| engine.account(id))
-        }),
-    );
-    let about = text_signal(move || match account.get() {
+    let effect = app.runtime.effect(with!([app] move || {
+        if let Some(id) = app.source.get() {
+            app.check_account(id);
+        }
+    }));
+    cx.retain(effect);
+    let about = text_signal(with!([app] move || match app.source.get().map_or(Load::Wait, |id| app.account(id)) {
         Load::Ready(account) => account.as_ref().as_ref().map(subscription).unwrap_or_default(),
         Load::Wait => String::new(),
         Load::Failed(_) => "Status unavailable".into(),
-    });
+    }));
     let header = switch(name, |name, _| page_title(name.unwrap_or_default()));
     let header = column()
         .w_full()
@@ -41,12 +43,18 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
         .child(about.text_size(14.).line_height(20.).text_color(rgb(MUTED)));
 
     let part = |symbol: Icon, title: &'static str, about: &'static str, open: Box<dyn Fn()>| {
-        entry(symbol, title, about, open).flex_grow(1.).flex_basis(0.).min_w(0.)
+        entry(symbol, title, about, open).min_w(0.)
     };
+    let columns = with!([app] move || {
+        let columns = if content_width(&app) >= ONE_LINE { 4 } else { 2 };
+        Styles::new().grid_cols(columns)
+    });
     let browse = |kind: Kind| -> Box<dyn Fn()> { Box::new(with!([app] move || app.go(Route::Browse(kind)))) };
-    let parts = row()
+    let parts = div()
         .w_full()
-        .gap(32.)
+        .grid()
+        .gap_x(PART_GAP)
+        .reactive_style(columns)
         .child(part(Icon::Tv, "Live TV", "Channels and streams", browse(Kind::Live)))
         .child(part(Icon::Film, "Movies", "Films", browse(Kind::Movie)))
         .child(part(Icon::Movies, "Series", "Episodic TV", browse(Kind::Series)))
@@ -64,8 +72,8 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
     let lists = div()
         .w_full()
         .reactive_style(lists)
-        .child(preview(app, saved::List::WatchLater, "Nothing saved to Watch Later yet.", cx))
-        .child(preview(app, saved::List::Favorites, "No favorites saved yet.", cx));
+        .child(preview(app, List::WatchLater, "Nothing saved to Watch Later yet.", cx))
+        .child(preview(app, List::Favorites, "No favorites saved yet.", cx));
     narrow_page(cx.state(0.), column().gap(40.).items_stretch().child(header).child(parts).child(lists))
 }
 
@@ -114,7 +122,7 @@ fn entry(symbol: Icon, title: &'static str, about: &'static str, open: Box<dyn F
 }
 
 /// The last titles of a list, from this source only.
-fn preview(app: &App, list: saved::List, nothing: &'static str, cx: &mut Context) -> View {
+fn preview(app: &App, list: List, nothing: &'static str, cx: &mut Context) -> View {
     let kept: Signal<Load<Vec<Listed>>> = app.watch(
         cx,
         with!([app] move || {

@@ -182,7 +182,11 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
     let play = with!([app, item] move || app.play(item.source_id, &name, target.clone()));
     let forget = with!([app, item] move || {
         let (source_id, kind, id) = crate::app::key(&item);
-        app.act(move |engine| engine.forget_progress(source_id, kind, &id), |app, ()| app.progress_changed());
+        app.act_undoable(
+            move |engine| engine.forget_progress(source_id, kind, &id),
+            format!("Removed {} from Continue watching", item.name),
+            App::progress_changed,
+        );
     });
     let ratio = if entry.duration > 0 { entry.position as f32 / entry.duration as f32 } else { 0. };
     component(with!([app] move |cx| {
@@ -294,16 +298,16 @@ fn playlists(app: &App) -> View {
 }
 
 fn playlist(app: &App, id: i64, name: &str, m3u: bool, cx: &mut Context) -> View {
-    let account = app.watch(cx, move || move |engine: &iptv_core::Engine| engine.account(id));
+    app.check_account(id);
     let kind = if m3u { "M3U" } else { "Xtream" };
-    let status = text_signal(move || match account.get() {
+    let status = text_signal(with!([app] move || match app.account(id) {
         Load::Ready(account) => match account.as_ref() {
             Some(account) => format!("{kind} · {}", subscription(account)),
             None => kind.to_owned(),
         },
         Load::Wait => kind.to_owned(),
         Load::Failed(_) => format!("{kind} · Status unavailable"),
-    });
+    }));
     let part = |kind: Kind| {
         ghost(if kind == Kind::Live { "Live TV" } else { kind_name(kind) }).on_click(with!([app] move || {
             app.select_source(id);

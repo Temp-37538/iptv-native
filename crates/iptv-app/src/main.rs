@@ -10,6 +10,7 @@ mod motion;
 mod native;
 mod playback;
 mod screens;
+mod toaster;
 mod ui;
 mod video;
 
@@ -61,8 +62,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             height: 820.,
             min_size: Some((940., 600.)),
             titlebar: Titlebar::Inset,
-            // As tall as the header they are in.
-            caption_height: Some(screens::HEADER_HEIGHT.into()),
+            caption_height: Some(screens::TITLE_BAR.into()),
             frame_autosave: Some("principale".into()),
             ..Default::default()
         })

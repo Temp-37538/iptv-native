@@ -4,7 +4,7 @@ use super::{
     parts::{NARROW, counted, ghost, page_title, section_title},
 };
 use crate::{
-    app::{App, key},
+    app::App,
     media::picture,
     motion::{Ease, QUICK, pulsing, watch_pointer, while_on},
     ui::{rgb, *},
@@ -111,7 +111,7 @@ fn layout(app: &App, item: &Rc<Item>, details: &Details, facts: Vec<String>, und
                 .justify_center()
                 .border_edges(Insets { top: 1., ..Default::default() })
                 .border_color(fade(BORDER, 0.5))
-                .child(list_buttons(app, key(item))),
+                .child(list_buttons(app, item)),
         )
         .when_some(under, |view, under| view.child(under.mt(20.)))
         .reactive_style(with!([app] move || match side_by_side(&app) {
@@ -215,7 +215,7 @@ fn film_page(app: &App, item: &Rc<Item>, film: &Film) -> View {
     // From the beginning: what was watched is forgotten first.
     let restart = with!([app, item, play] move || {
         let (source, id, play) = (item.source_id, item.id.clone(), play.clone());
-        app.act(move |engine| engine.forget_progress(source, Kind::Movie, &id), move |_, ()| play());
+        app.act(move |engine| engine.forget_progress(source, Kind::Movie, &id), move |_, _| play());
     });
     let title = row()
         .w_full()
@@ -407,7 +407,13 @@ fn season_part(
                 .items_center()
                 .child(muted(counted(season.episodes.len() as u64, "episode", "episodes"), 12.).font_weight(500))
                 .when(!season.episodes.is_empty(), |view| {
-                    view.child(ghost(label).h(24.).px(8.).on_click(mark(app, item, ids, !all)))
+                    view.child(ghost(label).h(24.).px(8.).on_click(mark(
+                        app,
+                        item,
+                        ids,
+                        !all,
+                        Some(season_name(season)),
+                    )))
                 }),
         );
     if season.episodes.is_empty() {
@@ -445,17 +451,22 @@ fn season_part(
     column().items_stretch().child(title).child(list)
 }
 
-/// Marks episodes as watched, or not.
-fn mark(app: &App, item: &Rc<Item>, ids: Vec<String>, watched: bool) -> impl Fn() + 'static {
+/// Marks episodes as watched, or not. A whole `season` can be taken back; for
+/// one episode, its button does it.
+fn mark(app: &App, item: &Rc<Item>, ids: Vec<String>, watched: bool, season: Option<String>) -> impl Fn() + 'static {
     with!([app, item] move || {
         let (source, series, ids) = (item.source_id, item.id.clone(), ids.clone());
-        app.act(
-            move |engine| {
-                let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-                engine.mark_episodes(source, &series, &ids, watched)
-            },
-            |app, ()| app.progress_changed(),
-        );
+        let work = move |engine: &iptv_core::Engine| {
+            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            engine.mark_episodes(source, &series, &ids, watched)
+        };
+        match &season {
+            Some(season) => {
+                let state = if watched { "watched" } else { "unwatched" };
+                app.act_undoable(work, format!("{season} marked as {state}"), App::progress_changed);
+            }
+            None => app.act(work, |app, _| app.progress_changed()),
+        }
     })
 }
 
@@ -480,7 +491,7 @@ fn episode_cell(app: &App, item: &Rc<Item>, show: &Show, season: &Season, episod
     let check = icon_plain(Icon::Check, 16.).text_color(if watched { rgb(PRIMARY) } else { fade(MUTED, 0.4) });
     let check = plain(label).size(32., 32.).shrink_0().rounded(6.).items_center().justify_center().child(check);
     let check = tinted(check, fade(RAISED, 0.), fade(RAISED, 0.5))
-        .on_click(mark(app, item, vec![episode.id.clone()], !watched))
+        .on_click(mark(app, item, vec![episode.id.clone()], !watched, None))
         .tooltip(label);
     let plot = episode.plot.trim().to_owned();
     let words = column()
