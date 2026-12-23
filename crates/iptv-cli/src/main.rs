@@ -5,7 +5,7 @@ mod console;
 
 use console::{ask, ask_secret, clean};
 use iptv_core::{
-    Continue, Engine, Error, Item, ItemQuery, Kind, Resume, Series, Sort, SourceType, Target,
+    Continue, Engine, Error, Item, ItemQuery, Kind, Resume, Series, Sort, SourceType, Step, Target,
     http::HttpOptions,
     playback::{Subscription, subscription},
     progress::episode_label,
@@ -14,6 +14,7 @@ use iptv_core::{
 };
 use iptv_player::{Notice, Output};
 use std::{
+    ops::ControlFlow,
     path::PathBuf,
     process::ExitCode,
     sync::{Arc, atomic::AtomicBool},
@@ -192,7 +193,7 @@ impl Session {
             "2" => {
                 let address = ask_secret("Adresse M3U (rien ne s'affiche) : ").ok_or_else(ended)?;
                 println!("Vérification de l'adresse...");
-                engine.add_m3u(&name, &address)
+                engine.add_m3u(&name, &address, |_| ControlFlow::Continue(()))
             }
             _ => return Err("Réponds 1 ou 2.".into()),
         }
@@ -433,16 +434,20 @@ fn nth_source(engine: &Engine, number: &str) -> Result<i64, String> {
 fn sync(engine: &Engine, id: i64) -> Outcome {
     let start = Instant::now();
     println!("Téléchargement du catalogue...");
+    let mut shown = "";
     let report = engine
-        .sync(id, |kind| {
-            println!(
-                "  {}",
-                match kind {
-                    Kind::Live => "chaînes",
-                    Kind::Movie => "films",
-                    Kind::Series => "séries",
-                }
-            );
+        .sync(id, |progress| {
+            let part = match progress.step {
+                Step::Part(Kind::Live) => "chaînes",
+                Step::Part(Kind::Movie) => "films",
+                Step::Part(Kind::Series) => "séries",
+                _ => "",
+            };
+            if !part.is_empty() && part != shown {
+                println!("  {part}");
+                shown = part;
+            }
+            ControlFlow::Continue(())
         })
         .map_err(say)?;
     println!(

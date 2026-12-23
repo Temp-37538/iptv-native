@@ -4,6 +4,7 @@ use crate::{
     Error, Result,
     catalog::{Catalog, Listing, Row, safe_image, valid_item_id},
     http::{Http, web_address},
+    loading::{Meter, Progress, Step},
     model::{Account, Details, Episode, Kind, Movie, Programme, Season, SecretUrl, Series, Target},
 };
 use base64::Engine as _;
@@ -93,35 +94,47 @@ impl Xtream {
         })
     }
 
-    /// The whole catalogue. `progress` is told each part as it starts.
-    pub fn catalog(&self, mut progress: impl FnMut(Kind)) -> Result<Catalog> {
+    /// The whole catalogue, one part after the other.
+    pub fn catalog(&self, meter: &mut Meter) -> Result<Catalog> {
         let mut catalog = Catalog::default();
         for kind in Kind::ALL {
-            progress(kind);
+            let step = Step::Part(kind);
+            meter.tell(Progress::of(step, &catalog))?;
             let (categories, items) = match kind {
                 Kind::Live => ("get_live_categories", "get_live_streams"),
                 Kind::Movie => ("get_vod_categories", "get_vod_streams"),
                 Kind::Series => ("get_series_categories", "get_series"),
             };
-            let listing = catalog.listing_mut(kind);
             self.each(categories, &mut |category| {
-                listing.add_category(&text(&category["category_id"]), &text(&category["category_name"]));
+                catalog
+                    .listing_mut(kind)
+                    .add_category(&text(&category["category_id"]), &text(&category["category_name"]));
+                Ok(())
             })?;
-            self.each(items, &mut |item| add_item(listing, kind, &item, &[&self.password]))?;
+            self.each(items, &mut |item| {
+                add_item(catalog.listing_mut(kind), kind, &item, &[&self.password]);
+                meter.tick(|| Progress::of(step, &catalog))
+            })?;
         }
         Ok(catalog)
     }
 
     /// Reads a listing one item at a time: the largest do not fit twice in memory.
-    fn each(&self, action: &str, visit: &mut dyn FnMut(Value)) -> Result<()> {
+    /// An error of `visit` ends it there.
+    fn each(&self, action: &str, visit: &mut dyn FnMut(Value) -> Result<()>) -> Result<()> {
         let body = self.http.get_ok(&self.api(Some(action), &[]), true)?;
-        let refused = body.parse(|reader| {
+        let mut failed = None;
+        let read = body.parse(|reader| {
             let mut json = serde_json::Deserializer::from_reader(reader);
-            let refused = Each(visit).deserialize(&mut json)?;
+            let refused = Each { visit, failed: &mut failed }.deserialize(&mut json)?;
             json.end()?;
             Ok(refused)
-        })?;
-        if refused { Err(Error::Rejected) } else { Ok(()) }
+        });
+        match failed {
+            Some(error) => Err(error),
+            None if read? => Err(Error::Rejected),
+            None => Ok(()),
+        }
     }
 
     pub fn movie(&self, id: &str) -> Result<Movie> {
@@ -172,7 +185,23 @@ impl Xtream {
 
 /// Visits every object of an array, or of an object used as one. True when
 /// the answer is an account check instead: how panels refuse a listing.
-struct Each<'a>(&'a mut dyn FnMut(Value));
+struct Each<'a> {
+    visit: &'a mut dyn FnMut(Value) -> Result<()>,
+    /// The error of `visit`, which `serde` has no room for.
+    failed: &'a mut Option<Error>,
+}
+
+impl Each<'_> {
+    fn visit<E: serde::de::Error>(&mut self, item: Value) -> Result<(), E> {
+        if !item.is_object() {
+            return Ok(());
+        }
+        (self.visit)(item).map_err(|error| {
+            *self.failed = Some(error);
+            E::custom("stopped")
+        })
+    }
+}
 
 impl<'de> DeserializeSeed<'de> for Each<'_> {
     type Value = bool;
@@ -186,21 +215,19 @@ impl<'de> Visitor<'de> for Each<'_> {
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str("a list")
     }
-    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<bool, A::Error> {
+    fn visit_seq<A: SeqAccess<'de>>(mut self, mut items: A) -> Result<bool, A::Error> {
         while let Some(item) = items.next_element::<Value>()? {
-            if item.is_object() {
-                (self.0)(item);
-            }
+            self.visit(item)?;
         }
         Ok(false)
     }
-    fn visit_map<A: MapAccess<'de>>(self, mut items: A) -> Result<bool, A::Error> {
+    fn visit_map<A: MapAccess<'de>>(mut self, mut items: A) -> Result<bool, A::Error> {
         let mut refused = false;
         while let Some((key, item)) = items.next_entry::<String, Value>()? {
             if key == "user_info" {
                 refused = true;
-            } else if item.is_object() {
-                (self.0)(item);
+            } else {
+                self.visit(item)?;
             }
         }
         Ok(refused)

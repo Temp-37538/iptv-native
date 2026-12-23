@@ -5,7 +5,7 @@ use base64::Engine as _;
 use serde::de::DeserializeOwned;
 use std::{
     cell::Cell,
-    io::{self, Read},
+    io::{self, BufRead, Read},
     rc::Rc,
     time::Duration,
 };
@@ -75,7 +75,7 @@ impl Body {
         } else if kind == io::ErrorKind::TimedOut {
             Error::Timeout
         } else {
-            Error::Unreachable
+            Error::Lost
         }
     }
 
@@ -84,6 +84,23 @@ impl Body {
         match self.reader.read_to_end(&mut bytes) {
             Ok(_) => Ok(bytes),
             Err(error) => Err(Self::io_error(&self.reader.exceeded, error.kind())),
+        }
+    }
+
+    /// Gives the body to `visit` line by line as it arrives, `limit` bytes at
+    /// most.
+    pub fn lines(mut self, limit: u64, mut visit: impl FnMut(&str) -> Result<()>) -> Result<()> {
+        self.reader.left = self.reader.left.min(limit);
+        let exceeded = self.reader.exceeded.clone();
+        let mut reader = io::BufReader::with_capacity(64 * 1024, self.reader);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) => return Ok(()),
+                Ok(_) => visit(&String::from_utf8_lossy(&line))?,
+                Err(error) => return Err(Self::io_error(&exceeded, error.kind())),
+            }
         }
     }
 
@@ -145,8 +162,7 @@ impl Http {
         let body = self.get(url, listing)?;
         match body.status {
             200..=299 => Ok(body),
-            401 | 403 => Err(Error::Rejected),
-            status => Err(Error::Http(status)),
+            status => Err(refused(status)),
         }
     }
 
@@ -157,6 +173,15 @@ impl Http {
 
     pub(crate) fn json<T: DeserializeOwned>(&self, url: &Url) -> Result<T> {
         self.get_ok(url, false)?.parse(|reader| serde_json::from_reader(reader))
+    }
+}
+
+/// Why a provider answers with a status that is not a success.
+pub(crate) fn refused(status: u16) -> Error {
+    match status {
+        401 | 403 => Error::Rejected,
+        404 => Error::NothingThere,
+        status => Error::Http(status),
     }
 }
 

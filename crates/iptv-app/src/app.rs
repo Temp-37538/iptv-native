@@ -4,16 +4,18 @@ use crate::{
     media::Images,
     playback::Playback,
     screens::shell::{SIDEBAR_FOLDED, SIDEBAR_WIDTH},
+    setup::Setup,
     toaster::{self, Toast, Toasts},
 };
 use iptv_core::{
-    Account, Before, Continue, Engine, Error, Item, ItemQuery, Kind, Listed, Settings, Sort, Source, SourceType, Target,
+    Account, Before, Continue, Engine, Error, Item, ItemQuery, Kind, Listed, Settings, Sort, Source, SourceType, Step,
+    Target,
 };
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     future::Future,
-    ops::Deref,
+    ops::{ControlFlow, Deref},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -168,6 +170,7 @@ pub struct Shelf {
 
 pub struct Shared {
     pub engine: Arc<Engine>,
+    pub setup: Setup,
     pub images: Images,
     pub runtime: Runtime,
     pub tasks: TaskSpawner,
@@ -287,6 +290,7 @@ impl App {
             search_offset: r.signal(0.),
             playback,
             title_asked: r.signal(0),
+            setup: Setup::new(r),
             engine,
             images,
             tasks: cx.tasks.clone(),
@@ -295,7 +299,8 @@ impl App {
         }));
         app.refresh_lists();
         app.refresh_home();
-        if let Some(id) = app.source.get()
+        if !app.set_up_if_needed()
+            && let Some(id) = app.source.get()
             && app.engine.needs_sync(id).unwrap_or(false)
         {
             app.sync(id);
@@ -310,7 +315,7 @@ impl App {
     // ------------------------------------------------------------- working --
 
     /// Runs `work` on a worker thread.
-    fn run<T: Send + 'static>(
+    pub fn run<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Engine) -> Result<T, Error> + Send + 'static,
     ) -> impl Future<Output = Result<T, String>> + 'static {
@@ -499,7 +504,7 @@ impl App {
 
     /// What plays stops with its page, unless it is in picture in picture. A
     /// channel starts with its page too.
-    fn show(&self, route: Route) {
+    pub fn show(&self, route: Route) {
         self.keep_pip(&route);
         match &route {
             Route::Channel { item, .. } => self.watch_channel(item.clone()),
@@ -637,7 +642,7 @@ impl App {
         }
     }
 
-    fn use_source(&self, id: Option<i64>) {
+    pub fn use_source(&self, id: Option<i64>) {
         self.history.borrow_mut().clear();
         self.ahead.borrow_mut().clear();
         for shelf in &self.shelves {
@@ -729,6 +734,7 @@ impl App {
                 } else {
                     app.reload();
                 }
+                app.set_up_if_needed();
             },
         );
     }
@@ -741,12 +747,16 @@ impl App {
         self.syncing.set(Some((id, "Connecting to the provider".into())));
         let (sender, receiver) = bridge::channel();
         let job = self.run(move |engine| {
-            engine.sync(id, |kind| {
-                sender.send(match kind {
-                    Kind::Live => "Downloading channels",
-                    Kind::Movie => "Downloading movies",
-                    Kind::Series => "Downloading series",
-                })
+            engine.sync(id, |progress| {
+                sender.send(match progress.step {
+                    Step::Connecting => "Connecting to the provider",
+                    Step::Part(Kind::Live) => "Downloading channels",
+                    Step::Part(Kind::Movie) => "Downloading movies",
+                    Step::Part(Kind::Series) => "Downloading series",
+                    Step::File => "Downloading the playlist",
+                    Step::Saving => "Saving the catalog",
+                });
+                ControlFlow::Continue(())
             })
         });
         let app = self.clone();

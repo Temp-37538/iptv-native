@@ -15,48 +15,16 @@ use zgx::{canvas::GradientStop, compose::prelude::*, reactive::Signal, theme::mi
 
 const CARD_GAP: f32 = 16.;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Shown {
-    Welcome,
-    Library,
-    Nothing,
-}
-
 pub fn screen(app: &App) -> View {
+    // Nothing is shown until all of it can be: the start of the app only.
     switch(
-        // Nothing is shown until all of it can be: the start of the app only.
-        with!([app] move || match app.sources.with(Vec::is_empty) {
-            true => Shown::Welcome,
-            false if app.home.ready.get() => Shown::Library,
-            false => Shown::Nothing,
-        }),
-        with!([app] move |shown, cx| match shown {
-            Shown::Welcome => welcome(&app, cx),
-            Shown::Library => library(&app, cx),
-            Shown::Nothing => column(),
-        }),
+        with!([app] move || app.home.ready.get()),
+        with!([app] move |ready, cx| if ready { library(&app, cx) } else { column() }),
     )
     .flex_col()
     .items_stretch()
     .w_full()
     .h_full()
-}
-
-/// Nothing yet: the first source to add.
-fn welcome(app: &App, cx: &mut Context) -> View {
-    let about = "Add an Xtream or M3U playlist to start watching live TV, movies and series. You can add more later.";
-    let content = column()
-        .max_w(576.)
-        .pt(24.)
-        .items_start()
-        .child(page_title("Welcome"))
-        .child(muted(about, 16.).pt(12.).line_height(28.).text_wrap(true))
-        .child(
-            primary(Some(Icon::Plus), "Add playlist")
-                .mt(24.)
-                .on_click(with!([app] move || app.go(Route::AddSource(None)))),
-        );
-    page(cx.state(0.), content)
 }
 
 fn library(app: &App, cx: &mut Context) -> View {

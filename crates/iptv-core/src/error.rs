@@ -10,8 +10,12 @@ pub enum Error {
     MissingCredentials,
     #[error("Playlist server is unreachable")]
     Unreachable,
+    #[error("The connection to the playlist server was lost")]
+    Lost,
     #[error("The playlist server timed out")]
     Timeout,
+    #[error("The playlist server found nothing at this address (HTTP 404). Check it, or try again later")]
+    NothingThere,
     #[error("The playlist server answered with an error (HTTP {0})")]
     Http(u16),
     #[error("The playlist server refused the username or password")]
@@ -32,6 +36,8 @@ pub enum Error {
     SourceChanged,
     #[error("This playlist is already refreshing")]
     Busy,
+    #[error("Stopped")]
+    Stopped,
     #[error("Not found")]
     NotFound,
     #[error("Blocked by the adult lock, or in a hidden category")]
