@@ -1,4 +1,5 @@
-//! The player over the whole window: the picture, and the site's controls.
+//! The player, in a page or over the whole window: the picture, and the site's
+//! controls.
 use super::sidebar::glide;
 use crate::{
     app::{App, Peek},
@@ -25,7 +26,7 @@ const SEEK_STEP: f32 = 10.;
 const VOLUME_STEP: f32 = 10.;
 // Over a picture: the same in both themes.
 const WHITE: Shade = Shade::fixed(0xffffff);
-pub const BLACK: Shade = Shade::fixed(0);
+const BLACK: Shade = Shade::fixed(0);
 const FIELD: Shade = Shade::fixed(0x171717);
 const SYMBOL: Shade = Shade::fixed(0xcccccc);
 
@@ -130,36 +131,28 @@ fn frame(app: &App) -> View {
         .child(message(app))
 }
 
-/// In a page, which has the title and the way out.
-pub fn in_page(app: &App, cx: &mut Context) -> View {
+/// The picture in its page, black while there is none here.
+pub fn screen(app: &App) -> View {
+    let here = with!([app] move || app.plays_in_page());
+    switch(here, with!([app] move |here, cx| if here { in_page(&app, cx) } else { div().bg(rgb(BLACK)) }))
+}
+
+/// In a page. A channel's has the name and the way out, a title's leaves them
+/// to the player.
+fn in_page(app: &App, cx: &mut Context) -> View {
     let bars = Bars::new(app, cx);
     bars.wake();
-    let frame = frame(app).h_full().child(controls(app, &bars));
+    let on_channel = app.channel.with_untracked(Option::is_some);
+    let frame =
+        frame(app).h_full().when(!on_channel, |view| view.child(title_bar(app, &bars))).child(controls(app, &bars));
     keyboard_and_mouse(app, bars, column().w_full().h_full().child(frame))
 }
 
 fn stage(app: &App, cx: &mut Context) -> View {
     let bars = Bars::new(app, cx);
     bars.wake();
-    let frame = frame(app)
-        // As the site: 88 % of the height, never taller than 16:9.
-        .reactive_style(with!([app] move || {
-            let (width, height) = app.viewport.get();
-            Styles::new().h(match app.playback.fullscreen.get() {
-                true => height,
-                false => (height * 0.88).min(width * 0.5625),
-            })
-        }))
-        .child(title_bar(app, &bars))
-        .child(controls(app, &bars));
-    let view = column()
-        .w_full()
-        .h_full()
-        .justify_center()
-        .child(div().w_full().flex_grow(1.).flex_basis(0.).window_drag())
-        .child(frame.shrink_0())
-        .child(div().w_full().flex_grow(1.).flex_basis(0.));
-    keyboard_and_mouse(app, bars, view)
+    let frame = frame(app).h_full().child(title_bar(app, &bars)).child(controls(app, &bars));
+    keyboard_and_mouse(app, bars, column().w_full().h_full().child(frame))
 }
 
 /// `view` with the player's shortcuts, waking the controls as the mouse moves.
@@ -312,7 +305,7 @@ fn message(app: &App) -> View {
     let note = |label: &str| {
         row().px(12.).py(6.).rounded(6.).bg(fade(BLACK, 0.6)).child(text(label.to_owned()).text_size(14.))
     };
-    let close = with!([app] move || with!([app] move || app.leave_player()));
+    let close = with!([app] move || with!([app] move || app.dismiss_player()));
     let again = with!([app] move || with!([app] move || app.play_again()));
     switch_or_none(
         with!([app] move || app.playback.stage.get()),
@@ -416,7 +409,7 @@ fn title_bar(app: &App, bars: &Bars) -> View {
         .bg_gradient(DOWN, shade(0.8, 0.))
         .child(text_signal(name).text_size(14.).font_weight(500).truncate().flex_grow(1.).flex_basis(0.).min_w(0.))
         .child(episodes(app))
-        .child(round(Icon::X, "Close").w(32.).on_click(with!([app] move || app.leave_player())).tooltip("Close"));
+        .child(round(Icon::X, "Close").w(32.).on_click(with!([app] move || app.dismiss_player())).tooltip("Close"));
     bars.strip(bar, || true)
 }
 
@@ -477,7 +470,7 @@ fn rail(label: &'static str, value: Signal<f32>, max: f32, width: Option<f32>) -
         let size = cx.state((0_f32, 0_f32));
         let white = ThemeOverride::new().with(tok::ACCENT, rgb(WHITE)).with(tok::HOVER, fade(WHITE, 0.3));
         let line = slider(label, value.clone(), 0.0..=max);
-        let line = line.w_full().h(20.).p(0.).bg(rgba(0)).border(0.).text_color(rgba(0));
+        let line = line.w_full().cursor(Cursor::Pointer).h(20.).p(0.).bg(rgba(0)).border(0.).text_color(rgba(0));
         let knob = div().absolute().top(3.).size(14., 14.).rounded(7.).bg(rgb(WHITE)).pointer_events(false);
         // zgx's knob, 10 wide, goes from one end to the other.
         let knob = knob.reactive_style(with!([value, size] move || {

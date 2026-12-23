@@ -58,12 +58,7 @@ pub fn screen(app: &App, first: Rc<Item>, category: Option<String>, cx: &mut Con
     cx.retain(effect);
 
     let heading = switch(current, with!([app] move |item, _| title(&app, &item)));
-    // The picture is here, unless it is over the whole window.
-    let screen = switch(
-        with!([app] move || app.plays_in_page() && !app.playback.fullscreen.get()),
-        with!([app] move |here, cx| if here { player::in_page(&app, cx) } else { div().bg(rgb(player::BLACK)) }),
-    );
-    let screen = screen.rounded(8.).overflow_hidden().border_1().border_color(fade(BORDER, 0.6));
+    let screen = player::screen(app).rounded(8.).overflow_hidden().border_1().border_color(fade(BORDER, 0.6));
     let screen = screen.reactive_style(with!([app] move || {
         let (width, height) = picture_size(&app);
         Styles::new().w(width).h(height)

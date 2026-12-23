@@ -244,6 +244,8 @@ impl App {
                 remote.set_volume(playback.volume.get_untracked().into());
                 remote.set_muted(playback.muted.get_untracked());
                 self.look_around(source_id, name, target);
+                // The episode before this one was saved.
+                self.progress_changed();
             }
             Ok(Notice::Playing) => {
                 playback.stage.set(Stage::Playing);

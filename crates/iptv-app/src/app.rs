@@ -191,6 +191,9 @@ pub struct Shared {
     pub search_offset: Signal<f32>,
 
     pub playback: Playback,
+    /// Bumped when a film or an episode is asked for: its page brings the
+    /// player in sight.
+    pub title_asked: Signal<u64>,
 }
 
 #[derive(Clone)]
@@ -258,6 +261,7 @@ impl App {
             query_kind: r.signal(None),
             search_offset: r.signal(0.),
             playback,
+            title_asked: r.signal(0),
             engine,
             images,
             tasks,
@@ -406,12 +410,16 @@ impl App {
         current
     }
 
-    /// A channel plays with its page, and stops with it.
+    /// What plays stops with its page. A channel starts with it too.
     fn show(&self, route: Route) {
         match &route {
             Route::Channel { item, .. } => self.watch_channel(item.clone()),
-            _ if self.channel.set(None) => self.close_player(),
-            _ => {}
+            _ => {
+                self.channel.set(None);
+                if self.playback.playing.with_untracked(Option::is_some) {
+                    self.close_player();
+                }
+            }
         }
         self.route.set(route);
     }
@@ -422,17 +430,29 @@ impl App {
         }
     }
 
-    /// Whether what plays shows in its page, when not in full screen.
+    /// Plays a film, or an episode of a series, in the page of `item`.
+    pub fn play_title(&self, item: &Rc<Item>, name: &str, target: Target) {
+        self.go(Route::Title(item.clone()));
+        self.play(item.source_id, name, target);
+        self.title_asked.update(|asked| *asked += 1);
+    }
+
+    /// Whether something plays in the page shown.
     pub fn plays_in_page(&self) -> bool {
-        self.channel.with(Option::is_some) && self.playback.playing.with(Option::is_some)
+        self.playback.playing.with(Option::is_some) && !self.playback.fullscreen.get()
     }
 
     /// Whether the player is over the whole window.
     pub fn player_covers(&self) -> bool {
-        self.playback.playing.with(Option::is_some) && (!self.plays_in_page() || self.playback.fullscreen.get())
+        self.playback.playing.with(Option::is_some) && self.playback.fullscreen.get()
     }
 
-    /// Leaves the full screen, then the player and the page it is in.
+    /// The cross: a channel goes back to its page, a film or an episode stops.
+    pub fn dismiss_player(&self) {
+        if self.channel.with_untracked(Option::is_some) { self.leave_player() } else { self.close_player() }
+    }
+
+    /// Leaves the full screen, then the player, and the page of a channel.
     pub fn leave_player(&self) {
         if self.playback.fullscreen.get_untracked() {
             self.playback.set_fullscreen(false);

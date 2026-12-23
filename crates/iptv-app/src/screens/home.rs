@@ -179,7 +179,7 @@ fn card(app: &App, entry: &Continue, width: f32) -> View {
     });
     let kind = label.unwrap_or_else(|| "Movie".into());
     let line = [Some(kind), left, source].into_iter().flatten().collect::<Vec<_>>().join(" · ");
-    let play = with!([app, item] move || app.play(item.source_id, &name, target.clone()));
+    let play = with!([app, item] move || app.play_title(&item, &name, target.clone()));
     let forget = with!([app, item] move || {
         let (source_id, kind, id) = crate::app::key(&item);
         app.act_undoable(
