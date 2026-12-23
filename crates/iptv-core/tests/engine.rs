@@ -386,6 +386,33 @@ fn a_series_goes_from_one_episode_to_the_next() {
 }
 
 #[test]
+fn a_silent_provider_is_waited_for_once() {
+    let bench = bench();
+    bench.provider.json(
+        "get_series",
+        json!([
+            {"series_id": 301, "name": "Le Bureau", "category_id": "20"},
+            {"series_id": 302, "name": "Engrenages", "category_id": "20"}
+        ]),
+    );
+    let (id, engine) = (bench.source(), &bench.engine);
+    for series in ["301", "302"] {
+        engine.series(id, series).unwrap();
+        engine.mark_episodes(id, series, &["401"], true).unwrap();
+    }
+    // The pages kept are old enough to be asked for again.
+    let database = rusqlite::Connection::open(bench.folder.path().join("iptv.db")).unwrap();
+    assert_eq!(database.execute("UPDATE details SET fetched_at = 0", []).unwrap(), 2);
+    bench.provider.requests();
+    bench.provider.set("get_series_info", Reply::Silence);
+
+    let entries = engine.continue_watching(10).unwrap();
+    let labels: Vec<_> = entries.into_iter().map(|entry| entry.episode.unwrap().1).collect();
+    assert_eq!(labels, ["S1 E02", "S1 E02"]);
+    assert_eq!(bench.provider.requests(), ["get_series_info"]);
+}
+
+#[test]
 fn films_are_continued_until_they_are_watched() {
     let bench = bench();
     let (id, engine) = (bench.source(), &bench.engine);
@@ -483,6 +510,9 @@ fn an_m3u_file_is_browsed_and_played() {
     assert_eq!((source.name.as_str(), source.source_type), ("127.0.0.1", SourceType::M3u));
     let id = source.id;
     engine.sync(id, |_| {}).unwrap();
+    assert_eq!(bench.provider.requests(), ["/list.m3u"], "adding and synchronising read the file once");
+    engine.sync(id, |_| {}).unwrap();
+    assert_eq!(bench.provider.requests(), ["/list.m3u"], "a refresh reads it again");
     let first = |kind| engine.items(&all(id, kind)).unwrap().remove(0);
 
     let channel = Target::Live { id: first(Kind::Live).id };
