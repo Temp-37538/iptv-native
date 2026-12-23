@@ -366,9 +366,15 @@ impl App {
         self.playback.playing.with(Option::is_some) && (!self.plays_in_page() || self.playback.fullscreen.get())
     }
 
-    /// Closes the player, and the page it is in.
+    /// Leaves the full screen, then the player and the page it is in.
     pub fn leave_player(&self) {
-        if self.channel.with_untracked(Option::is_some) { self.back() } else { self.close_player() }
+        if self.playback.fullscreen.get_untracked() {
+            self.playback.set_fullscreen(false);
+        } else if self.channel.with_untracked(Option::is_some) {
+            self.back();
+        } else {
+            self.close_player();
+        }
     }
 
     pub fn back(&self) {

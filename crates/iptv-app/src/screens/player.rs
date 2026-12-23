@@ -246,7 +246,6 @@ fn shortcuts(app: &App, event: &mut EventContext) {
         }
         Action::ToggleMute => playback.toggle_mute(),
         Action::ToggleFullscreen => playback.set_fullscreen(!playback.fullscreen.get_untracked()),
-        Action::Leave if playback.fullscreen.get_untracked() => playback.set_fullscreen(false),
         Action::Leave => app.leave_player(),
     }
     event.prevent_default();
