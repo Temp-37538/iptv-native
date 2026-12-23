@@ -103,6 +103,12 @@ impl Place {
         // SAFETY: moves our own window, from its thread.
         unsafe {
             if self.placement.show == SHOW_MAXIMIZED {
+                // From the size of the screen: with its own size at once,
+                // Windows shows it before it maximizes.
+                let mut placement = self.placement;
+                GetWindowPlacement(self.window, &mut placement);
+                placement.show = SHOW_MAXIMIZED;
+                SetWindowPlacement(self.window, &placement);
                 SetWindowPlacement(self.window, &self.placement);
             } else {
                 SetWindowPos(self.window, 0, left, top, right - left, bottom - top, MOVE_ONLY);
