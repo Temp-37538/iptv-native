@@ -46,7 +46,7 @@ Les animations passent par `motion.rs` : zgx n'a pas de transitions en Rust. Ses
 
 - un bouton sans `.hover()` reçoit au survol le fond `BUTTON_HOVER` du thème, qui efface celui posé par `reactive_style` : partir de `ui::plain` ;
 - un second `reactive_style` sur la même vue remplace le premier ; sur un `component`, les deux s'ajoutent ;
-- une image agrandie pour la première fois est décodée de nouveau, et disparaît en attendant : passer par `media::growing_picture` ;
+- une image agrandie est décodée de nouveau, et disparaît en attendant : `media.rs` la fait décoder dans la même trame. Sous le pointeur, passer par `media::growing_picture` ;
 - un `switch` qui dépend de la taille de la fenêtre reconstruit ses champs, qui perdent le curseur : mettre les tailles dans un `reactive_style` ;
 - les boutons latéraux de la souris sont `Other(4)` et `Other(5)` ;
 - il ne sait ni cacher le curseur ni mettre la fenêtre en plein écran d'un coup sous Windows : `native.rs` et `native/place.rs` s'en chargent ;
