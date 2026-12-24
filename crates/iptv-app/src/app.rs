@@ -100,6 +100,14 @@ pub enum Route {
     AddSource(Option<SourceType>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AdultCode {
+    /// The one the lock is to have.
+    Choose,
+    /// The one it has.
+    Enter,
+}
+
 /// How many titles a row of the home page holds at most.
 const HOME_ROW: usize = 20;
 
@@ -240,6 +248,8 @@ pub struct Shared {
     pub editing: Signal<Option<Source>>,
     /// The source asked to be deleted, until it is confirmed.
     pub deleting: Signal<Option<Source>>,
+    /// The code that closes or opens the adult lock is being asked for.
+    pub adult_code: Signal<Option<AdultCode>>,
     /// The theme was just changed by its button, which turns once redrawn.
     pub theme_turns: Cell<bool>,
     pub toasts: Toasts,
@@ -315,6 +325,7 @@ impl App {
             to_sync: RefCell::default(),
             editing: r.signal(None),
             deleting: r.signal(None),
+            adult_code: r.signal(None),
             theme_turns: Cell::new(false),
             sidebar_folded: r.signal(settings.sidebar_folded),
             sidebar_width: r.signal(if settings.sidebar_folded { SIDEBAR_FOLDED } else { SIDEBAR_WIDTH }),
@@ -678,7 +689,7 @@ impl App {
 
     pub fn fold_sidebar(&self, folded: bool) {
         self.sidebar_folded.set(folded);
-        self.change_settings(move |settings| settings.sidebar_folded = folded, false);
+        self.change_settings(move |settings| settings.sidebar_folded = folded);
     }
 
     /// Unfolds or folds the links of a part of the catalogue.
@@ -690,7 +701,7 @@ impl App {
             }
         });
         let parts = self.sidebar_parts.get_untracked();
-        self.change_settings(move |settings| settings.sidebar_parts = parts, false);
+        self.change_settings(move |settings| settings.sidebar_parts = parts);
     }
 
     // ------------------------------------------------------------- sources --
@@ -984,14 +995,38 @@ impl App {
         );
     }
 
-    pub fn change_settings(&self, change: impl FnOnce(&mut Settings) + Send + 'static, reload: bool) {
+    /// Asks for the code that closes or opens the adult lock.
+    pub fn toggle_adult_lock(&self) {
+        if !self.settings.with_untracked(|settings| settings.adult_lock) {
+            self.adult_code.set(Some(AdultCode::Choose));
+            return;
+        }
+        self.act(Engine::adult_lock_has_code, |app, has_code| match has_code {
+            true => {
+                app.adult_code.set(Some(AdultCode::Enter));
+            }
+            // Put before there were codes.
+            false => app.act(|engine| engine.unlock_adult(""), App::adult_lock_changed),
+        });
+    }
+
+    pub fn adult_lock_changed(&self, settings: Settings) {
+        self.settings.set(settings);
+        self.reload();
+    }
+
+    /// Whether a dialog is over the screens, which leaves them no key.
+    pub fn in_dialog(&self) -> bool {
+        self.editing.with_untracked(Option::is_some)
+            || self.deleting.with_untracked(Option::is_some)
+            || self.adult_code.with_untracked(Option::is_some)
+    }
+
+    pub fn change_settings(&self, change: impl FnOnce(&mut Settings) + Send + 'static) {
         self.act(
             move |engine| engine.update_settings(change),
-            move |app, settings| {
+            |app, settings| {
                 app.settings.set(settings);
-                if reload {
-                    app.reload();
-                }
             },
         );
     }

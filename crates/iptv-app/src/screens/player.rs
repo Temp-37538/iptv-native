@@ -515,7 +515,7 @@ fn episodes(app: &App) -> View {
                 .when(on, |view| view.child(icon(Icon::Check, 11., BLACK)))
         }))
         .child(text("Auto next").text_size(12.))
-        .on_click(with!([app] move || app.change_settings(|settings| settings.auto_next = !settings.auto_next, false)));
+        .on_click(with!([app] move || app.change_settings(|settings| settings.auto_next = !settings.auto_next)));
     row().gap(8.).items_center().child(previous).child(next).child(follow).reactive_style(move || match is_episode() {
         true => Styles::new().flex(),
         false => Styles::new().hidden(),

@@ -387,14 +387,14 @@ fn hidden_and_adult_categories_are_left_out_everywhere() {
     engine.hide_category(id, Kind::Movie, "10", false).unwrap();
 
     // The adult lock hides a title that has any adult category.
-    engine.update_settings(|settings| settings.adult_lock = true).unwrap();
+    engine.lock_adult("2580").unwrap();
     assert_eq!((names(false), names(true)), (vec!["Action".to_string()], vec![]));
     assert_eq!(ids(&engine.items(&all(id, Kind::Movie)).unwrap()), ["201", "202", "203"]);
     assert!(engine.favorites().unwrap().is_empty());
     let target = Target::Movie { id: "204".into() };
     assert!(matches!(engine.address(id, &target), Err(Error::Blocked)));
     assert!(matches!(engine.address(id, &Target::Movie { id: "999".into() }), Err(Error::Blocked)));
-    engine.update_settings(|settings| settings.adult_lock = false).unwrap();
+    engine.unlock_adult("2580").unwrap();
     assert_eq!(engine.favorites().unwrap().len(), 1);
 }
 
@@ -824,4 +824,51 @@ fn the_catalogue_stays_readable_during_a_synchronisation() {
         }
         assert_eq!(sync.join().unwrap().unwrap().movies, 30_000);
     });
+}
+
+#[test]
+fn the_adult_lock_opens_with_its_code_or_the_password_of_a_source() {
+    let bench = bench();
+    let engine = &bench.engine;
+    bench.source();
+    for code in ["", "123", "12345", "12a4", "١٢٣٤"] {
+        assert!(matches!(engine.lock_adult(code), Err(Error::InvalidCode)), "{code}");
+    }
+    assert!(!engine.settings().unwrap().adult_lock);
+
+    assert!(engine.lock_adult(" 2580 ").unwrap().adult_lock);
+    assert!(engine.adult_lock_has_code().unwrap());
+    for answer in ["", "0000", USER] {
+        assert!(matches!(engine.unlock_adult(answer), Err(Error::WrongCode)), "{answer}");
+    }
+    // No other way in.
+    assert!(engine.update_settings(|settings| settings.adult_lock = false).unwrap().adult_lock);
+    assert!(!engine.unlock_adult("2580").unwrap().adult_lock);
+    assert!(!engine.adult_lock_has_code().unwrap());
+
+    engine.lock_adult("1111").unwrap();
+    assert!(matches!(engine.unlock_adult("2580"), Err(Error::WrongCode)), "the code of before");
+    assert!(!engine.unlock_adult(PASSWORD).unwrap().adult_lock);
+    assert!(!contains(&bench.files(), "1111"));
+}
+
+#[test]
+fn the_adult_lock_leaves_out_what_the_provider_does_not_name() {
+    let bench = bench();
+    bench.provider.json(
+        "get_vod_streams",
+        json!([
+            {"stream_id": 1, "name": "Named", "category_ids": [10, 99]},
+            {"stream_id": 2, "name": "Unnamed", "category_id": "99"}
+        ]),
+    );
+    let (id, engine) = (bench.source(), &bench.engine);
+    let films = || engine.items(&all(id, Kind::Movie)).unwrap();
+    engine.set_favorite(id, Kind::Movie, "2", true).unwrap();
+    assert_eq!(ids(&films()), ["1", "2"]);
+    engine.lock_adult("2580").unwrap();
+    assert_eq!(ids(&films()), ["1"]);
+    assert!(engine.search(id, "unnamed", &Kind::ALL, 10).unwrap().is_empty());
+    assert!(engine.favorites().unwrap().is_empty());
+    assert!(matches!(engine.movie(id, "2"), Err(Error::Blocked)));
 }

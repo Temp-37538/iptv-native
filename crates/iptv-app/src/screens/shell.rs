@@ -1,7 +1,7 @@
 //! The window around the screens: what it holds and its keys.
 use super::{
-    add_source, browse, channel, form, header::header, home, player, saved, search, settings, sidebar::sidebar, source,
-    title, welcome,
+    add_source, adult_lock, browse, channel, form, header::header, home, player, saved, search, settings,
+    sidebar::sidebar, source, title, welcome,
 };
 use crate::{
     app::{App, Peek, Route},
@@ -41,7 +41,7 @@ pub fn shell(app: &App) -> View {
         if app.setup.open.get_untracked() {
             return;
         }
-        if app.editing.with_untracked(Option::is_some) || app.deleting.with_untracked(Option::is_some) {
+        if app.in_dialog() {
             return;
         }
         // The player covers the screens and has its own shortcuts.
@@ -80,6 +80,7 @@ pub fn shell(app: &App) -> View {
         }))
         .child(form::edit_source(app))
         .child(form::delete_source(app))
+        .child(adult_lock::dialog(app))
         .child(player::player(app))
         .child(toaster::host(app))
 }

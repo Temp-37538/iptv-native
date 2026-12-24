@@ -50,6 +50,10 @@ pub enum Error {
     NotFound,
     #[error("Blocked by the adult lock, or in a hidden category")]
     Blocked,
+    #[error("Wrong code")]
+    WrongCode,
+    #[error("The code is 4 digits")]
+    InvalidCode,
     #[error("Credential Manager: {0}")]
     Vault(String),
     #[error("Database: {0}")]

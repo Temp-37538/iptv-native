@@ -12,7 +12,7 @@ use crate::{
 };
 use iptv_core::{Category, Kind, Source, SourceType};
 use std::rc::Rc;
-use zgx::{compose::prelude::*, reactive::Signal};
+use zgx::compose::prelude::*;
 
 /// What sets a part apart from the next.
 const BETWEEN_PARTS: f32 = 72.;
@@ -39,7 +39,7 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
             column()
                 .gap(BETWEEN_PARTS)
                 .items_stretch()
-                .child(part("Playback", playback(app, cx)))
+                .child(part("Playback", playback(app)))
                 .child(part("Content", hidden(app, cx))),
         ))
         .reactive_style(with!([app] move || match in_two(&app) {
@@ -132,8 +132,7 @@ fn source_card(app: &App, source: Source) -> View {
 }
 
 /// A box to tick, with what it does: the whole line takes the click.
-fn toggle(title: &str, about: &str, on: Signal<bool>) -> View {
-    let state = on.clone();
+fn toggle(title: &str, about: &str, on: impl Fn() -> bool + 'static, change: impl Fn() + 'static) -> View {
     plain(title.to_owned())
         .role(zgx::semantics::Role::CheckBox)
         .w_full()
@@ -151,33 +150,26 @@ fn toggle(title: &str, about: &str, on: Signal<bool>) -> View {
                 .child(text(title.to_owned()).font_weight(500))
                 .child(muted(about, 13.).text_wrap(true)),
         )
-        .child(tick_box(move || state.get()))
-        .on_click(move || {
-            on.update(|on| *on = !*on);
-        })
+        .child(tick_box(on))
+        .on_click(change)
 }
 
-fn playback(app: &App, cx: &mut Context) -> View {
-    let auto_next = cx.state(app.settings.with_untracked(|settings| settings.auto_next));
-    let effect = app.runtime.effect(with!([app, auto_next] move || {
-        let on = auto_next.get();
-        if app.settings.with_untracked(|settings| settings.auto_next) != on {
-            app.change_settings(move |settings| settings.auto_next = on, false);
-        }
-    }));
-    cx.retain(effect);
-    toggle("Auto next", "The next episode starts when the previous one ends.", auto_next)
+fn playback(app: &App) -> View {
+    toggle(
+        "Auto next",
+        "The next episode starts when the previous one ends.",
+        with!([app] move || app.settings.with(|settings| settings.auto_next)),
+        with!([app] move || app.change_settings(|settings| settings.auto_next = !settings.auto_next)),
+    )
 }
 
 fn hidden(app: &App, cx: &mut Context) -> View {
-    let lock = cx.state(app.settings.with_untracked(|settings| settings.adult_lock));
-    let effect = app.runtime.effect(with!([app, lock] move || {
-        let on = lock.get();
-        if app.settings.with_untracked(|settings| settings.adult_lock) != on {
-            app.change_settings(move |settings| settings.adult_lock = on, true);
-        }
-    }));
-    cx.retain(effect);
+    let lock = toggle(
+        "Adult lock",
+        "Removes adult categories everywhere, search included. A code turns it off.",
+        with!([app] move || app.settings.with(|settings| settings.adult_lock)),
+        with!([app] move || app.toggle_adult_lock()),
+    );
     let list = app.watch(cx, with!([app] move || {
         app.version.get();
         let source = app.source.get();
@@ -219,7 +211,7 @@ fn hidden(app: &App, cx: &mut Context) -> View {
         }),
     );
     block()
-        .child(toggle("Adult lock", "Removes adult categories everywhere, search included.", lock))
+        .child(lock)
         .child(divider())
         .child(column().gap(12.).items_stretch().child(text("Hidden categories").font_weight(500)).child(lines))
 }

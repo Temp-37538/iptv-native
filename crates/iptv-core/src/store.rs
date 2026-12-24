@@ -148,6 +148,9 @@ pub struct Veil {
     pub hidden: Vec<String>,
     /// A title is out when one of its categories is here.
     pub adult: Vec<String>,
+    /// The adult lock is on: a title is out too when the provider names none of
+    /// its categories, since nothing says what it is.
+    pub locked: bool,
 }
 
 impl Veil {
@@ -156,12 +159,12 @@ impl Veil {
     }
 
     /// `i` is the items table. A title is shown when it has a category that is
-    /// not hidden and none that is locked.
+    /// not hidden and none that is locked. Under the lock, one has a name as well.
     fn visible(&self) -> &'static str {
-        if self.hidden.is_empty() && self.adult.is_empty() {
+        if self.hidden.is_empty() && !self.locked {
             // Nothing is left out, and looking at every title's categories
             // takes most of the time. The parameters still have to appear.
-            "(:hidden = :hidden AND :adult = :adult)"
+            "(:hidden = :hidden AND :adult = :adult AND :locked = :locked)"
         } else {
             VISIBLE
         }
@@ -174,7 +177,10 @@ const VISIBLE: &str = "
           AND c.category_id NOT IN (SELECT value FROM json_each(:hidden)))
     AND NOT EXISTS (SELECT 1 FROM item_categories c
         WHERE c.source_id = i.source_id AND c.kind = i.kind AND c.item_id = i.id
-          AND c.category_id IN (SELECT value FROM json_each(:adult)))";
+          AND c.category_id IN (SELECT value FROM json_each(:adult)))
+    AND (NOT :locked OR EXISTS (SELECT 1 FROM item_categories c
+        JOIN categories k ON k.source_id = c.source_id AND k.kind = c.kind AND k.id = c.category_id
+        WHERE c.source_id = i.source_id AND c.kind = i.kind AND c.item_id = i.id))";
 
 const ITEM: &str = "i.source_id, i.kind, i.id, i.name, i.image, i.number, i.added, i.rating, i.archive_days";
 
@@ -437,7 +443,7 @@ impl Store {
         let rows = query.query_map(
             named_params! {
                 ":source": source_id, ":kind": kind.code(), ":category": category,
-                ":hidden": json(&veil.hidden), ":adult": json(&veil.adult),
+                ":hidden": json(&veil.hidden), ":adult": json(&veil.adult), ":locked": veil.locked,
                 ":limit": limit as i64, ":offset": offset as i64,
             },
             read_item,
@@ -481,6 +487,7 @@ impl Store {
             (":all", &all),
             (":hidden", &hidden),
             (":adult", &adult),
+            (":locked", &veil.locked),
             (":limit", &limit),
         ];
         values.extend(names.iter().zip(tokens).map(|(name, token)| (name.as_str(), token as &dyn rusqlite::ToSql)));
@@ -514,7 +521,7 @@ impl Store {
         let mut query = self.db.prepare_cached(&sql)?;
         Ok(query.exists(named_params! {
             ":source": source_id, ":kind": kind.code(), ":id": id,
-            ":hidden": json(&veil.hidden), ":adult": json(&veil.adult),
+            ":hidden": json(&veil.hidden), ":adult": json(&veil.adult), ":locked": veil.locked,
         })?)
     }
 

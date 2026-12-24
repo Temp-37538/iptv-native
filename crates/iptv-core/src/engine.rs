@@ -21,7 +21,7 @@ use ring::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
     ops::ControlFlow,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -39,6 +39,9 @@ const DOWNLOADED_FOR: Duration = Duration::from_secs(60);
 
 const FAVORITES: i64 = 0;
 const WATCH_LATER: i64 = 1;
+
+/// The name in the vault of the code that opens the adult lock.
+const ADULT_CODE: &str = "adult-code";
 
 /// Everything the application does, behind one shareable value. Calls block:
 /// those that contact the provider belong on a thread of their own.
@@ -495,13 +498,14 @@ impl Engine {
 
     fn veil(&self, store: &Store, source_id: i64, kind: Kind) -> Result<Veil> {
         let hidden = store.hidden_categories(source_id, kind)?;
-        let adult = if read_settings(store)?.adult_lock {
+        let locked = read_settings(store)?.adult_lock;
+        let adult = if locked {
             let names = store.category_names(source_id, kind)?;
             names.into_iter().filter(|(_, name)| categories::is_adult(name)).map(|(id, _)| id).collect()
         } else {
             Vec::new()
         };
-        Ok(Veil { hidden, adult })
+        Ok(Veil { hidden, adult, locked })
     }
 
     /// The categories to show: pinned first, then the provider's order.
@@ -597,14 +601,23 @@ impl Engine {
 
     /// Refuses a title that the restrictions leave out.
     fn check_open(&self, store: &Store, source_id: i64, kind: Kind, id: &str) -> Result<()> {
-        let veil = self.veil(store, source_id, kind)?;
-        if store.item(source_id, kind, id)?.is_some() {
-            if store.is_visible(source_id, kind, id, &veil)? { Ok(()) } else { Err(Error::Blocked) }
-        } else if read_settings(store)?.adult_lock {
-            // Not in the catalogue: nothing says it is not locked.
-            Err(Error::Blocked)
-        } else {
+        if is_open(store, source_id, kind, id, &self.veil(store, source_id, kind)?)? {
             Ok(())
+        } else {
+            Err(Error::Blocked)
+        }
+    }
+
+    /// The same for the titles of a list: what is left out of each part of each
+    /// source is only worked out once.
+    fn open_ones<'a>(&'a self, store: &'a Store) -> impl FnMut(i64, Kind, &str) -> Result<bool> + 'a {
+        let mut veils = HashMap::new();
+        move |source_id, kind, id| {
+            let veil = match veils.entry((source_id, kind)) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(place) => place.insert(self.veil(store, source_id, kind)?),
+            };
+            is_open(store, source_id, kind, id, veil)
         }
     }
 
@@ -816,12 +829,11 @@ impl Engine {
 
     fn saved(&self, list: i64) -> Result<Vec<Listed>> {
         let store = self.store();
+        let mut is_open = self.open_ones(&store);
         let mut kept = Vec::new();
         for (item, available, saved_at) in store.saved(list)? {
-            match self.check_open(&store, item.source_id, item.kind, &item.id) {
-                Ok(()) => kept.push(Listed { item, available, saved_at: saved_at / 1000 }),
-                Err(Error::Blocked) => {}
-                Err(error) => return Err(error),
+            if is_open(item.source_id, item.kind, &item.id)? {
+                kept.push(Listed { item, available, saved_at: saved_at / 1000 });
             }
         }
         Ok(kept)
@@ -945,23 +957,27 @@ impl Engine {
     }
 
     fn started(&self, limit: usize, ask_providers: bool) -> Result<Vec<Continue>> {
-        let recent = self.store().recent()?;
+        // The database is not held while a provider is asked.
+        let recent = {
+            let store = self.store();
+            let mut is_open = self.open_ones(&store);
+            let mut open = Vec::new();
+            for row in store.recent()? {
+                let (kind, id) = title_of(&row);
+                if is_open(row.source_id, kind, id)? {
+                    open.push(row);
+                }
+            }
+            open
+        };
         let mut unreachable = HashSet::new();
         let mut entries = Vec::new();
         for row in recent {
             if entries.len() == limit {
                 break;
             }
-            let (kind, id) = if row.series_id.is_empty() {
-                (Kind::Movie, row.item_id.clone())
-            } else {
-                (Kind::Series, row.series_id.clone())
-            };
-            match self.check_open(&self.store(), row.source_id, kind, &id) {
-                Ok(()) => {}
-                Err(Error::Blocked) => continue,
-                Err(error) => return Err(error),
-            }
+            let (kind, id) = title_of(&row);
+            let id = id.to_owned();
             let entry = |episode, position, duration| Continue {
                 source_id: row.source_id,
                 kind,
@@ -1018,15 +1034,14 @@ impl Engine {
     /// The channels last watched, from every source, latest first.
     pub fn recent_channels(&self, limit: usize) -> Result<Vec<Item>> {
         let store = self.store();
+        let mut is_open = self.open_ones(&store);
         let mut open = Vec::new();
         for item in store.watched_channels()? {
             if open.len() == limit {
                 break;
             }
-            match self.check_open(&store, item.source_id, Kind::Live, &item.id) {
-                Ok(()) => open.push(item),
-                Err(Error::Blocked) => {}
-                Err(error) => return Err(error),
+            if is_open(item.source_id, Kind::Live, &item.id)? {
+                open.push(item);
             }
         }
         Ok(open)
@@ -1068,7 +1083,60 @@ impl Engine {
         read_settings(&self.store())
     }
 
+    /// The adult lock stays as it is: `lock_adult` and `unlock_adult` change it.
     pub fn update_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<Settings> {
+        self.change_settings(|settings| {
+            let locked = settings.adult_lock;
+            change(settings);
+            settings.adult_lock = locked;
+        })
+    }
+
+    /// Leaves out what is for adults, until `code`, of 4 digits, is given.
+    pub fn lock_adult(&self, code: &str) -> Result<Settings> {
+        let code = code.trim();
+        if code.len() != 4 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(Error::InvalidCode);
+        }
+        self.vault.set(ADULT_CODE, code.as_bytes())?;
+        self.change_settings(|settings| settings.adult_lock = true)
+    }
+
+    /// Whether the lock asks for a code. One put before there were codes does
+    /// not.
+    pub fn adult_lock_has_code(&self) -> Result<bool> {
+        Ok(self.vault.get(ADULT_CODE)?.is_some())
+    }
+
+    /// `answer` is the code or, when it is forgotten, what only the owner of the
+    /// account knows: the password of one of the sources, or the whole address
+    /// of an M3U file.
+    pub fn unlock_adult(&self, answer: &str) -> Result<Settings> {
+        let answer = answer.trim();
+        if let Some(code) = self.vault.get(ADULT_CODE)?
+            && code != answer.as_bytes()
+            && !self.is_account_secret(answer)?
+        {
+            return Err(Error::WrongCode);
+        }
+        let settings = self.change_settings(|settings| settings.adult_lock = false)?;
+        // The next lock has its own.
+        self.vault.remove(ADULT_CODE)?;
+        Ok(settings)
+    }
+
+    fn is_account_secret(&self, answer: &str) -> Result<bool> {
+        let sources = self.store().sources()?;
+        Ok(sources.iter().filter_map(|row| self.secret(row).ok()).any(|secret| match secret.access {
+            Access::Xtream { password, .. } => password == answer,
+            Access::M3u { url } => {
+                let account = Url::parse(&url).ok().and_then(|url| m3u::account_in(&url));
+                url == answer || account.is_some_and(|account| account.password == answer)
+            }
+        }))
+    }
+
+    fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<Settings> {
         let store = self.store();
         let mut settings = read_settings(&store)?;
         change(&mut settings);
@@ -1077,6 +1145,20 @@ impl Engine {
             store.set_settings(&json)?;
         }
         Ok(settings)
+    }
+}
+
+/// The film, or the series of the episode.
+fn title_of(row: &ProgressRow) -> (Kind, &str) {
+    if row.series_id.is_empty() { (Kind::Movie, &row.item_id) } else { (Kind::Series, &row.series_id) }
+}
+
+/// Whether the restrictions let a title through. One that is not in the
+/// catalogue is out under the adult lock: nothing says it is not for adults.
+fn is_open(store: &Store, source_id: i64, kind: Kind, id: &str, veil: &Veil) -> Result<bool> {
+    match store.item(source_id, kind, id)? {
+        Some(_) => store.is_visible(source_id, kind, id, veil),
+        None => Ok(!veil.locked),
     }
 }
 

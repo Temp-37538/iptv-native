@@ -1,4 +1,5 @@
 pub mod add_source;
+mod adult_lock;
 pub mod browse;
 pub mod cards;
 mod channel;

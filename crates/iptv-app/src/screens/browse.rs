@@ -314,9 +314,7 @@ fn adult_lock(app: &App) -> View {
         .justify_start()
         .child(tick_box(on))
         .child(muted(LABEL, 14.))
-        .on_click(with!([app] move || {
-            app.change_settings(|settings| settings.adult_lock = !settings.adult_lock, true);
-        }))
+        .on_click(with!([app] move || app.toggle_adult_lock()))
 }
 
 fn nothing(app: &App, kind: Kind) -> View {

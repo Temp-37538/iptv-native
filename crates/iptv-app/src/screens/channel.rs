@@ -82,7 +82,7 @@ pub fn screen(app: &App, first: Rc<Item>, category: Option<String>, cx: &mut Con
     let content = column().gap(GAP).items_stretch().child(heading).child(body);
     page(cx.state(0.), content).on_document_event(with!([app, channels] move |event| {
         let InputEvent::KeyDown { key: Pressed::Character(typed), modifiers, repeat: false } = event else { return };
-        if modifiers.alt || modifiers.control || modifiers.meta || app.editing.with_untracked(Option::is_some) {
+        if modifiers.alt || modifiers.control || modifiers.meta || app.in_dialog() {
             return;
         }
         match typed.to_lowercase().as_str() {

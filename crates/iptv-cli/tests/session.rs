@@ -32,7 +32,7 @@ fn a_whole_session_from_the_account_to_the_episodes() {
         folder.path(),
         "\
         compte\nfilms\nouvrir 1\nchercher spider man\nfavori 1\nfavoris\nouvrir 1\n\
-        series\nouvrir 1\nouvrir 1\nlire 99\nreprendre\nadulte\nfilms\nn'importe quoi\n",
+        series\nouvrir 1\nouvrir 1\nlire 99\nreprendre\nadulte\n2580\nadulte\n0000\nfilms\nn'importe quoi\n",
     );
     for expected in [
         "2 chaînes, 4 films et 1 séries",
@@ -47,6 +47,7 @@ fn a_whole_session_from_the_account_to_the_episodes() {
         "Ce numéro n'est pas dans la dernière liste.",
         "Rien en cours.",
         "Verrou adulte activé.",
+        "Wrong code",
         "Commande inconnue : n'importe.",
     ] {
         assert!(text.contains(expected), "« {expected} » manque dans :\n{text}");

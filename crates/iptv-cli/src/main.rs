@@ -158,7 +158,16 @@ impl Session {
                 self.show_items(items.into_iter().map(|entry| entry.item).collect());
             }
             "adulte" => {
-                let settings = engine.update_settings(|s| s.adult_lock = !s.adult_lock).map_err(say)?;
+                let settings = if !engine.settings().map_err(say)?.adult_lock {
+                    let code = ask_secret("Choisis un code à 4 chiffres (rien ne s'affiche) : ");
+                    engine.lock_adult(&code.ok_or("Abandonné.")?)
+                } else if engine.adult_lock_has_code().map_err(say)? {
+                    let code = ask_secret("Code, ou mot de passe d'une playlist (rien ne s'affiche) : ");
+                    engine.unlock_adult(&code.ok_or("Abandonné.")?)
+                } else {
+                    engine.unlock_adult("")
+                }
+                .map_err(say)?;
                 println!("Verrou adulte {}.", if settings.adult_lock { "activé" } else { "coupé" });
             }
             other => return Err(format!("Commande inconnue : {}. « aide » pour la liste.", clean(other))),
