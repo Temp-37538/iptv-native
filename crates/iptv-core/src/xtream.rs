@@ -28,10 +28,10 @@ pub struct Login {
 }
 
 /// Accepts what people paste: no scheme, a trailing slash, the address of the
-/// panel's own scripts.
+/// panel's own scripts. Without a scheme, it is taken to be secure.
 pub fn normalize_server(input: &str) -> Result<Url> {
     let input = input.trim();
-    let mut url = if input.contains("://") { web_address(input)? } else { web_address(&format!("http://{input}"))? };
+    let mut url = if input.contains("://") { web_address(input)? } else { web_address(&format!("https://{input}"))? };
     url.set_query(None);
     url.set_fragment(None);
     let _ = url.set_username("");
@@ -127,7 +127,7 @@ impl Xtream {
 
     pub fn movie(&self, id: &str) -> Result<Movie> {
         let answer: Value = self.http.json(&self.api(Some("get_vod_info"), &[("vod_id", id)]))?;
-        parse_movie(&answer, &[&self.password]).ok_or(Error::NotFound)
+        parse_movie(&answer, id, &[&self.password]).ok_or(Error::NotFound)
     }
 
     pub fn series(&self, id: &str) -> Result<Series> {
@@ -380,10 +380,11 @@ fn details(info: &Value, secrets: &[&str]) -> Details {
     }
 }
 
-fn parse_movie(answer: &Value, secrets: &[&str]) -> Option<Movie> {
+/// Whatever the page says, if it says anything: some panels leave out one half.
+fn parse_movie(answer: &Value, id: &str, secrets: &[&str]) -> Option<Movie> {
     let (info, data) = (&answer["info"], &answer["movie_data"]);
-    let id = text(&data["stream_id"]);
-    if !valid_item_id(&id) {
+    let says = |part: &Value| part.as_object().is_some_and(|part| !part.is_empty());
+    if !says(info) && !says(data) {
         return None;
     }
     let mut details = details(info, secrets);
@@ -392,7 +393,7 @@ fn parse_movie(answer: &Value, secrets: &[&str]) -> Option<Movie> {
     }
     let extension = text(&data["container_extension"]).to_lowercase();
     Some(Movie {
-        id,
+        id: id.to_owned(),
         details,
         duration: duration(info),
         extension: if valid_extension(&extension) { extension } else { "mp4".into() },
@@ -506,7 +507,7 @@ mod tests {
     #[test]
     fn server_addresses_are_accepted_as_people_paste_them() {
         for (given, expected) in [
-            ("host.example:8080", "http://host.example:8080/"),
+            ("host.example:8080", "https://host.example:8080/"),
             (" https://host.example/ ", "https://host.example/"),
             ("http://host.example/panel/", "http://host.example/panel"),
             ("http://host.example:8080/get.php?username=a&password=b", "http://host.example:8080/"),
@@ -560,6 +561,7 @@ mod tests {
         let movie = parse_movie(
             &json!({"info": {"name": "Bare", "duration": "01:02:05", "rating": "7,5", "backdrop_path": "http://i.example/b.jpg"},
                     "movie_data": {"stream_id": 7, "container_extension": "MKV"}}),
+            "7",
             &[],
         )
         .unwrap();
@@ -568,9 +570,11 @@ mod tests {
         assert_eq!(movie.details.backdrop.as_deref(), Some("http://i.example/b.jpg"));
 
         let movie =
-            parse_movie(&json!({"info": [], "movie_data": {"stream_id": "8", "name": "From data"}}), &[]).unwrap();
+            parse_movie(&json!({"info": [], "movie_data": {"stream_id": "8", "name": "From data"}}), "8", &[]).unwrap();
         assert_eq!((movie.details.name.as_str(), movie.extension.as_str()), ("From data", "mp4"));
-        assert_eq!(parse_movie(&json!({"info": [], "movie_data": []}), &[]), None);
+        let movie = parse_movie(&json!({"info": {"plot": "A plot."}, "movie_data": []}), "9", &[]).unwrap();
+        assert_eq!((movie.id.as_str(), movie.details.plot.as_str()), ("9", "A plot."));
+        assert_eq!(parse_movie(&json!({"info": [], "movie_data": []}), "9", &[]), None);
     }
 
     #[test]

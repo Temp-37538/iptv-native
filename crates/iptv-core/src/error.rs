@@ -28,6 +28,14 @@ pub enum Error {
     InvalidPlaylist,
     #[error("The playlist server refused the M3U download (HTTP 884)")]
     PlaylistRefused,
+    #[error(
+        "This server has no secure connection: your username and password could be read on the network. To use it anyway, type http:// in front of its address"
+    )]
+    NotSecure,
+    #[error("Your subscription has expired. Renew it with your provider, then try again")]
+    Expired,
+    #[error("Your provider has blocked this account")]
+    AccountBlocked,
     #[error("The playlist server sent an empty catalog")]
     EmptyCatalog,
     #[error("You have already added this playlist")]
