@@ -20,7 +20,8 @@ const MAX_ADDRESS: usize = 4096;
 const DEFAULT_GROUP: &str = "Uncategorized";
 
 const FILM_EXTENSIONS: [&str; 10] = ["mp4", "mkv", "avi", "mov", "m4v", "webm", "wmv", "flv", "mpg", "mpeg"];
-const FILM_WORDS: [&str; 6] = ["movie", "movies", "vod", "film", "films", "cinema"];
+/// "vod" is apart: it never names channels.
+const FILM_WORDS: [&str; 5] = ["movie", "movies", "film", "films", "cinema"];
 const SERIES_WORDS: [&str; 5] = ["series", "show", "shows", "episode", "episodes"];
 
 /// The provider's own status for "use the Xtream API instead of this file".
@@ -418,8 +419,11 @@ fn classify(title: &str, group: &str, address: &Url, said: Option<&str>) -> Clas
         _ => None,
     };
     let path = address.path().to_lowercase();
-    let films = has_word(group, &FILM_WORDS);
-    let series = has_word(group, &SERIES_WORDS);
+    // The words of a group also name channels, "FR | CINEMA": they only count
+    // for an address that is not one of a channel.
+    let channel = said == Some(Kind::Live) || is_live_path(&path);
+    let films = has_word(group, &["vod"]) || (!channel && has_word(group, &FILM_WORDS));
+    let series = !channel && has_word(group, &SERIES_WORDS);
     let alone = || Class::Episode { show: title.to_owned(), season: None, number: None, title: String::new() };
 
     if let Some(episode) = parse_episode(title) {
@@ -427,6 +431,9 @@ fn classify(title: &str, group: &str, address: &Url, said: Option<&str>) -> Clas
     }
     if said == Some(Kind::Series) || path.contains("/series/") {
         return alone();
+    }
+    if said == Some(Kind::Live) {
+        return Class::Live;
     }
     if said == Some(Kind::Movie)
         || path.contains("/movie/")
@@ -436,7 +443,17 @@ fn classify(title: &str, group: &str, address: &Url, said: Option<&str>) -> Clas
     {
         return Class::Movie;
     }
-    if said != Some(Kind::Live) && series && !films { alone() } else { Class::Live }
+    if series && !films { alone() } else { Class::Live }
+}
+
+/// `/live/…`, a stream without an end, or `/user/password/123`, which is how
+/// Xtream panels write their channels, and theirs alone.
+fn is_live_path(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    path.contains("/live/")
+        || path.ends_with(".ts")
+        || path.ends_with(".m3u8")
+        || (!name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 fn has_word(text: &str, words: &[&str]) -> bool {
@@ -656,5 +673,22 @@ not a url
         assert_eq!(classify("A", "TV Shows", &plain, None).kind(), Kind::Series);
         assert_eq!(classify("A", "TV Shows", &plain, Some("live")), Class::Live);
         assert_eq!(classify("A", "Showtime", &plain, None), Class::Live);
+    }
+
+    #[test]
+    fn a_channel_in_a_group_named_after_films_stays_a_channel() {
+        let class = |path: &str, group: &str, said| {
+            classify("Ciné+", group, &Url::parse(&format!("http://h.example{path}")).unwrap(), said)
+        };
+        for path in ["/live/u/p/7.ts", "/u/p/7", "/u/p/7.ts", "/hls/cine/index.m3u8"] {
+            for group in ["FR | CINEMA", "Movies", "FR | FILMS & SERIES", "TV Shows"] {
+                assert_eq!(class(path, group, None), Class::Live, "{path} {group}");
+            }
+        }
+        assert_eq!(class("/watch", "FR | CINEMA", Some("live")), Class::Live);
+        for (path, group) in [("/movie/u/p/7", "FR | CINEMA"), ("/a/heat.mkv", "FR | CINEMA"), ("/watch", "Films")] {
+            assert_eq!(class(path, group, None), Class::Movie, "{path}");
+        }
+        assert_eq!(class("/hls/heat.m3u8", "VOD | Action", None), Class::Movie);
     }
 }
