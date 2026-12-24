@@ -803,6 +803,8 @@ impl App {
                 Ok(report) => {
                     let count = report.live + report.movies + report.series;
                     app.tell(format!("Catalog refreshed: {} titles", crate::ui::thousands(count as u64)));
+                    // The subscription may have been renewed.
+                    app.check_account(id);
                     app.reload();
                 }
                 // Deleted meanwhile, or about to be read again: nothing to say.
