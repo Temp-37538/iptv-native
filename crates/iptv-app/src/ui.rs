@@ -101,7 +101,7 @@ icons! {
     Ellipsis = "ellipsis", EyeOff = "eye-off", Film = "film", Heart = "heart",
     History = "history", Home = "house", List = "list-video", Movies = "clapperboard", Panel = "panel-left",
     Pencil = "pencil", Pin = "pin", Radio = "radio", Clipboard = "clipboard",
-    ClipboardCheck = "clipboard-check", Clock = "clock", ExternalLink = "external-link", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
+    ClipboardCheck = "clipboard-check", Clock = "clock", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
     Audio = "audio-lines", Captions = "captions", Maximize = "maximize", Minimize = "minimize", Pause = "pause", Pip = "picture-in-picture",
     Loader = "loader-circle", Replay = "rotate-ccw", Volume = "volume-2", VolumeOff = "volume-x",
     Moon = "moon", Sun = "sun",

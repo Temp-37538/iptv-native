@@ -2,7 +2,7 @@
 use super::{
     cards::{content_width, kind_icon, placeholder},
     header,
-    parts::{NARROW, counted, ghost, page_title, section_title},
+    parts::{NARROW, copy_link, counted, ghost, page_title, section_title},
     player,
     shell::TITLE_BAR,
 };
@@ -135,9 +135,15 @@ fn layout(app: &App, item: &Rc<Item>, details: &Details, facts: Vec<String>, und
             row()
                 .mt(20.)
                 .pt(20.)
+                .gap(8.)
                 .justify_center()
                 .border_edges(Insets { top: 1., ..Default::default() })
                 .border_color(fade(BORDER, 0.5))
+                // A series has no address of its own: its episodes do.
+                .when(item.kind == Kind::Movie, |view| {
+                    let target = Target::Movie { id: item.id.clone() };
+                    view.child(copy_link(app, item.source_id, target, rgb(TEXT)))
+                })
                 .child(list_buttons(app, item)),
         )
         .when_some(under, |view, under| view.child(under.mt(20.)))
@@ -593,6 +599,7 @@ fn episode_cell(app: &App, item: &Rc<Item>, show: &Show, season: &Season, episod
     let started = started(resume);
     let title = format!("{name} {}", episode_label(season.number, episode.number));
     let target = Target::Episode { series_id: item.id.clone(), id: episode.id.clone() };
+    let copy = copy_link(app, item.source_id, target.clone(), fade(MUTED, 0.4));
     let play = with!([app, item] move || app.play_title(&item, &title, target.clone()));
     let heading = match episode.title.trim() {
         "" => format!("Episode {}", episode.number),
@@ -641,6 +648,6 @@ fn episode_cell(app: &App, item: &Rc<Item>, show: &Show, season: &Season, episod
         .accessible_label(format!("Play {heading}"))
         .child(number.letter_spacing(0.6).text_color(fade(MUTED, 0.7)))
         .child(words)
-        .child(check);
+        .child(row().shrink_0().child(copy).child(check));
     tinted(view, fade(RAISED, 0.), fade(RAISED, 0.4)).on_click(play)
 }

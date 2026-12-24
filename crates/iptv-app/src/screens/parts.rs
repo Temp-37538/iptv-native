@@ -1,10 +1,14 @@
 //! What the site's pages have in common: their titles, their small buttons,
 //! their fields.
 use crate::{
+    app::App,
     motion::on_hover,
     ui::{rgb, *},
+    with,
 };
-use zgx::{compose::prelude::*, reactive::Signal, theme::mix};
+use iptv_core::Target;
+use std::time::Duration;
+use zgx::{compose::prelude::*, platform::PlatformService, reactive::Signal, scene::Color, theme::mix};
 
 /// The widest a text and its picture get.
 pub const NARROW: f32 = 896.;
@@ -74,6 +78,42 @@ pub fn outline(symbol: Icon, label: &str) -> View {
         .px(10.)
         .gap(4.)
         .border_color(rgb(RAISED))
+}
+
+/// Copies the address of a content for another player. That address holds the
+/// account, so it is read on a click and never shown.
+pub fn copy_link(app: &App, source: i64, target: Target, color: Color) -> View {
+    let app = app.clone();
+    component(move |cx| {
+        let platform = cx.service::<PlatformService>();
+        let copied = cx.state(false);
+        let copy = with!([copied] move || {
+            let (platform, copied, target) = (platform.clone(), copied.clone(), target.clone());
+            app.act(
+                move |engine| engine.link(source, &target),
+                move |app, link| {
+                    if !platform.0.set_clipboard_text(link.reveal().to_owned()) {
+                        return app.warn("Something went wrong", "Could not copy the stream link.".into());
+                    }
+                    copied.set(true);
+                    app.tasks.spawn(async move {
+                        zgx::timer::sleep(Duration::from_millis(1500)).await;
+                        copied.set(false);
+                    });
+                },
+            );
+        });
+        switch(
+            move || copied.get(),
+            move |copied, _| {
+                let (symbol, label, color) = match copied {
+                    true => (Icon::ClipboardCheck, "Copied", rgb(TEXT)),
+                    false => (Icon::Clipboard, "Copy link to read in another player", color),
+                };
+                small(label).child(icon_plain(symbol, 16.).text_color(color)).on_click(copy.clone()).tooltip(label)
+            },
+        )
+    })
 }
 
 /// The site's search field, in a page.

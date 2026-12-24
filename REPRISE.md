@@ -28,7 +28,7 @@ Tout le travail part de `main`, où les PR 1 à 39 sont fusionnées. Chaque nouv
 - **Un seul exe, sans installation**, à chaque version poussée.
 - **L'application est en anglais**, avec les mots du site quand il en a. Les erreurs du moteur aussi, puisqu'elles s'y affichent ; seul l'outil en ligne de commande reste en français.
 - Chaque écran se vérifie en fenêtre agrandie et en fenêtre réduite, et vers 2560x1400.
-- Écarts voulus avec le site : pas de cartes ni de choix du thème dans les réglages (il est dans la barre latérale), message d'une liste vide au milieu de toute la page, pas de tri, pas de flèche de retour dans l'en-tête, ni bleu ni rouge sur les favoris et « à regarder plus tard ».
+- Écarts voulus avec le site : pas de cartes ni de choix du thème dans les réglages (il est dans la barre latérale), message d'une liste vide au milieu de toute la page, pas de tri, pas de flèche de retour dans l'en-tête, pas de bouton pour ouvrir dans un autre lecteur (on copie le lien), ni bleu ni rouge sur les favoris et « à regarder plus tard ».
 - Le guide des programmes (EPG) n'est pas affiché ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
 - Sans playlist, l'appli n'est pas accessible : `setup.rs` et `screens/welcome.rs` en font ajouter une, puis comptent les titres lus. Le chargement coupé, ou l'appli fermée avant la fin, reprend au même écran.
 - Un film ou un épisode se lit dans sa fiche, une chaîne dans sa page (`screens/channel.rs`). Le picture in picture (`screens/pip.rs`) continue la même lecture dans une petite fenêtre.
@@ -37,7 +37,6 @@ Tout le travail part de `main`, où les PR 1 à 39 sont fusionnées. Chaque nouv
 ## Ce que le site a encore, et l'appli non
 
 - La bande-annonce.
-- Pour un film ou un épisode : copier l'adresse du flux ou l'ouvrir dans un autre lecteur (fait pour une chaîne).
 
 ## Pièges
 
