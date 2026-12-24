@@ -5,12 +5,13 @@ use super::{
     shell::{SIDEBAR_FOLDED, SIDEBAR_WIDTH},
 };
 use crate::{
-    app::{App, Peek, Route},
+    app::{App, Load, Peek, Route},
+    clock,
     motion::{Ease, follow, opening},
     ui::{rgb, *},
     with,
 };
-use iptv_core::{Kind, Source, SourceType, Theme};
+use iptv_core::{Account, Kind, Source, SourceType, Theme, time::now_ms};
 use std::{
     f32::consts::{FRAC_PI_2, TAU},
     time::Duration,
@@ -24,6 +25,12 @@ use zgx::{
 const MOVE: Duration = Duration::from_millis(200);
 /// The two links under a part of the catalogue.
 const LINKS_HEIGHT: f32 = 64.;
+const LINK_HEIGHT: f32 = 28.;
+const LINKS_GAP: f32 = 4.;
+const LINKS_PAD: f32 = 2.;
+/// Where the line to a link comes down, and where the links start.
+const LINE_LEFT: f32 = 1.;
+const LINKS_INDENT: f32 = 11.;
 
 /// Follows `target` in a straight line, over 200 ms.
 pub(super) fn glide(cx: &mut Context, target: impl Fn() -> f32 + 'static) -> Signal<f32> {
@@ -231,7 +238,14 @@ fn part(
     })
 }
 
-fn part_links(app: &App, kind: Kind, [browse, search]: [&str; 2]) -> View {
+/// The links of a part. A single line comes down from its icon and curves into
+/// the one that leads to the page shown. Nothing when neither does.
+fn part_links(app: &App, kind: Kind, [browse, search]: [&'static str; 2]) -> View {
+    let app = app.clone();
+    component(move |cx| links_of(&app, kind, [browse, search], cx))
+}
+
+fn links_of(app: &App, kind: Kind, [browse, search]: [&'static str; 2], cx: &mut Context) -> View {
     let browsing = with!([app] move || {
         app.route.with(|route| match route {
             Route::Browse(shown) | Route::Category { kind: shown, .. } => *shown == kind,
@@ -241,24 +255,40 @@ fn part_links(app: &App, kind: Kind, [browse, search]: [&str; 2]) -> View {
         })
     });
     let searching = with!([app] move || app.route.get() == Route::Search && app.query_kind.get() == Some(kind));
-    let browse = menu_button(browse, 28.)
-        .reactive_style(move || lit(browsing()))
+    let browse = menu_button(browse, LINK_HEIGHT)
+        .reactive_style(with!([browsing] move || lit(browsing())))
         .child(name(browse))
         .on_click(with!([app] move || app.go(Route::Browse(kind))));
-    let search = menu_button(search, 28.)
-        .reactive_style(move || lit(searching()))
+    let search = menu_button(search, LINK_HEIGHT)
+        .reactive_style(with!([searching] move || lit(searching())))
         .child(name(search))
         .on_click(with!([app] move || app.search_in(Some(kind))));
+    let place = glide(cx, with!([searching] move || if searching() { LINK_HEIGHT + LINKS_GAP } else { 0. }));
+    // The bottom left corner of a larger frame, the rest of it out of sight.
+    let frame = div()
+        .absolute()
+        .left(0.)
+        .bottom(0.)
+        .size(4. * LINKS_INDENT, 2. * LINKS_HEIGHT)
+        .rounded(8.)
+        .border(1.)
+        .border_color(fade(MUTED, 0.6));
+    let line = div().absolute().left(LINE_LEFT).top(0.).w(LINKS_INDENT - LINE_LEFT).overflow_hidden().child(frame);
+    let line = line.reactive_style(move || {
+        let styles = Styles::new().h(LINKS_PAD + LINK_HEIGHT / 2. + place.get());
+        if browsing() || searching() { styles.visible() } else { styles.invisible() }
+    });
     column()
+        .relative()
         .mx(14.)
-        .px(10.)
-        .py(2.)
-        .gap(4.)
+        .pl(LINKS_INDENT)
+        .pr(10.)
+        .py(LINKS_PAD)
+        .gap(LINKS_GAP)
         .items_stretch()
-        .border_edges(Insets { left: 1., ..Default::default() })
-        .border_color(rgb(BORDER))
         .child(browse)
         .child(search)
+        .child(line)
 }
 
 fn progress_of_sync(app: &App) -> View {
@@ -346,6 +376,25 @@ fn theme_button(app: &App) -> View {
     })
 }
 
+/// When the account ends, once its provider gave a date, and what it is
+/// otherwise.
+fn about_source(app: &App, source: &Source) -> String {
+    let account = match app.account(source.id) {
+        Load::Ready(account) => (*account).clone(),
+        _ => None,
+    };
+    match account.filter(|account| account.expires_at.is_some()) {
+        Some(account) => short_subscription(&account),
+        None => source_type(source).to_owned(),
+    }
+}
+
+/// `home::subscription`, for the little room there is in the sidebar.
+fn short_subscription(account: &Account) -> String {
+    let day = account.expires_at.filter(|at| *at > now_ms() / 1000).and_then(clock::date);
+    day.map_or("Expired".into(), |day| format!("Until {day}"))
+}
+
 fn source_type(source: &Source) -> &'static str {
     match source.source_type {
         SourceType::Xtream => "Xtream account",
@@ -374,7 +423,15 @@ fn source_menu(app: &App) -> View {
             app.sources.with(|all| all.iter().find(|source| Some(source.id) == id).cloned())
         });
         let title = with!([current] move || current().map_or("No playlist".into(), |source| source.name));
-        let about = move || current().as_ref().map(source_type).unwrap_or_default().to_owned();
+        let effect = app.runtime.effect(with!([app] move || {
+            if let Some(id) = app.source.get() {
+                app.check_account(id);
+            }
+        }));
+        cx.retain(effect);
+        let about = with!([app] move || {
+            current().map(|source| about_source(&app, &source)).unwrap_or_default()
+        });
         let trigger = menu_button("Switch playlist", 48.)
             .reactive_style(with!([open] move || lit(open.get())))
             .child(tile())
@@ -423,19 +480,9 @@ fn source_line(app: &App, id: i64, open: &Signal<bool>) -> View {
     let Some(source) = app.sources.with_untracked(|all| all.iter().find(|source| source.id == id).cloned()) else {
         return row();
     };
-    let action = |symbol: Icon, label: &str| {
-        plain(label)
-            .size(36., 32.)
-            .shrink_0()
-            .rounded(6.)
-            .items_center()
-            .justify_center()
-            .bg(rgb(PRIMARY))
-            .text_color(rgb(ON_PRIMARY))
-            .hover(|s| s.bg(fade(PRIMARY, 0.8)))
-            .child(icon_plain(symbol, 16.))
-    };
-    let (title, about, deleted) = (source.name.clone(), source_type(&source), source.clone());
+    app.check_account(id);
+    let (title, deleted) = (source.name.clone(), source.clone());
+    let about = with!([app, source] move || about_source(&app, &source));
     let choose = entry(source.name.clone())
         .flex_grow(1.)
         .flex_basis(0.)
@@ -443,17 +490,17 @@ fn source_line(app: &App, id: i64, open: &Signal<bool>) -> View {
         .p(8.)
         .rounded(6.)
         .hover(|s| s.bg(rgb(RAISED)))
-        .child(two_lines(move || title.clone(), move || about.to_owned()))
+        .child(two_lines(move || title.clone(), about))
         .on_click(with!([app] move || app.select_source(id)));
-    let edit = action(Icon::Pencil, "Edit").on_click(with!([app, open] move || {
+    let edit = coded_button(Icon::Pencil, "Edit", PRIMARY).on_click(with!([app, open] move || {
         open.set(false);
         app.editing.set(Some(source.clone()));
     }));
-    let refresh = action(Icon::Refresh, "Refresh catalog").on_click(with!([app, open] move || {
+    let refresh = coded_button(Icon::Refresh, "Refresh catalog", REFRESH).on_click(with!([app, open] move || {
         open.set(false);
         app.sync(id);
     }));
-    let delete = action(Icon::Trash, "Delete").on_click(with!([app, open] move || {
+    let delete = coded_button(Icon::Trash, "Delete", DANGER).on_click(with!([app, open] move || {
         open.set(false);
         app.deleting.set(Some(deleted.clone()));
     }));

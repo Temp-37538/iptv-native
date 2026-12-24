@@ -381,16 +381,20 @@ fn more_menu(app: &App, id: i64, cx: &mut Context) -> View {
 }
 
 pub fn subscription(account: &iptv_core::Account) -> String {
-    let until = account.expires_at.and_then(crate::clock::date);
+    use playback::Subscription;
+    let on = |word: &str| match account.expires_at.and_then(crate::clock::date) {
+        Some(day) => format!("{word} {day}"),
+        None => word.to_owned(),
+    };
     match playback::subscription(account, now_ms() / 1000) {
-        playback::Subscription::Active => match until {
-            Some(until) => format!("Expires {until}"),
-            None => "Active".into(),
-        },
-        playback::Subscription::EndsIn(0) => "Expires today".into(),
-        playback::Subscription::EndsIn(1) => "Expires tomorrow".into(),
-        playback::Subscription::EndsIn(days) => format!("Expires in {days} days"),
-        playback::Subscription::Expired => "Expired".into(),
-        playback::Subscription::Blocked => "Account blocked by the provider".into(),
+        Subscription::Active if account.expires_at.is_none() => "Active".into(),
+        Subscription::Active => on("Expires"),
+        Subscription::EndsIn(0) => format!("{}, today", on("Expires")),
+        Subscription::EndsIn(1) => format!("{}, tomorrow", on("Expires")),
+        Subscription::EndsIn(days) => format!("{}, in {days} days", on("Expires")),
+        // A provider may close an account before its date.
+        Subscription::Expired if account.expires_at.is_some_and(|at| at > now_ms() / 1000) => "Expired".into(),
+        Subscription::Expired => on("Expired"),
+        Subscription::Blocked => "Account blocked by the provider".into(),
     }
 }

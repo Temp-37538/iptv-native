@@ -139,11 +139,8 @@ fn preview(app: &App, list: List, nothing: &'static str, cx: &mut Context) -> Vi
         Load::Ready(all) => format!("({})", all.len()),
         _ => String::new(),
     });
-    let all = plain(format!("See all: {}", list.title()))
-        .text_color(rgb(MUTED))
-        .hover(|s| s.text_color(rgb(TEXT)))
-        .child(text("See all").text_size(14.))
-        .on_click(with!([app] move || app.go(list.route())));
+    let all =
+        see_all("See all", format!("See all: {}", list.title())).on_click(with!([app] move || app.go(list.route())));
     let title = row()
         .w_full()
         .items_center()

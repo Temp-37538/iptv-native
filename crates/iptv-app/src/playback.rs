@@ -426,9 +426,8 @@ impl App {
     pub fn finish(&self) {
         // Changed an instant ago, it was not kept yet.
         let volume = f64::from(self.playback.volume.get_untracked());
-        if self.settings.with_untracked(|settings| settings.volume) != volume {
-            let _ = self.engine.update_settings(|settings| settings.volume = volume);
-        }
+        let place = self.place();
+        let _ = self.engine.update_settings(|settings| (settings.volume, settings.place) = (volume, place));
         let Some((stop, thread)) = self.playback.thread.take() else { return };
         stop.store(true, Relaxed);
         let limit = Instant::now() + Duration::from_secs(3);

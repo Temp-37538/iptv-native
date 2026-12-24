@@ -1,7 +1,8 @@
 //! One field for the whole catalogue.
 use super::{
+    browse::filling,
     cards::{content_width, kind_icon, kind_name, open},
-    parts::{in_columns, page_header},
+    parts::{columns_row, in_columns, page_header, see_all},
 };
 use crate::{
     app::{App, Peek},
@@ -11,10 +12,19 @@ use crate::{
 };
 use iptv_core::{Item, Kind};
 use std::{rc::Rc, time::Duration};
-use zgx::compose::prelude::*;
+use zgx::{compose::prelude::*, reactive::Signal};
 
-const LIMIT: u64 = 60;
+/// How many of each kind show while all are searched.
+const FIRST: usize = 60;
+const LINE: f32 = 72.;
 const KINDS: [Kind; 3] = [Kind::Live, Kind::Movie, Kind::Series];
+
+/// What was found, and among which kind: the answer to an earlier choice
+/// stays in sight until the next one comes.
+struct Found {
+    only: Option<Kind>,
+    items: Vec<(Kind, Vec<Item>)>,
+}
 
 fn columns(width: f32) -> usize {
     match width {
@@ -51,15 +61,15 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
             app.version.get();
             let (source, wanted, only) = (app.source.get(), settled.get(), app.query_kind.get());
             move |engine: &iptv_core::Engine| {
-                let mut found: Vec<Vec<Item>> = Vec::new();
-                for kind in KINDS {
-                    let asked = only.is_none_or(|only| only == kind) && !wanted.trim().is_empty();
-                    found.push(match source {
-                        Some(source) if asked => engine.search(source, &wanted, &[kind], LIMIT)?,
-                        _ => Vec::new(),
-                    });
+                // One more than shown tells whether there are others.
+                let limit = if only.is_some() { i64::MAX as u64 } else { FIRST as u64 + 1 };
+                let mut items = Vec::new();
+                if let Some(source) = source {
+                    for kind in KINDS.into_iter().filter(|kind| only.is_none_or(|only| only == *kind)) {
+                        items.push((kind, engine.search(source, &wanted, &[kind], limit)?));
+                    }
                 }
-                Ok(found)
+                Ok(Found { only, items })
             }
         }),
     );
@@ -69,12 +79,11 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
         name.map_or_else(String::new, |name| format!("Search channels, movies, and series from {name}."))
     });
     let only = |kind: Option<Kind>, symbol: Option<Icon>, label: &'static str| {
-        choice(symbol, label, with!([app] move || app.query_kind.get() == kind)).on_click(with!([app] move || {
-            app.query_kind.set(kind);
-        }))
+        choice(symbol, label, with!([app] move || app.query_kind.get() == kind))
+            .on_click(with!([app] move || choose(&app, kind)))
     };
     let results =
-        loaded(found, with!([app] move |found: Rc<Vec<Vec<Item>>>, _| results(&app, &found, &settled.get_untracked())));
+        loaded(found, with!([app] move |found: Rc<Found>, _| results(&app, &found, &settled.get_untracked())));
     column()
         .w_full()
         .h_full()
@@ -97,7 +106,14 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
                         .child(only(Some(Kind::Series), Some(Icon::Movies), "Series")),
                 ),
         )
-        .child(page(app.search_offset.clone(), results))
+        .child(filling(results))
+}
+
+/// Searches one kind, or all of them, from the top.
+fn choose(app: &App, kind: Option<Kind>) {
+    if app.query_kind.set(kind) {
+        app.search_offset.set(0.);
+    }
 }
 
 fn field_with_focus(app: &App, cx: &mut Context) -> View {
@@ -117,37 +133,81 @@ fn field_with_focus(app: &App, cx: &mut Context) -> View {
             text_input("Search", app.query.clone())
                 .placeholder("Search the entire playlist...")
                 .placeholder_color(fade(MUTED, 0.7))
-                .select_on_focus(true)
                 .apply(bare_field)
                 .text_size(16.)
                 .apply(|field| focused(field, cx)),
         )
 }
 
-fn results(app: &App, found: &[Vec<Item>], wanted: &str) -> View {
+fn results(app: &App, found: &Found, wanted: &str) -> View {
+    let nothing = |title, hint| page(app.search_offset.clone(), empty(Icon::Search, title, hint));
     if wanted.trim().is_empty() {
-        return empty(Icon::Search, "Start typing to search", "Part of a title is enough, with or without accents.");
+        return filling(nothing("Start typing to search", "Part of a title is enough, with or without accents."));
     }
-    if found.iter().all(Vec::is_empty) {
-        return empty(Icon::Search, "No results", "Try another search term or content type.");
+    let mut parts = found.items.iter().filter(|(_, items)| !items.is_empty()).peekable();
+    if parts.peek().is_none() {
+        return filling(nothing("No results", "Try another search term or content type."));
     }
-    let parts = KINDS.iter().zip(found).filter(|(_, items)| !items.is_empty()).map(|(kind, items)| {
-        let more = if items.len() as u64 == LIMIT { "+" } else { "" };
-        let title = row()
-            .gap(8.)
-            .items_center()
-            .child(text(kind_name(*kind)).text_size(18.).font_weight(600).letter_spacing(-0.45).heading(2))
-            .child(muted(format!("({}{more})", items.len()), 14.));
-        let items: Vec<Rc<Item>> = items.iter().cloned().map(Rc::new).collect();
-        let count = items.len();
-        let lines = in_columns(
-            with!([app] move || columns(content_width(&app))),
-            count,
-            with!([app] move |at| result(&app, &items[at])),
-        );
-        column().w_full().gap(12.).items_stretch().child(title).child(lines)
-    });
-    column().w_full().gap(32.).items_stretch().children(parts.collect::<Vec<_>>())
+    if found.only.is_some()
+        && let Some((kind, items)) = parts.next()
+    {
+        return whole(app, *kind, items);
+    }
+    let parts = parts.map(|(kind, items)| first(app, *kind, items)).collect::<Vec<_>>();
+    filling(page(app.search_offset.clone(), column().w_full().gap(32.).items_stretch().children(parts)))
+}
+
+fn part_title(kind: Kind, count: String) -> View {
+    row()
+        .gap(8.)
+        .items_center()
+        .child(text(kind_name(kind)).text_size(18.).font_weight(600).letter_spacing(-0.45).heading(2))
+        .child(muted(format!("({count})"), 14.))
+}
+
+/// The best matches of a kind, and the way to the others.
+fn first(app: &App, kind: Kind, items: &[Item]) -> View {
+    let more = items.len() > FIRST;
+    let items: Vec<Rc<Item>> = items.iter().take(FIRST).cloned().map(Rc::new).collect();
+    let count = items.len();
+    let title = part_title(kind, format!("{count}{}", if more { "+" } else { "" }));
+    let lines = in_columns(
+        with!([app] move || columns(content_width(&app))),
+        count,
+        with!([app] move |at| result(&app, &items[at])),
+    );
+    // At both ends: the last lines are far from the title.
+    let named = format!("See all {}", kind_name(kind).to_lowercase());
+    let all = |shown: &str| see_all(shown, named.clone()).on_click(with!([app] move || choose(&app, Some(kind))));
+    let title = row().w_full().items_center().justify_between().child(title);
+    column()
+        .w_full()
+        .gap(12.)
+        .items_stretch()
+        .child(title.when(more, |view| view.child(all("See all"))))
+        .child(lines)
+        .when(more, |view| view.child(row().child(all(&named))))
+}
+
+/// Every match of a kind, only the lines in sight being built.
+fn whole(app: &App, kind: Kind, items: &[Item]) -> View {
+    let items: Rc<Vec<Rc<Item>>> = Rc::new(items.iter().cloned().map(Rc::new).collect());
+    let title = part_title(kind, thousands(items.len() as u64));
+    let lines = switch(
+        with!([app] move || columns(content_width(&app))),
+        with!([app] move |columns, _| {
+            let count = items.len().div_ceil(columns);
+            let build = with!([app, items] move |_: Signal<usize>, line: usize, _: &mut Context| {
+                let line = items.iter().skip(line * columns).take(columns).map(|item| result(&app, item));
+                columns_row(columns, line.collect()).px(40.).h(LINE)
+            });
+            virtual_list(app.search_offset.clone(), LINE, 4, move || count, |line| line, build)
+                .scrollbar_style(edge_bar())
+                .w_full()
+                .h_full()
+        }),
+    );
+    filling(column()).gap(12.).child(title.px(40.)).child(filling(lines))
 }
 
 /// A title found: its image and its name.

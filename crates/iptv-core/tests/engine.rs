@@ -1,6 +1,6 @@
 mod support;
 use iptv_core::{
-    Engine, Error, Item, ItemQuery, Kind, Progress, Sort, SourceType, Step, Target, Theme,
+    Access, Engine, Error, Item, ItemQuery, Kind, Progress, Sort, SourceType, Step, Target, Theme,
     playback::TrackChoice,
     progress::NextKind,
     time::now_ms,
@@ -121,6 +121,21 @@ fn the_same_account_is_only_added_once() {
     // Changing the source itself is not adding it again.
     bench.engine.change_xtream(id, &bench.provider.address, USER, PASSWORD).unwrap();
     assert!(bench.engine.needs_sync(id).unwrap());
+}
+
+#[test]
+fn a_blank_password_keeps_the_current_one() {
+    let bench = bench();
+    let (id, engine) = (bench.source(), &bench.engine);
+    let password = || match engine.access(id).unwrap() {
+        Access::Xtream { password, .. } => password,
+        Access::M3u { .. } => unreachable!("an Xtream source"),
+    };
+    engine.change_xtream(id, &bench.provider.address, USER, " ").unwrap();
+    assert_eq!(password(), PASSWORD);
+    let refused = engine.change_xtream(id, &bench.provider.address, USER, "wrong");
+    assert!(matches!(refused, Err(Error::Rejected)));
+    assert_eq!(password(), PASSWORD);
 }
 
 #[test]
@@ -633,6 +648,42 @@ fn settings_are_kept_between_runs() {
     let settings = again.settings().unwrap();
     assert_eq!((settings.volume, settings.auto_next, settings.theme), (100., false, Theme::Light));
     assert_eq!((settings.audio, settings.subtitle), (french, None));
+}
+
+#[test]
+fn the_place_left_is_kept_and_only_found_while_it_is_open() {
+    use iptv_core::{Place, Screen};
+    let bench = bench();
+    let id = bench.source();
+    let engine = &bench.engine;
+    let place =
+        Place { source: Some(id), screen: Screen::Title { source_id: id, kind: Kind::Movie, id: "203".into() } };
+    engine.update_settings(|settings| settings.place = place.clone()).unwrap();
+    let path = bench.folder.path().join("iptv.db");
+    let again = Engine::open(&path, bench.vault.clone(), options()).unwrap();
+    assert_eq!(again.settings().unwrap().place, place);
+
+    let film = |id_of: &str| engine.item(id, Kind::Movie, id_of).unwrap().map(|item| item.name);
+    let category = |id_of: &str| engine.category_name(id, Kind::Movie, id_of).unwrap();
+    assert_eq!(film("203").as_deref(), Some("Spider-Man"));
+    assert_eq!(category("10").as_deref(), Some("Action"));
+    assert_eq!((film("999"), category("99")), (None, None));
+    engine.hide_category(id, Kind::Movie, "10", true).unwrap();
+    assert_eq!((film("203"), category("10")), (None, None));
+    engine.hide_category(id, Kind::Movie, "10", false).unwrap();
+    engine.remove_source(id).unwrap();
+    assert_eq!((film("203"), category("10")), (None, None));
+}
+
+#[test]
+fn a_place_of_another_version_does_not_lose_the_settings() {
+    let bench = bench();
+    bench.engine.update_settings(|settings| (settings.volume, settings.theme) = (40., Theme::Light)).unwrap();
+    let db = rusqlite::Connection::open(bench.folder.path().join("iptv.db")).unwrap();
+    let change = r#"UPDATE settings SET json = json_set(json, '$.place', json('{"source":1,"screen":"guide"}'))"#;
+    assert_eq!(db.execute(change, []).unwrap(), 1);
+    let settings = bench.engine.settings().unwrap();
+    assert_eq!((settings.volume, settings.theme, settings.place), (40., Theme::Light, iptv_core::Place::default()));
 }
 
 #[test]
