@@ -310,9 +310,9 @@ pub fn grid(
             let first = offset.with_untracked(|offset| offset / before.row_height()) * before.columns as f32;
             offset.set(first / grid.columns as f32 * grid.row_height());
         }
-        let build = with!([app, items] move |_: Signal<usize>, (at, count): (usize, usize), _: &mut Context| {
+        let build = with!([app, items] move |_: Signal<usize>, (at, ids): (usize, Vec<String>), _: &mut Context| {
             let tiles = items.with_untracked(|items| {
-                items.iter().skip(at * grid.columns).take(count).map(|item| grid.tile(&app, item)).collect()
+                items.iter().skip(at * grid.columns).take(ids.len()).map(|item| grid.tile(&app, item)).collect()
             });
             grid.row(&app, tiles).px(40.).h(grid.row_height())
         });
@@ -321,9 +321,13 @@ pub fn grid(
             grid.row_height(),
             2,
             with!([items] move || items.with(Vec::len).div_ceil(grid.columns)),
-            // The last row fills up when the next page comes.
+            // The last row fills up when the next page comes, and any row may
+            // change with a new catalogue.
             with!([items] move |at| {
-                (at, items.with(Vec::len).saturating_sub(at * grid.columns).min(grid.columns))
+                let row = |items: &Vec<Rc<Item>>| {
+                    items.iter().skip(at * grid.columns).take(grid.columns).map(|item| item.id.clone()).collect()
+                };
+                (at, items.with(row))
             }),
             build,
         )
