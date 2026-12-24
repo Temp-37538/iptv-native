@@ -151,7 +151,10 @@ fn serve(stream: TcpStream, handler: &Handler) {
     while reader.read_line(&mut header).is_ok_and(|read| read > 2) {
         header.clear();
     }
-    let target = line.split(' ').nth(1).unwrap_or("/");
+    // A try in https, or a connection closed at once, asks for nothing.
+    let Some(target) = line.strip_prefix("GET ").and_then(|rest| rest.split(' ').next()) else {
+        return;
+    };
     let url = url::Url::parse(&format!("http://h{target}")).unwrap();
     let query = url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
     let (status, body, extra) = match handler(url.path(), &query) {
