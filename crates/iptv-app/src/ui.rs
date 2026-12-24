@@ -103,7 +103,7 @@ icons! {
     Pencil = "pencil", Pin = "pin", Radio = "radio", Clipboard = "clipboard",
     ClipboardCheck = "clipboard-check", Clock = "clock", ExternalLink = "external-link", Play = "play", Plus = "plus", Refresh = "refresh-cw", Search = "search",
     Audio = "audio-lines", Captions = "captions", Maximize = "maximize", Minimize = "minimize", Pause = "pause", Pip = "picture-in-picture",
-    Replay = "rotate-ccw", Volume = "volume-2", VolumeOff = "volume-x",
+    Loader = "loader-circle", Replay = "rotate-ccw", Volume = "volume-2", VolumeOff = "volume-x",
     Moon = "moon", Sun = "sun",
     Series = "library", Settings = "settings", Trash = "trash", Tv = "tv", X = "x",
 }

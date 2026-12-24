@@ -1,7 +1,12 @@
 //! What moves: numbers that reach their target over a few frames. zgx has no
 //! transition of its own in Rust.
 use crate::{app::Peek, with};
-use std::{cell::Cell, f32::consts::PI, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    f32::consts::{PI, TAU},
+    rc::Rc,
+    time::Duration,
+};
 use zgx::{
     compose::prelude::*,
     input::{EventContext, InputEvent},
@@ -131,6 +136,24 @@ pub fn pulsing(view: View) -> View {
             }
         }));
         view.reactive_style(move || Styles::new().opacity(opacity.get()))
+    })
+}
+
+/// Turns without end, once a second. Stands still where the system asks for
+/// less motion.
+pub fn spinning(view: View) -> View {
+    component(move |cx| {
+        let turn = cx.state(0.);
+        if !Themes::of(&cx.runtime()).system_preferences().reduced_motion {
+            let frames = cx.frames();
+            cx.tasks().spawn(with!([turn] async move {
+                let start = frames.next().await.time;
+                loop {
+                    turn.set((frames.next().await.time - start).as_secs_f32().fract());
+                }
+            }));
+        }
+        view.reactive_style(move || Styles::new().rotate(turn.get() * TAU))
     })
 }
 

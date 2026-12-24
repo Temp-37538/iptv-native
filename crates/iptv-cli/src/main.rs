@@ -417,7 +417,11 @@ impl Session {
                     println!("{} à partir de {}", clean(&name), timestamp(at))
                 }
                 Notice::Started { name, .. } => println!("{}", clean(&name)),
-                Notice::Playing | Notice::Paused(_) | Notice::At { .. } | Notice::Tracks { .. } => {}
+                Notice::Playing
+                | Notice::Waiting(_)
+                | Notice::Paused(_)
+                | Notice::At { .. }
+                | Notice::Tracks { .. } => {}
                 Notice::Retrying => println!("La chaîne a coupé, nouvel essai..."),
                 Notice::NotSaved(error) => println!("Position non enregistrée : {error}"),
             }

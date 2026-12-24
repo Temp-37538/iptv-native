@@ -35,6 +35,9 @@ pub enum Notice {
     Playing,
     /// The channel dropped and is tried again.
     Retrying,
+    /// The picture stands still until data arrives: the network is late, or the
+    /// playback was moved.
+    Waiting(bool),
     /// The position could not be saved.
     NotSaved(String),
     Paused(bool),
@@ -162,6 +165,7 @@ impl Playback<'_> {
         let (mut position, mut duration) = (0., 0.);
         let mut told = None::<Instant>;
         let (mut attempt, mut playing_since) = (0, None::<Instant>);
+        let (mut starved, mut seeking, mut waiting) = (false, false, false);
         let mut save = |position: f64, duration: f64, force: bool, ended: bool| {
             if live {
                 return;
@@ -197,8 +201,14 @@ impl Playback<'_> {
                     self.awake.keep(!paused);
                     (self.tell)(Notice::Paused(paused));
                 }
+                // Without a value while nothing is open.
+                Event::Property { name, value } if name == "paused-for-cache" => {
+                    starved = value == PropValue::Bool(true);
+                }
+                Event::Seek => seeking = true,
                 Event::FileLoaded => self.opened()?,
                 Event::PlaybackRestart => {
+                    seeking = false;
                     playing_since = Some(Instant::now());
                     (self.tell)(Notice::Playing);
                 }
@@ -214,6 +224,7 @@ impl Playback<'_> {
                 }
                 Event::EndFile { reason: reason @ (EndReason::Eof | EndReason::Error), error } => {
                     playing_since = None;
+                    seeking = false;
                     if let Some(wait) = if live { live_retry(attempt) } else { None } {
                         attempt += 1;
                         (self.tell)(Notice::Retrying);
@@ -231,6 +242,10 @@ impl Playback<'_> {
                     });
                 }
                 _ => {}
+            }
+            if waiting != (starved || seeking) {
+                waiting = !waiting;
+                (self.tell)(Notice::Waiting(waiting));
             }
         }
     }
