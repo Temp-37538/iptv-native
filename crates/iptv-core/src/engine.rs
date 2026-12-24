@@ -83,6 +83,12 @@ impl Access {
         }
     }
 
+    /// The host it is on, which names a source that was given no name.
+    pub fn host(&self) -> String {
+        let (Access::Xtream { server: address, .. } | Access::M3u { url: address }) = self;
+        Url::parse(address).ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_else(|| "Source".into())
+    }
+
     /// The same account at the same place, whatever the password.
     fn is_same(&self, other: &Access) -> bool {
         match (self, other) {
@@ -336,7 +342,7 @@ impl Engine {
 
     fn add(&self, name: &str, access: Access, formats: &[String]) -> Result<Source> {
         self.refuse_duplicate(&access, None)?;
-        let name = Some(clip(name, 100)).filter(|name| !name.is_empty()).unwrap_or_else(|| access_label(&access));
+        let name = Some(clip(name, 100)).filter(|name| !name.is_empty()).unwrap_or_else(|| access.host());
         let secret_name = format!("source-{}", hex(&random::<16>()?));
         let source_type = access.source_type();
         self.write_secret(&secret_name, &Secret { key: BASE64.encode(random::<32>()?), access })?;
@@ -1025,11 +1031,6 @@ fn name_and_image(store: &Store, source_id: i64, series: &Series) -> Result<(Str
         Some((item, _)) => (item.name, item.image.or_else(|| series.details.poster.clone())),
         None => (series.details.name.clone(), series.details.poster.clone()),
     })
-}
-
-fn access_label(access: &Access) -> String {
-    let (Access::Xtream { server: address, .. } | Access::M3u { url: address }) = access;
-    Url::parse(address).ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_else(|| "Source".into())
 }
 
 // ------------------------------------------------------------- encryption --

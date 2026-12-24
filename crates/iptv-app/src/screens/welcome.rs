@@ -58,7 +58,7 @@ impl Layout {
 
     /// The height of its middle, between the cap and the foot.
     fn middle(self) -> f32 {
-        self.between(322., 400.)
+        self.between(332., 400.)
     }
 
     fn cap(self) -> f32 {
@@ -237,12 +237,17 @@ fn form(app: &App) -> View {
         .child(div().w_full().h(1.).bg(rgb(BORDER)));
     let fields = switch(
         with!([typed] move || typed.kind.get()),
-        with!([typed] move |kind, cx| {
-            let half = |label: &str, input: View| labelled(label, input).flex_grow(1.).flex_basis(0.).min_w(0.);
-            let fields = column().w_full().gap(14.).items_stretch();
-            match kind {
+        with!([app, typed] move |kind, cx| {
+            // Three rows fit in the smallest window too.
+            let field = |label: &str, input: View| {
+                let input = sized(&app, input, |layout| Styles::new().h(layout.between(38., 48.)));
+                sized(&app, labelled(label, input), |layout| Styles::new().gap(layout.between(5., 8.)))
+            };
+            let half = |label: &str, input: View| field(label, input).flex_grow(1.).flex_basis(0.).min_w(0.);
+            let fields = column().w_full().items_stretch();
+            let fields = match kind {
                 SourceType::Xtream => fields
-                    .child(labelled(
+                    .child(field(
                         "Server URL",
                         icon_field(Icon::Globe, "Server URL", "http://example.com:8080", typed.server.clone(), |f| {
                             focused(f, cx)
@@ -258,31 +263,43 @@ fn form(app: &App) -> View {
                                 icon_field(Icon::Lock, "Password", "", typed.password.clone(), |f| f.secure(true)),
                             )),
                     ),
-                SourceType::M3u => fields.child(labelled(
+                SourceType::M3u => fields.child(field(
                     "M3U URL",
                     icon_field(Icon::Link, "M3U URL", "http://example.com/playlist.m3u", typed.address.clone(), |f| {
                         focused(f, cx)
                     }),
                 )),
-            }
+            };
+            let name = icon_field(Icon::List, "Playlist name", "My Playlist", typed.name.clone(), |f| f);
+            sized(&app, fields.child(field("Playlist name (optional)", name)), |layout| {
+                Styles::new().gap(layout.between(8., 14.))
+            })
         }),
     )
     .w_full();
     let buttons = switch(
-        with!([app] move || app.setup.stage.get() == Stage::Checking),
-        with!([app, submit] move |checking, _| {
+        with!([app] move || (app.setup.stage.get() == Stage::Checking, Layout::of(&app))),
+        with!([app, submit] move |(checking, layout), _| {
+            let height = layout.between(42., 48.);
             let add = primary(if checking { "Connecting..." } else { "Add playlist" })
-                .h(48.)
+                .h(height)
                 .flex_grow(1.)
                 .disabled(checking)
                 .on_click(submit.clone());
-            let cancel = checking.then(|| quiet("Cancel").h(48.).on_click(with!([app] move || app.change_setup())));
+            let cancel = checking.then(|| quiet("Cancel").h(height).on_click(with!([app] move || app.change_setup())));
             row().w_full().gap(12.).child(add).when_some(cancel, |view, cancel| view.child(cancel))
         }),
     )
     .w_full();
-    let form =
-        column().items_stretch().child(tabs).child(fields.pt(14.)).child(buttons.pt(16.)).on_event(on_enter(submit));
+    let gap = || sized(app, div().shrink_0(), |layout| Styles::new().h(layout.between(11., 16.)));
+    let form = column()
+        .items_stretch()
+        .child(tabs)
+        .child(gap())
+        .child(fields)
+        .child(gap())
+        .child(buttons)
+        .on_event(on_enter(submit));
     let form = sized(app, form, |layout| Styles::new().w(layout.form()));
     let middle = column().w_full().shrink_0().items_center().justify_center().child(form);
     sized(app, middle, |layout| Styles::new().h(layout.middle()))
