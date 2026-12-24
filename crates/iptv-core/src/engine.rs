@@ -645,10 +645,10 @@ impl Engine {
         self.address_in(source_id, target, None)
     }
 
-    /// The address of a channel for another player: HLS, which a browser hands
-    /// over, where raw MPEG-TS would download without end.
-    pub fn channel_link(&self, source_id: i64, id: &str) -> Result<SecretUrl> {
-        self.address_in(source_id, &Target::Live { id: id.to_owned() }, Some("m3u8"))
+    /// The address to give another player. A channel's is HLS, which a browser
+    /// hands over, where raw MPEG-TS would download without end.
+    pub fn link(&self, source_id: i64, target: &Target) -> Result<SecretUrl> {
+        self.address_in(source_id, target, Some("m3u8"))
     }
 
     /// `live_format`, when given, wins over those the account announces.

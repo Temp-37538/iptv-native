@@ -37,7 +37,7 @@ Tout le travail part de `main`, où les PR 1 à 39 sont fusionnées. Chaque nouv
 ## Ce que le site a encore, et l'appli non
 
 - La bande-annonce.
-- Pour un film ou un épisode : copier l'adresse du flux ou l'ouvrir dans un autre lecteur (fait pour une chaîne).
+- Pour un film ou un épisode : ouvrir l'adresse du flux dans un autre lecteur (fait pour une chaîne ; la copier se fait partout).
 
 ## Pièges
 

@@ -2,12 +2,12 @@
 //! it, to go from one to the next.
 use super::{cards::content_width, header, parts::*, player, shell::TITLE_BAR};
 use crate::{
-    app::{App, Key, Load, Peek, key},
+    app::{App, Load, Peek},
     media::picture,
     ui::{rgb, *},
     with,
 };
-use iptv_core::{Item, playback::neighbors};
+use iptv_core::{Item, Target, playback::neighbors};
 use std::rc::Rc;
 use zgx::{
     compose::{RowAlign, prelude::*},
@@ -36,7 +36,6 @@ const BLEED: f32 = 8.;
 const BAR: f32 = 10.;
 
 type Channels = Signal<Vec<Rc<Item>>>;
-type WithLink = Rc<dyn Fn(&App, &str)>;
 
 pub fn screen(app: &App, first: Rc<Item>, category: Option<String>, cx: &mut Context) -> View {
     let current = with!([app, first] move || app.channel.get().unwrap_or_else(|| first.clone()));
@@ -66,7 +65,11 @@ pub fn screen(app: &App, first: Rc<Item>, category: Option<String>, cx: &mut Con
     let buttons = switch(
         with!([app] move || app.channel.get()),
         with!([app] move |item, cx| match item {
-            Some(item) => row().gap(8.).child(share_buttons(&app, &key(&item), cx)).child(list_buttons(&app, &item)),
+            Some(item) => row()
+                .gap(8.)
+                .child(copy_link(&app, item.source_id, Target::Live { id: item.id.clone() }, rgb(TEXT)))
+                .child(open_elsewhere(&app, &item, cx))
+                .child(list_buttons(&app, &item)),
             None => div(),
         }),
     );
@@ -92,48 +95,23 @@ pub fn screen(app: &App, first: Rc<Item>, category: Option<String>, cx: &mut Con
     }))
 }
 
-/// The channel elsewhere: its address copied, or handed to the system. That
-/// address holds the account, so it is read on a click and never shown.
-fn share_buttons(app: &App, (source, _, id): &Key, cx: &mut Context) -> View {
+/// Hands the channel's address to the system, for another player to open it.
+fn open_elsewhere(app: &App, item: &Item, cx: &mut Context) -> View {
     let platform = cx.service::<PlatformService>();
-    let link = |then: WithLink| {
-        let (app, source, id) = (app.clone(), *source, id.clone());
-        move || {
-            let (id, then) = (id.clone(), then.clone());
-            app.act(move |engine| engine.channel_link(source, &id), move |app, link| then(app, link.reveal()));
-        }
+    let (app, source, target) = (app.clone(), item.source_id, Target::Live { id: item.id.clone() });
+    let open = move || {
+        let (platform, target) = (platform.clone(), target.clone());
+        app.act(
+            move |engine| engine.link(source, &target),
+            move |app, link| {
+                if !platform.0.open_url(link.reveal()) {
+                    app.warn("Something went wrong", "No program could open this channel.".into());
+                }
+            },
+        );
     };
-    let copied = cx.state(false);
-    let copy = link(Rc::new(with!([platform, copied] move |app: &App, link: &str| {
-        if !platform.0.set_clipboard_text(link.to_owned()) {
-            return app.warn("Something went wrong", "Could not copy the stream link.".into());
-        }
-        copied.set(true);
-        app.tasks.spawn(with!([copied] async move {
-            zgx::timer::sleep(std::time::Duration::from_millis(1500)).await;
-            copied.set(false);
-        }));
-    })));
-    let open = link(Rc::new(move |app: &App, link: &str| {
-        if !platform.0.open_url(link) {
-            app.warn("Something went wrong", "No program could open this channel.".into());
-        }
-    }));
-    let copy = switch(
-        move || copied.get(),
-        move |copied, _| {
-            let (symbol, label) = match copied {
-                true => (Icon::ClipboardCheck, "Copied"),
-                false => (Icon::Clipboard, "Copy link to read in another player"),
-            };
-            small(label).child(icon_plain(symbol, 16.)).on_click(copy.clone()).tooltip(label)
-        },
-    );
     let label = "Read the content in another player";
-    row()
-        .gap(8.)
-        .child(copy)
-        .child(small(label).child(icon_plain(Icon::ExternalLink, 16.)).on_click(open).tooltip(label))
+    small(label).child(icon_plain(Icon::ExternalLink, 16.)).on_click(open).tooltip(label)
 }
 
 fn is_wide(app: &App) -> bool {
