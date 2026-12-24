@@ -16,16 +16,23 @@ pub const NARROW: f32 = 896.;
 /// `count` cells on as many columns as asked, read line by line.
 pub fn in_columns(columns: impl Fn() -> usize + 'static, count: usize, cell: impl Fn(usize) -> View + 'static) -> View {
     switch(columns, move |columns, _| {
-        let lines = (0..count).step_by(columns).map(|first| {
-            let cells = (first..first + columns).map(|at| {
-                let place = div().flex_col().items_stretch().flex_grow(1.).flex_basis(0.).min_w(0.);
-                if at < count { place.child(cell(at)) } else { place }
-            });
-            row().w_full().gap(COLUMN_GAP).children(cells.collect::<Vec<_>>())
-        });
+        let lines = (0..count)
+            .step_by(columns)
+            .map(|first| columns_row(columns, (first..count.min(first + columns)).map(&cell).collect()));
         column().w_full().items_stretch().children(lines.collect::<Vec<_>>())
     })
     .w_full()
+}
+
+/// A line of `columns` cells as wide as each other, the last ones left empty
+/// when there are fewer.
+pub fn columns_row(columns: usize, cells: Vec<View>) -> View {
+    let mut cells = cells.into_iter();
+    let places = (0..columns).map(|_| {
+        let place = div().flex_col().items_stretch().flex_grow(1.).flex_basis(0.).min_w(0.);
+        place.when_some(cells.next(), |place, cell| place.child(cell))
+    });
+    row().w_full().gap(COLUMN_GAP).children(places.collect::<Vec<_>>())
 }
 
 const COLUMN_GAP: f32 = 32.;
@@ -70,6 +77,11 @@ pub fn ghost(label: &str) -> View {
 /// A small square button with an icon.
 pub fn ghost_icon(symbol: Icon, size: f32, label: &str) -> View {
     icon_button(symbol, label).size(size, size).rounded(6.)
+}
+
+/// The way from a few titles to all of them. `label` says which they are.
+pub fn see_all(shown: &str, label: String) -> View {
+    plain(label).text_color(rgb(MUTED)).hover(|s| s.text_color(rgb(TEXT))).child(text(shown.to_owned()).text_size(14.))
 }
 
 pub fn outline(symbol: Icon, label: &str) -> View {
