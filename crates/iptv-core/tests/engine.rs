@@ -1,6 +1,6 @@
 mod support;
 use iptv_core::{
-    Engine, Error, Item, ItemQuery, Kind, Progress, Sort, SourceType, Step, Target, Theme,
+    Access, Engine, Error, Item, ItemQuery, Kind, Progress, Sort, SourceType, Step, Target, Theme,
     playback::TrackChoice,
     progress::NextKind,
     time::now_ms,
@@ -121,6 +121,21 @@ fn the_same_account_is_only_added_once() {
     // Changing the source itself is not adding it again.
     bench.engine.change_xtream(id, &bench.provider.address, USER, PASSWORD).unwrap();
     assert!(bench.engine.needs_sync(id).unwrap());
+}
+
+#[test]
+fn a_blank_password_keeps_the_current_one() {
+    let bench = bench();
+    let (id, engine) = (bench.source(), &bench.engine);
+    let password = || match engine.access(id).unwrap() {
+        Access::Xtream { password, .. } => password,
+        Access::M3u { .. } => unreachable!("an Xtream source"),
+    };
+    engine.change_xtream(id, &bench.provider.address, USER, " ").unwrap();
+    assert_eq!(password(), PASSWORD);
+    let refused = engine.change_xtream(id, &bench.provider.address, USER, "wrong");
+    assert!(matches!(refused, Err(Error::Rejected)));
+    assert_eq!(password(), PASSWORD);
 }
 
 #[test]
