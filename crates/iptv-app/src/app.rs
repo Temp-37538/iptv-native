@@ -832,6 +832,8 @@ impl App {
                 Ok(report) => {
                     let count = report.live + report.movies + report.series;
                     app.tell(format!("Catalog refreshed: {} titles", crate::ui::thousands(count as u64)));
+                    // The subscription may have been renewed.
+                    app.check_account(id);
                     app.reload();
                 }
                 Err(error) => app.warn("Unable to refresh the catalog", error),

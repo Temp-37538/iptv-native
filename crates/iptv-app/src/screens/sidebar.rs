@@ -5,12 +5,13 @@ use super::{
     shell::{SIDEBAR_FOLDED, SIDEBAR_WIDTH},
 };
 use crate::{
-    app::{App, Peek, Route},
+    app::{App, Load, Peek, Route},
+    clock,
     motion::{Ease, follow, opening},
     ui::{rgb, *},
     with,
 };
-use iptv_core::{Kind, Source, SourceType, Theme};
+use iptv_core::{Account, Kind, Source, SourceType, Theme, time::now_ms};
 use std::{
     f32::consts::{FRAC_PI_2, TAU},
     time::Duration,
@@ -375,6 +376,25 @@ fn theme_button(app: &App) -> View {
     })
 }
 
+/// When the account ends, once its provider gave a date, and what it is
+/// otherwise.
+fn about_source(app: &App, source: &Source) -> String {
+    let account = match app.account(source.id) {
+        Load::Ready(account) => (*account).clone(),
+        _ => None,
+    };
+    match account.filter(|account| account.expires_at.is_some()) {
+        Some(account) => short_subscription(&account),
+        None => source_type(source).to_owned(),
+    }
+}
+
+/// `home::subscription`, for the little room there is in the sidebar.
+fn short_subscription(account: &Account) -> String {
+    let day = account.expires_at.filter(|at| *at > now_ms() / 1000).and_then(clock::date);
+    day.map_or("Expired".into(), |day| format!("Until {day}"))
+}
+
 fn source_type(source: &Source) -> &'static str {
     match source.source_type {
         SourceType::Xtream => "Xtream account",
@@ -403,7 +423,15 @@ fn source_menu(app: &App) -> View {
             app.sources.with(|all| all.iter().find(|source| Some(source.id) == id).cloned())
         });
         let title = with!([current] move || current().map_or("No playlist".into(), |source| source.name));
-        let about = move || current().as_ref().map(source_type).unwrap_or_default().to_owned();
+        let effect = app.runtime.effect(with!([app] move || {
+            if let Some(id) = app.source.get() {
+                app.check_account(id);
+            }
+        }));
+        cx.retain(effect);
+        let about = with!([app] move || {
+            current().map(|source| about_source(&app, &source)).unwrap_or_default()
+        });
         let trigger = menu_button("Switch playlist", 48.)
             .reactive_style(with!([open] move || lit(open.get())))
             .child(tile())
@@ -452,7 +480,9 @@ fn source_line(app: &App, id: i64, open: &Signal<bool>) -> View {
     let Some(source) = app.sources.with_untracked(|all| all.iter().find(|source| source.id == id).cloned()) else {
         return row();
     };
-    let (title, about, deleted) = (source.name.clone(), source_type(&source), source.clone());
+    app.check_account(id);
+    let (title, deleted) = (source.name.clone(), source.clone());
+    let about = with!([app, source] move || about_source(&app, &source));
     let choose = entry(source.name.clone())
         .flex_grow(1.)
         .flex_basis(0.)
@@ -460,7 +490,7 @@ fn source_line(app: &App, id: i64, open: &Signal<bool>) -> View {
         .p(8.)
         .rounded(6.)
         .hover(|s| s.bg(rgb(RAISED)))
-        .child(two_lines(move || title.clone(), move || about.to_owned()))
+        .child(two_lines(move || title.clone(), about))
         .on_click(with!([app] move || app.select_source(id)));
     let edit = coded_button(Icon::Pencil, "Edit", PRIMARY).on_click(with!([app, open] move || {
         open.set(false);
