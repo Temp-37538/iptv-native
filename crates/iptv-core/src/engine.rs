@@ -92,6 +92,13 @@ impl Access {
         Url::parse(address).ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_else(|| "Source".into())
     }
 
+    fn password(self) -> Option<String> {
+        match self {
+            Access::Xtream { password, .. } => Some(password),
+            Access::M3u { .. } => None,
+        }
+    }
+
     /// The same account at the same place, whatever the password.
     fn is_same(&self, other: &Access) -> bool {
         match (self, other) {
@@ -186,6 +193,9 @@ pub struct Settings {
     /// The parts whose links are unfolded in the sidebar.
     pub sidebar_parts: Vec<Kind>,
     pub theme: Theme,
+    /// The screen shown last.
+    #[serde(deserialize_with = "crate::place::known")]
+    pub place: crate::Place,
 }
 
 impl Default for Settings {
@@ -199,6 +209,7 @@ impl Default for Settings {
             sidebar_folded: false,
             sidebar_parts: Vec::new(),
             theme: Theme::default(),
+            place: crate::Place::default(),
         }
     }
 }
@@ -253,9 +264,14 @@ impl Engine {
         Ok(source)
     }
 
-    /// New address or account for a source; favourites and progress stay.
+    /// New address or account for a source; favourites and progress stay. A
+    /// blank password keeps the current one.
     pub fn change_xtream(&self, id: i64, server: &str, username: &str, password: &str) -> Result<()> {
-        let (access, formats) = self.check_xtream(server, username, password)?;
+        let kept = match password.trim().is_empty() {
+            true => self.access(id)?.password(),
+            false => None,
+        };
+        let (access, formats) = self.check_xtream(server, username, kept.as_deref().unwrap_or(password))?;
         self.change(id, access, &formats)
     }
 
@@ -603,6 +619,26 @@ impl Engine {
             };
             is_open(store, source_id, kind, id, veil)
         }
+    }
+
+    /// A title of the catalogue, `None` when it is gone or left out by the
+    /// restrictions.
+    pub fn item(&self, source_id: i64, kind: Kind, id: &str) -> Result<Option<Item>> {
+        let store = self.store();
+        let veil = self.veil(&store, source_id, kind)?;
+        if !store.is_visible(source_id, kind, id, &veil)? {
+            return Ok(None);
+        }
+        Ok(store.item(source_id, kind, id)?.map(|(item, _)| item))
+    }
+
+    /// The same for a category, by its name.
+    pub fn category_name(&self, source_id: i64, kind: Kind, id: &str) -> Result<Option<String>> {
+        let store = self.store();
+        if self.veil(&store, source_id, kind)?.blocks(id) {
+            return Ok(None);
+        }
+        Ok(store.category_names(source_id, kind)?.into_iter().find(|(known, _)| known == id).map(|(_, name)| name))
     }
 
     pub fn movie(&self, source_id: i64, id: &str) -> Result<Movie> {

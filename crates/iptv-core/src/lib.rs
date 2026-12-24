@@ -11,6 +11,7 @@ pub mod http;
 mod loading;
 mod m3u;
 mod model;
+mod place;
 pub mod playback;
 pub mod progress;
 mod store;
@@ -23,4 +24,5 @@ pub use engine::{Access, Before, Engine, ItemQuery, Listed, Settings, Sort, Sync
 pub use error::{Error, Result};
 pub use loading::{Progress, Step};
 pub use model::*;
+pub use place::{Place, Screen};
 pub use progress::{Continue, Resume};
