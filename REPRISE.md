@@ -47,6 +47,7 @@ Les animations passent par `motion.rs` : zgx n'a pas de transitions en Rust. Ses
 
 - un bouton sans `.hover()` reçoit au survol le fond `BUTTON_HOVER` du thème, qui efface celui posé par `reactive_style` : partir de `ui::plain` ;
 - un second `reactive_style` sur la même vue remplace le premier ; sur un `component`, les deux s'ajoutent ;
+- une image agrandie pour la première fois est décodée de nouveau, et disparaît en attendant : passer par `media::growing_picture` ;
 - un `switch` qui dépend de la taille de la fenêtre reconstruit ses champs, qui perdent le curseur : mettre les tailles dans un `reactive_style` ;
 - les boutons latéraux de la souris sont `Other(4)` et `Other(5)` ;
 - il ne sait ni cacher le curseur ni mettre la fenêtre en plein écran d'un coup sous Windows : `native.rs` et `native/place.rs` s'en chargent.
@@ -56,6 +57,6 @@ La construction télécharge `libmpv-2.dll` (version LGPL) depuis la version sta
 ## Vérifier son travail
 
 - `python3 outils/faux_fournisseur.py` imite un fournisseur sur `http://127.0.0.1:8098`.
-- Sous Linux sans écran : `libdbus-1-dev`, `libmpv2`, `xvfb`, `openbox`, `xdotool`, `libxkbcommon-x11-0` et `imagemagick`. Lancer l'appli dans `dbus-run-session`, avec `IPTV_DOSSIER` pour un dossier jetable et `IPTV_MPV="vo=x11,ao=null"`. Les comptes y sont oubliés à la fermeture.
+- Sous Linux sans écran : `libdbus-1-dev`, `libmpv2`, `xvfb`, `openbox`, `xdotool`, `libxkbcommon-x11-0` et `imagemagick`. Lancer l'appli dans `dbus-run-session`, avec `IPTV_DOSSIER` pour un dossier jetable et `IPTV_MPV="vo=x11,ao=null"`. Les comptes y sont oubliés à la fermeture. Ajouter `ZGX_RENDERER=gpu` pour le rendu de Windows : sinon zgx dessine avec le processeur, et les défauts du rendu GPU ne se voient pas.
 - `cargo fmt`, `cargo clippy --all-targets -- -D warnings` et `cargo test`, avec les `-p` indiqués dans le `README`.
 - GitHub Actions, workflow **Interface** : construit `IPTV-0.1.N.exe` (l'appli en un seul fichier, un par version poussée) et `ouverture-windows` (une photo de l'appli ouverte sous Windows). Les essais sous Windows, c'est le propriétaire qui les fait.
