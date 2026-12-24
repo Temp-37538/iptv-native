@@ -6,7 +6,6 @@ use crate::{
     loading::{Meter, Progress, Step},
     m3u,
     model::{Account, Category, Details, Item, Kind, Movie, Programme, SecretUrl, Series, Source, SourceType, Target},
-    place::{self, Place},
     playback::TrackChoice,
     progress::{Continue, NextKind, Resume, episode_label, is_completed, next_episode},
     store::{ProgressRow, SourceRow, Store, Veil},
@@ -184,8 +183,8 @@ pub struct Settings {
     pub sidebar_parts: Vec<Kind>,
     pub theme: Theme,
     /// The screen shown last.
-    #[serde(deserialize_with = "place::known")]
-    pub place: Place,
+    #[serde(deserialize_with = "crate::place::known")]
+    pub place: crate::Place,
 }
 
 impl Default for Settings {
@@ -199,7 +198,7 @@ impl Default for Settings {
             sidebar_folded: false,
             sidebar_parts: Vec::new(),
             theme: Theme::default(),
-            place: Place::default(),
+            place: crate::Place::default(),
         }
     }
 }

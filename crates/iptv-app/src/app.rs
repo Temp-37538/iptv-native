@@ -100,6 +100,25 @@ pub enum Route {
     AddSource(Option<SourceType>),
 }
 
+/// How many titles a row of the home page holds at most.
+const HOME_ROW: usize = 20;
+
+/// The rows of the home page, read ahead of it: it opens whole, with nothing
+/// to wait for.
+pub struct Home {
+    /// Whether they were read once.
+    pub ready: Signal<bool>,
+    pub continued: Signal<Vec<Continue>>,
+    pub channels: Signal<Vec<Item>>,
+    pub favorites: Signal<Vec<Item>>,
+    pub films: Signal<Vec<Item>>,
+    pub series: Signal<Vec<Item>>,
+    /// Answers to an earlier read are dropped.
+    turn: Cell<u64>,
+    /// The providers are being asked for new episodes.
+    asking: Cell<bool>,
+}
+
 impl Route {
     /// What to open at the next start.
     fn screen(self) -> Screen {
@@ -140,25 +159,6 @@ impl Route {
         };
         found.unwrap_or(Route::Home)
     }
-}
-
-/// How many titles a row of the home page holds at most.
-const HOME_ROW: usize = 20;
-
-/// The rows of the home page, read ahead of it: it opens whole, with nothing
-/// to wait for.
-pub struct Home {
-    /// Whether they were read once.
-    pub ready: Signal<bool>,
-    pub continued: Signal<Vec<Continue>>,
-    pub channels: Signal<Vec<Item>>,
-    pub favorites: Signal<Vec<Item>>,
-    pub films: Signal<Vec<Item>>,
-    pub series: Signal<Vec<Item>>,
-    /// Answers to an earlier read are dropped.
-    turn: Cell<u64>,
-    /// The providers are being asked for new episodes.
-    asking: Cell<bool>,
 }
 
 /// What a worker answers, for a screen to show.

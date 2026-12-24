@@ -1,6 +1,6 @@
 mod support;
 use iptv_core::{
-    Engine, Error, Item, ItemQuery, Kind, Place, Progress, Screen, Sort, SourceType, Step, Target, Theme,
+    Engine, Error, Item, ItemQuery, Kind, Progress, Sort, SourceType, Step, Target, Theme,
     playback::TrackChoice,
     progress::NextKind,
     time::now_ms,
@@ -575,6 +575,7 @@ fn settings_are_kept_between_runs() {
 
 #[test]
 fn the_place_left_is_kept_and_only_found_while_it_is_open() {
+    use iptv_core::{Place, Screen};
     let bench = bench();
     let id = bench.source();
     let engine = &bench.engine;
@@ -605,7 +606,7 @@ fn a_place_of_another_version_does_not_lose_the_settings() {
     let change = r#"UPDATE settings SET json = json_set(json, '$.place', json('{"source":1,"screen":"guide"}'))"#;
     assert_eq!(db.execute(change, []).unwrap(), 1);
     let settings = bench.engine.settings().unwrap();
-    assert_eq!((settings.volume, settings.theme, settings.place), (40., Theme::Light, Place::default()));
+    assert_eq!((settings.volume, settings.theme, settings.place), (40., Theme::Light, iptv_core::Place::default()));
 }
 
 #[test]
