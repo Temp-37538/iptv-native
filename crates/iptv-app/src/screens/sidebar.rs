@@ -423,18 +423,6 @@ fn source_line(app: &App, id: i64, open: &Signal<bool>) -> View {
     let Some(source) = app.sources.with_untracked(|all| all.iter().find(|source| source.id == id).cloned()) else {
         return row();
     };
-    let action = |symbol: Icon, label: &str| {
-        plain(label)
-            .size(36., 32.)
-            .shrink_0()
-            .rounded(6.)
-            .items_center()
-            .justify_center()
-            .bg(rgb(PRIMARY))
-            .text_color(rgb(ON_PRIMARY))
-            .hover(|s| s.bg(fade(PRIMARY, 0.8)))
-            .child(icon_plain(symbol, 16.))
-    };
     let (title, about, deleted) = (source.name.clone(), source_type(&source), source.clone());
     let choose = entry(source.name.clone())
         .flex_grow(1.)
@@ -445,15 +433,15 @@ fn source_line(app: &App, id: i64, open: &Signal<bool>) -> View {
         .hover(|s| s.bg(rgb(RAISED)))
         .child(two_lines(move || title.clone(), move || about.to_owned()))
         .on_click(with!([app] move || app.select_source(id)));
-    let edit = action(Icon::Pencil, "Edit").on_click(with!([app, open] move || {
+    let edit = coded_button(Icon::Pencil, "Edit", PRIMARY).on_click(with!([app, open] move || {
         open.set(false);
         app.editing.set(Some(source.clone()));
     }));
-    let refresh = action(Icon::Refresh, "Refresh catalog").on_click(with!([app, open] move || {
+    let refresh = coded_button(Icon::Refresh, "Refresh catalog", REFRESH).on_click(with!([app, open] move || {
         open.set(false);
         app.sync(id);
     }));
-    let delete = action(Icon::Trash, "Delete").on_click(with!([app, open] move || {
+    let delete = coded_button(Icon::Trash, "Delete", DANGER).on_click(with!([app, open] move || {
         open.set(false);
         app.deleting.set(Some(deleted.clone()));
     }));
