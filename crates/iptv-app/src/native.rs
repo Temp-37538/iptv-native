@@ -19,6 +19,8 @@ fn show_cursor(shown: bool) {
 fn show_cursor(_shown: bool) {}
 
 #[cfg(windows)]
+pub mod libraries;
+#[cfg(windows)]
 mod moving;
 #[cfg(windows)]
 mod place;

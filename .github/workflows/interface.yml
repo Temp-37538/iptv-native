@@ -73,9 +73,27 @@ jobs:
           $mpv = $app.Modules | Where-Object ModuleName -eq libmpv-2.dll
           if (-not $mpv) { Write-Error "mpv n'est pas charge"; exit 1 }
           "mpv : $($mpv.FileName)"
+          $app.Modules.ModuleName | Set-Content modules.txt
           "Titre : $($app.MainWindowTitle), memoire : $([int]($app.WorkingSet64 / 1MB)) Mo"
           $app.CloseMainWindow() | Out-Null
           if (-not $app.WaitForExit(5000)) { Write-Error "Ne se ferme pas"; exit 1 }
+      # Des copies inoffensives des DLL de Windows que l'appli vient d'utiliser.
+      - name: Open it among decoys
+        shell: pwsh
+        run: |
+          $folder = (New-Item -ItemType Directory decoys).FullName
+          Copy-Item "out/IPTV-$env:VERSION.exe" "$folder/iptv.exe"
+          Get-Content modules.txt | Where-Object { Test-Path "$env:SystemRoot/System32/$_" } |
+            ForEach-Object { Copy-Item "$env:SystemRoot/System32/$_" $folder }
+          "$((Get-ChildItem $folder -Filter *.dll).Count) DLL a cote de l'exe"
+          $app = Start-Process "$folder/iptv.exe" -WorkingDirectory $folder -PassThru
+          Start-Sleep -Seconds 20
+          $app.Refresh()
+          if ($app.HasExited) { Write-Error "Ferme avec le code $($app.ExitCode)"; exit 1 }
+          $loaded = $app.Modules | Where-Object { $_.FileName -like "$folder\*.dll" }
+          $app.CloseMainWindow() | Out-Null
+          if (-not $app.WaitForExit(5000)) { Write-Error "Ne se ferme pas"; exit 1 }
+          if ($loaded) { Write-Error "Chargees : $($loaded.ModuleName -join ', ')"; exit 1 }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

@@ -52,6 +52,8 @@ Les animations passent par `motion.rs` : zgx n'a pas de transitions en Rust. Ses
 - il ne sait ni cacher le curseur ni mettre la fenêtre en plein écran d'un coup sous Windows : `native.rs` et `native/place.rs` s'en chargent ;
 - sous Windows, il s'arrête tant que l'on déplace ou redimensionne une fenêtre : `native/moving.rs` prend le relais, pour ce qui joue seulement.
 
+Les DLL de Windows ne se cherchent que dans son dossier système : option de l'éditeur de liens dans `build.rs`, puis `native/libraries.rs`, qui y tient aussi le ffmpeg de libmpv. L'essai qui lit une vidéo au milieu de fausses DLL et l'étape « Open it among decoys » le vérifient à chaque version.
+
 La construction télécharge `libmpv-2.dll` (version LGPL) depuis la version stable publiée par `mpv-player/mpv`, le dépôt officiel. Pour changer de version, modifier `LIBMPV_URL` et `LIBMPV_SHA256` ensemble dans les deux workflows.
 
 ## Vérifier son travail

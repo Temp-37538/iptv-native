@@ -44,6 +44,8 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    native::libraries::only_from_system()?;
     let folder = data_folder().ok_or("Data folder not found")?;
     std::fs::create_dir_all(&folder)?;
     let engine = Engine::open(folder.join("iptv.db"), vault(), HttpOptions::default());
