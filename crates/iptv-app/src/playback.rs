@@ -2,7 +2,7 @@
 //! player to show.
 use crate::{
     app::{App, Peek, Route},
-    bridge,
+    bridge::{self, Receiver},
     native::Place,
     with,
 };
@@ -23,6 +23,8 @@ use std::{
 };
 use zgx::reactive::{Effect, Signal};
 use zgx_desktop::{WindowContext, WindowFactory, WindowHandle, WindowInfo};
+
+type Message = Result<Notice, String>;
 
 /// A shorter wait for data shows nothing.
 const WAIT_SHOWN_AFTER: Duration = Duration::from_millis(300);
@@ -99,6 +101,10 @@ pub struct Playback {
     _place_restored: Effect,
     remote: RefCell<Arc<Remote>>,
     thread: RefCell<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
+    /// What the thread says, with the source of what it plays.
+    messages: RefCell<Option<(i64, Rc<Receiver<Message>>)>>,
+    /// Counts the pictures asked for while a window moves.
+    pub redraw: Signal<u64>,
     /// What an earlier playback still says is dropped.
     turn: Cell<u64>,
     volume_turn: Rc<Cell<u64>>,
@@ -144,6 +150,8 @@ impl Playback {
             _place_restored: place_restored,
             remote: RefCell::default(),
             thread: RefCell::default(),
+            messages: RefCell::default(),
+            redraw: r.signal(0),
             turn: Cell::new(0),
             volume_turn: Rc::default(),
         }
@@ -229,7 +237,9 @@ impl App {
         let remote = Arc::new(Remote::default());
         playback.remote.replace(remote.clone());
         let stop = Arc::new(AtomicBool::new(false));
-        let (sender, receiver) = bridge::channel::<Result<Notice, String>>();
+        let (sender, receiver) = bridge::channel::<Message>();
+        let receiver = Rc::new(receiver);
+        playback.messages.replace(Some((source_id, receiver.clone())));
         let (engine, name) = (self.engine.clone(), name.to_owned());
         let thread = std::thread::Builder::new().name("lecture".into()).spawn({
             let stop = stop.clone();
@@ -272,7 +282,19 @@ impl App {
         });
     }
 
-    fn heard(&self, source_id: i64, message: Result<Notice, String>) {
+    /// Stands in for the tasks and the frames while a window moves: what plays
+    /// is heard and shown.
+    pub fn keep_playing(&self) {
+        let messages = self.playback.messages.borrow().clone();
+        if let Some((source_id, messages)) = messages {
+            while let Some(message) = messages.ready() {
+                self.heard(source_id, message);
+            }
+        }
+        self.playback.redraw.update(|count| *count += 1);
+    }
+
+    fn heard(&self, source_id: i64, message: Message) {
         let playback = &self.playback;
         match message {
             Ok(Notice::Started { name, target, from }) => {
@@ -392,6 +414,7 @@ impl App {
     /// Closes the player; the position is saved.
     pub fn close_player(&self) {
         self.playback.stop();
+        self.playback.messages.take();
         self.playback.turn.set(self.playback.turn.get() + 1);
         self.playback.set_fullscreen(false);
         self.end_pip();

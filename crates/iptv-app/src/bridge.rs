@@ -44,6 +44,11 @@ impl<T> Drop for Sender<T> {
 }
 
 impl<T> Receiver<T> {
+    /// The next message already there.
+    pub fn ready(&self) -> Option<T> {
+        self.0.lock().unwrap().items.pop_front()
+    }
+
     /// The next message; `None` once the sender is gone and all are read.
     pub async fn next(&self) -> Option<T> {
         poll_fn(|cx| {
