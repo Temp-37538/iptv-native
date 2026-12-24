@@ -1,5 +1,5 @@
 //! mpv's picture as a box of the interface.
-use crate::app::App;
+use crate::{app::App, with};
 use iptv_player::Picture;
 use zgx::compose::prelude::*;
 use zgx_desktop::{
@@ -12,7 +12,12 @@ pub fn view(app: &App) -> View {
     let view = zgx_desktop::viewport::view(Video { app: app.clone(), gpu: None });
     // Each refresh looks for a new picture: mpv's own clock paces them.
     view.animate(true);
-    gpu_view("Video", &view)
+    gpu_view("Video", &view).on_mount(with!([app] move |mounted| {
+        mounted.retain(app.runtime.effect(with!([app, view] move || {
+            app.playback.redraw.get();
+            view.invalidate();
+        })));
+    }))
 }
 
 struct Gpu {

@@ -50,7 +50,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let engine = engine.map(Arc::new).map_err(app::say);
     // Ahead of the first playback, which reports the error if there is one.
     std::thread::spawn(libmpv::ready);
-    let running: Rc<RefCell<Option<App>>> = Rc::default();
+    let running: Rc<RefCell<Option<(App, native::Moving)>>> = Rc::default();
 
     let mut application = Application::new().application_id("fr.temp37538.iptv-native")?;
     for font in FONTS {
@@ -83,7 +83,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         cx.render(window(&app, themes));
                         // The small window goes with this one.
                         cx.on_closed(with!([app] move || app.end_pip()));
-                        *running.borrow_mut() = Some(app);
+                        let moving = native::Moving::watch(with!([app] move || app.keep_playing()));
+                        *running.borrow_mut() = Some((app, moving));
                     }
                     Err(error) => {
                         cx.render(
@@ -100,7 +101,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         })?;
-    if let Some(app) = running.take() {
+    if let Some((app, _moving)) = running.take() {
         app.finish();
     }
     Ok(())

@@ -19,9 +19,22 @@ fn show_cursor(shown: bool) {
 fn show_cursor(_shown: bool) {}
 
 #[cfg(windows)]
+mod moving;
+#[cfg(windows)]
 mod place;
 #[cfg(windows)]
-pub use place::Place;
+pub use {moving::Moving, place::Place};
+
+/// Elsewhere than on Windows, the application goes on while a window moves.
+#[cfg(not(windows))]
+pub struct Moving;
+
+#[cfg(not(windows))]
+impl Moving {
+    pub fn watch(_step: impl Fn() + 'static) -> Self {
+        Self
+    }
+}
 
 /// Where the window was before the full screen. Elsewhere than on Windows, the
 /// system brings it back by itself.
