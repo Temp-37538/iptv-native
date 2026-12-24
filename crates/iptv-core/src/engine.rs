@@ -6,6 +6,7 @@ use crate::{
     loading::{Meter, Progress, Step},
     m3u,
     model::{Account, Category, Details, Item, Kind, Movie, Programme, SecretUrl, Series, Source, SourceType, Target},
+    place::{self, Place},
     playback::TrackChoice,
     progress::{Continue, NextKind, Resume, episode_label, is_completed, next_episode},
     store::{ProgressRow, SourceRow, Store, Veil},
@@ -182,6 +183,9 @@ pub struct Settings {
     /// The parts whose links are unfolded in the sidebar.
     pub sidebar_parts: Vec<Kind>,
     pub theme: Theme,
+    /// The screen shown last.
+    #[serde(deserialize_with = "place::known")]
+    pub place: Place,
 }
 
 impl Default for Settings {
@@ -195,6 +199,7 @@ impl Default for Settings {
             sidebar_folded: false,
             sidebar_parts: Vec::new(),
             theme: Theme::default(),
+            place: Place::default(),
         }
     }
 }
@@ -560,6 +565,26 @@ impl Engine {
         } else {
             Ok(())
         }
+    }
+
+    /// A title of the catalogue, `None` when it is gone or left out by the
+    /// restrictions.
+    pub fn item(&self, source_id: i64, kind: Kind, id: &str) -> Result<Option<Item>> {
+        let store = self.store();
+        let veil = self.veil(&store, source_id, kind)?;
+        if !store.is_visible(source_id, kind, id, &veil)? {
+            return Ok(None);
+        }
+        Ok(store.item(source_id, kind, id)?.map(|(item, _)| item))
+    }
+
+    /// The same for a category, by its name.
+    pub fn category_name(&self, source_id: i64, kind: Kind, id: &str) -> Result<Option<String>> {
+        let store = self.store();
+        if self.veil(&store, source_id, kind)?.blocks(id) {
+            return Ok(None);
+        }
+        Ok(store.category_names(source_id, kind)?.into_iter().find(|(known, _)| known == id).map(|(_, name)| name))
     }
 
     pub fn movie(&self, source_id: i64, id: &str) -> Result<Movie> {

@@ -22,6 +22,7 @@ Windows peut afficher un avertissement, le programme n'étant pas signé : « In
 - `Ctrl + F` ou `Ctrl + K` : recherche.
 - `Ctrl + B` : replier ou déplier la barre latérale.
 - `Alt + ←` ou le bouton précédent de la souris : retour.
+- Au lancement, l'appli s'ouvre là où elle a été fermée, sans rien lire : une chaîne ouverte ramène à la liste de sa catégorie. Ce qui n'existe plus, ou que le verrou adulte cache, ramène à l'accueil.
 - Un clic sur une chaîne : sa page, où elle se lance avec, à côté, les autres chaînes de sa catégorie. `p` et `n` passent à la précédente et à la suivante. Quitter la page arrête la lecture. Sous l'image : copier son lien (il contient les identifiants du compte), la garder pour plus tard, l'ajouter aux favoris. Le cœur de sa case l'ajoute aux favoris.
 - Un film ou un épisode se lit dans sa fiche ; la quitter arrête la lecture. Son lien se copie sous l'affiche du film ou au bout de la ligne de l'épisode (il contient les identifiants du compte). En plein écran, la croix arrête et revient à la fiche, le bouton en bas à droite sort seulement du plein écran. Pour une chaîne, la croix ramène à sa page.
 - En bas à droite du lecteur, le picture in picture : la vidéo continue dans une petite fenêtre au-dessus des autres.
