@@ -21,9 +21,11 @@ fn show_cursor(_shown: bool) {}
 #[cfg(windows)]
 mod moving;
 #[cfg(windows)]
+mod opening;
+#[cfg(windows)]
 mod place;
 #[cfg(windows)]
-pub use {moving::Moving, place::Place};
+pub use {moving::Moving, opening::Opening, place::Place};
 
 /// Elsewhere than on Windows, the application goes on while a window moves.
 #[cfg(not(windows))]
@@ -34,6 +36,21 @@ impl Moving {
     pub fn watch(_step: impl Fn() + 'static) -> Self {
         Self
     }
+}
+
+/// Elsewhere than on Windows, a maximized window opens as it should.
+#[cfg(not(windows))]
+pub struct Opening;
+
+#[cfg(not(windows))]
+impl Opening {
+    pub fn in_place() -> Self {
+        Self
+    }
+
+    pub fn show(&self) {}
+
+    pub fn done(&self) {}
 }
 
 /// Where the window was before the full screen. Elsewhere than on Windows, the

@@ -50,7 +50,8 @@ Les animations passent par `motion.rs` : zgx n'a pas de transitions en Rust. Ses
 - un `switch` qui dépend de la taille de la fenêtre reconstruit ses champs, qui perdent le curseur : mettre les tailles dans un `reactive_style` ;
 - les boutons latéraux de la souris sont `Other(4)` et `Other(5)` ;
 - il ne sait ni cacher le curseur ni mettre la fenêtre en plein écran d'un coup sous Windows : `native.rs` et `native/place.rs` s'en chargent ;
-- sous Windows, il s'arrête tant que l'on déplace ou redimensionne une fenêtre : `native/moving.rs` prend le relais, pour ce qui joue seulement.
+- sous Windows, il s'arrête tant que l'on déplace ou redimensionne une fenêtre : `native/moving.rs` prend le relais, pour ce qui joue seulement ;
+- sous Windows, l'animation d'ouverture dessine une fenêtre agrandie trop haut : `native/opening.rs` la retire, et cache la fenêtre jusqu'à sa première image.
 
 La construction télécharge `libmpv-2.dll` (version LGPL) depuis la version stable publiée par `mpv-player/mpv`, le dépôt officiel. Pour changer de version, modifier `LIBMPV_URL` et `LIBMPV_SHA256` ensemble dans les deux workflows.
 
