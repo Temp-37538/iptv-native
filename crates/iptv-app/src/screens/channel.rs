@@ -12,7 +12,6 @@ use std::rc::Rc;
 use zgx::{
     compose::{RowAlign, prelude::*},
     input::{InputEvent, Key as Pressed},
-    platform::PlatformService,
     reactive::Signal,
 };
 
@@ -64,11 +63,10 @@ pub fn screen(app: &App, first: Rc<Item>, category: Option<String>, cx: &mut Con
     }));
     let buttons = switch(
         with!([app] move || app.channel.get()),
-        with!([app] move |item, cx| match item {
+        with!([app] move |item, _| match item {
             Some(item) => row()
                 .gap(8.)
                 .child(copy_link(&app, item.source_id, Target::Live { id: item.id.clone() }, rgb(TEXT)))
-                .child(open_elsewhere(&app, &item, cx))
                 .child(list_buttons(&app, &item)),
             None => div(),
         }),
@@ -93,25 +91,6 @@ pub fn screen(app: &App, first: Rc<Item>, category: Option<String>, cx: &mut Con
             _ => {}
         }
     }))
-}
-
-/// Hands the channel's address to the system, for another player to open it.
-fn open_elsewhere(app: &App, item: &Item, cx: &mut Context) -> View {
-    let platform = cx.service::<PlatformService>();
-    let (app, source, target) = (app.clone(), item.source_id, Target::Live { id: item.id.clone() });
-    let open = move || {
-        let (platform, target) = (platform.clone(), target.clone());
-        app.act(
-            move |engine| engine.link(source, &target),
-            move |app, link| {
-                if !platform.0.open_url(link.reveal()) {
-                    app.warn("Something went wrong", "No program could open this channel.".into());
-                }
-            },
-        );
-    };
-    let label = "Read the content in another player";
-    small(label).child(icon_plain(Icon::ExternalLink, 16.)).on_click(open).tooltip(label)
 }
 
 fn is_wide(app: &App) -> bool {
