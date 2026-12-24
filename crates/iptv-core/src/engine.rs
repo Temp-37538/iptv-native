@@ -89,6 +89,13 @@ impl Access {
         Url::parse(address).ok().and_then(|url| url.host_str().map(str::to_owned)).unwrap_or_else(|| "Source".into())
     }
 
+    fn password(self) -> Option<String> {
+        match self {
+            Access::Xtream { password, .. } => Some(password),
+            Access::M3u { .. } => None,
+        }
+    }
+
     /// The same account at the same place, whatever the password.
     fn is_same(&self, other: &Access) -> bool {
         match (self, other) {
@@ -249,9 +256,14 @@ impl Engine {
         Ok(source)
     }
 
-    /// New address or account for a source; favourites and progress stay.
+    /// New address or account for a source; favourites and progress stay. A
+    /// blank password keeps the current one.
     pub fn change_xtream(&self, id: i64, server: &str, username: &str, password: &str) -> Result<()> {
-        let (access, formats) = self.check_xtream(server, username, password)?;
+        let kept = match password.trim().is_empty() {
+            true => self.access(id)?.password(),
+            false => None,
+        };
+        let (access, formats) = self.check_xtream(server, username, kept.as_deref().unwrap_or(password))?;
         self.change(id, access, &formats)
     }
 

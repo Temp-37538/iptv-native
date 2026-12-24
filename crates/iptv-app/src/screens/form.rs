@@ -6,7 +6,7 @@ use crate::{
     ui::{rgb, *},
     with,
 };
-use iptv_core::{Source, SourceType};
+use iptv_core::{Access, Source, SourceType};
 use zgx::{compose::prelude::*, reactive::Signal};
 
 /// A field under its name.
@@ -95,7 +95,26 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
     let error = cx.state(None::<String>);
     let busy = cx.state(false);
 
-    let submit = with!([app, name, server, username, password, address, error, busy] move || {
+    // The server and the username as they are, for only one to be typed again.
+    // The password stays out of sight, as does an M3U address, which often
+    // holds one.
+    let current = cx.state((String::new(), String::new()));
+    if is_xtream {
+        let id = source.id;
+        app.attempt(
+            move |engine| engine.access(id),
+            with!([server, username, current] move |_, access| {
+                // Without its credentials, all is to be typed again.
+                if let Ok(Access::Xtream { server: at, username: user, .. }) = access {
+                    server.set(at.clone());
+                    username.set(user.clone());
+                    current.set((at, user));
+                }
+            }),
+        );
+    }
+
+    let submit = with!([app, name, server, username, password, address, current, error, busy] move || {
         if busy.get_untracked() {
             return;
         }
@@ -103,13 +122,14 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
         busy.set(true);
         let [name, server, username, password, address] =
             [&name, &server, &username, &password, &address].map(|field| field.with_untracked(|t| t.trim().to_owned()));
-        let before = source.clone();
+        let (before, current) = (source.clone(), current.get_untracked());
         let work = move |engine: &iptv_core::Engine| {
             if !name.is_empty() && name != before.name {
                 engine.rename_source(before.id, &name)?;
             }
-            // Only the name when nothing else is typed.
-            let account = [&server, &username, &password, &address].iter().any(|field| !field.is_empty());
+            // Only the name when nothing else changed.
+            let account =
+                (&server, &username) != (&current.0, &current.1) || !password.is_empty() || !address.is_empty();
             if account {
                 match is_xtream {
                     true => engine.change_xtream(before.id, &server, &username, &password)?,
@@ -148,17 +168,22 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
                     .w_full()
                     .gap(16.)
                     .child(half("Username", icon_field(Icon::User, "Username", "Enter your username", username, |f| f)))
+                    // A placeholder would show as dots, like a password.
                     .child(half(
-                        "Password",
-                        icon_field(Icon::Lock, "Password", "Enter your password", password, |f| f.secure(true)),
+                        "New password",
+                        icon_field(Icon::Lock, "New password", "", password, |f| f.secure(true)),
                     )),
             )
     } else {
         fields.child(labelled(
-            "M3U URL",
-            icon_field(Icon::Link, "M3U URL", "http://example.com/playlist.m3u", address, |f| f),
+            "New M3U URL",
+            icon_field(Icon::Link, "New M3U URL", "http://example.com/playlist.m3u", address, |f| f),
         ))
     };
+    let kept = if is_xtream { "password" } else { "URL" };
+    let about = format!(
+        "Leave the {kept} blank to keep the current one. Favorites, watch later, and viewing progress stay attached to this playlist."
+    );
     let on_key = on_enter(submit.clone());
     column()
         .w(500.)
@@ -170,11 +195,11 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
         .text_size(14.)
         .on_event(on_key)
         .child(serif("Edit playlist", 32.).heading(2))
-        .child(
-            muted("Leave the account blank to change only the name. Favorites, watch later, and viewing progress stay attached to this playlist.", 14.)
-                .text_wrap(true),
-        )
-        .child(labelled("Playlist name", icon_field(Icon::List, "Playlist name", "My Playlist", name, |f| focused(f, cx))))
+        .child(muted(about, 14.).text_wrap(true))
+        .child(labelled(
+            "Playlist name",
+            icon_field(Icon::List, "Playlist name", "My Playlist", name, |f| focused(f, cx)),
+        ))
         .child(fields)
         .child(message(error))
         .child(
@@ -184,9 +209,7 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
                 .justify_end()
                 .child(quiet("Cancel").on_click(with!([app] move || { app.editing.set(None); })))
                 .child(switch(with!([busy] move || busy.get()), move |busy, _| {
-                    primary(if busy { "Checking..." } else { "Save changes" })
-                        .disabled(busy)
-                        .on_click(submit.clone())
+                    primary(if busy { "Checking..." } else { "Save changes" }).disabled(busy).on_click(submit.clone())
                 })),
         )
 }
