@@ -24,6 +24,8 @@ use zgx::{
 const MOVE: Duration = Duration::from_millis(200);
 /// The two links under a part of the catalogue.
 const LINKS_HEIGHT: f32 = 64.;
+const LINK_HEIGHT: f32 = 28.;
+const LINKS_GAP: f32 = 4.;
 
 /// Follows `target` in a straight line, over 200 ms.
 pub(super) fn glide(cx: &mut Context, target: impl Fn() -> f32 + 'static) -> Signal<f32> {
@@ -231,7 +233,14 @@ fn part(
     })
 }
 
-fn part_links(app: &App, kind: Kind, [browse, search]: [&str; 2]) -> View {
+/// The links of a part. The line along them is orange beside the one that
+/// leads to the page shown, and that mark glides from one to the other.
+fn part_links(app: &App, kind: Kind, [browse, search]: [&'static str; 2]) -> View {
+    let app = app.clone();
+    component(move |cx| links_of(&app, kind, [browse, search], cx))
+}
+
+fn links_of(app: &App, kind: Kind, [browse, search]: [&'static str; 2], cx: &mut Context) -> View {
     let browsing = with!([app] move || {
         app.route.with(|route| match route {
             Route::Browse(shown) | Route::Category { kind: shown, .. } => *shown == kind,
@@ -241,24 +250,33 @@ fn part_links(app: &App, kind: Kind, [browse, search]: [&str; 2]) -> View {
         })
     });
     let searching = with!([app] move || app.route.get() == Route::Search && app.query_kind.get() == Some(kind));
-    let browse = menu_button(browse, 28.)
-        .reactive_style(move || lit(browsing()))
+    let browse = menu_button(browse, LINK_HEIGHT)
+        .reactive_style(with!([browsing] move || lit(browsing())))
         .child(name(browse))
         .on_click(with!([app] move || app.go(Route::Browse(kind))));
-    let search = menu_button(search, 28.)
-        .reactive_style(move || lit(searching()))
+    let search = menu_button(search, LINK_HEIGHT)
+        .reactive_style(with!([searching] move || lit(searching())))
         .child(name(search))
         .on_click(with!([app] move || app.search_in(Some(kind))));
+    let place = glide(cx, with!([searching] move || if searching() { LINK_HEIGHT + LINKS_GAP } else { 0. }));
+    let mark = div().absolute().left(-1.).top(2.).w(2.).h(LINK_HEIGHT).rounded(1.).bg(rgb(PRIMARY)).reactive_style(
+        move || {
+            let styles = Styles::new().translate(0., place.get());
+            if browsing() || searching() { styles.visible() } else { styles.invisible() }
+        },
+    );
     column()
+        .relative()
         .mx(14.)
         .px(10.)
         .py(2.)
-        .gap(4.)
+        .gap(LINKS_GAP)
         .items_stretch()
         .border_edges(Insets { left: 1., ..Default::default() })
         .border_color(rgb(BORDER))
         .child(browse)
         .child(search)
+        .child(mark)
 }
 
 fn progress_of_sync(app: &App) -> View {
