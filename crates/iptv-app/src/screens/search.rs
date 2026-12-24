@@ -117,7 +117,6 @@ fn field_with_focus(app: &App, cx: &mut Context) -> View {
             text_input("Search", app.query.clone())
                 .placeholder("Search the entire playlist...")
                 .placeholder_color(fade(MUTED, 0.7))
-                .select_on_focus(true)
                 .apply(bare_field)
                 .text_size(16.)
                 .apply(|field| focused(field, cx)),
