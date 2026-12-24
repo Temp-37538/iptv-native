@@ -18,5 +18,8 @@ zgx = { workspace = true }
 zgx-desktop = { workspace = true }
 zgx-gpu = { git = "https://github.com/zeronsh/zgx", rev = "09144063fa556483ee681b65a718fa723e00abaa" }
 
+[target.'cfg(windows)'.dev-dependencies]
+mpv-engine = { path = "../mpv-engine" }
+
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
