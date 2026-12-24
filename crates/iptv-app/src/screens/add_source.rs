@@ -193,7 +193,7 @@ fn form(app: &App, kind: SourceType, cx: &mut Context) -> View {
                 .child(labelled("Password", icon_field(Icon::Lock, "Password", "", typed.password, |f| f.secure(true))))
                 .child(labelled(
                     "Server URL",
-                    icon_field(Icon::Globe, "Server URL", "http://example.com:8080", typed.server, |f| f),
+                    icon_field(Icon::Globe, "Server URL", "example.com:8080", typed.server, |f| f),
                 ))
         }
         SourceType::M3u => {

@@ -249,7 +249,7 @@ fn form(app: &App) -> View {
                 SourceType::Xtream => fields
                     .child(field(
                         "Server URL",
-                        icon_field(Icon::Globe, "Server URL", "http://example.com:8080", typed.server.clone(), |f| {
+                        icon_field(Icon::Globe, "Server URL", "example.com:8080", typed.server.clone(), |f| {
                             focused(f, cx)
                         }),
                     ))

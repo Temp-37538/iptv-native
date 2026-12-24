@@ -6,7 +6,7 @@ use crate::{
     loading::{Meter, Progress, Step},
     m3u,
     model::{Account, Category, Details, Item, Kind, Movie, Programme, SecretUrl, Series, Source, SourceType, Target},
-    playback::TrackChoice,
+    playback::{Subscription, TrackChoice, subscription},
     progress::{Continue, NextKind, Resume, episode_label, is_completed, next_episode},
     store::{ProgressRow, SourceRow, Store, Veil},
     text::{clip, search_tokens},
@@ -100,7 +100,8 @@ impl Access {
     fn is_same(&self, other: &Access) -> bool {
         match (self, other) {
             (Access::Xtream { server, username, .. }, Access::Xtream { server: s, username: u, .. }) => {
-                server == s && username == u
+                let place = |server: &str| server.split_once("://").map(|(_, place)| place.to_owned());
+                place(server) == place(s) && username == u
             }
             (Access::M3u { url }, Access::M3u { url: other }) => url == other,
             _ => false,
@@ -314,13 +315,34 @@ impl Engine {
 
     fn check_xtream(&self, server: &str, username: &str, password: &str) -> Result<(Access, Vec<String>)> {
         let client = self.xtream(server, username, password)?;
-        let login = client.login()?;
+        let login = match client.login() {
+            Err(error) if !server.contains("://") => return Err(self.why_not_secure(client.server(), error)),
+            login => login?,
+        };
+        // Only the provider's own word: a date in the past may be a mistake.
+        if let Some(error) = ended(&Account { expires_at: None, ..login.account.clone() }) {
+            return Err(error);
+        }
         let access = Access::Xtream {
             server: client.server().as_str().trim_end_matches('/').to_owned(),
             username: username.trim().to_owned(),
             password: password.trim().to_owned(),
         };
         Ok((access, login.live_formats))
+    }
+
+    /// `error` is what came of `server` over https, which was not typed. When
+    /// it answers over http, that is for the user to choose: nothing of the
+    /// account is sent to find out.
+    fn why_not_secure(&self, server: &Url, error: Error) -> Error {
+        if matches!(error, Error::Rejected) {
+            return error;
+        }
+        let plain = format!("http{}", server.as_str().trim_start_matches("https"));
+        match Url::parse(&plain).map(|plain| self.http.get(&plain, false)) {
+            Ok(Ok(_)) => Error::NotSecure,
+            _ => error,
+        }
     }
 
     fn check_m3u(&self, address: &str, meter: &mut Meter) -> Result<(Access, Vec<String>, Option<Downloaded>)> {
@@ -429,13 +451,21 @@ impl Engine {
 
         let row = self.store().source(id)?;
         let secret = self.secret(&row)?;
+        // Why there may be nothing to read.
+        let mut reason = None;
         let catalog = match &secret.access {
             Access::Xtream { server, username, password } => {
                 let client = self.xtream(server, username, password)?;
                 // Panels answer a wrong password with empty lists: ask first.
                 let login = self.http.insist(&mut meter, Progress::default(), || client.login())?;
                 self.store().set_live_formats(id, &login.live_formats)?;
-                Box::new(client.catalog(&mut meter)?)
+                reason = ended(&login.account);
+                Box::new(client.catalog(&mut meter).map_err(|error| match error {
+                    Error::Rejected | Error::NothingThere | Error::Http(_) | Error::InvalidResponse => {
+                        reason.take().unwrap_or(error)
+                    }
+                    error => error,
+                })?)
             }
             Access::M3u { url } => match self.take_downloaded(url) {
                 Some(catalog) => catalog,
@@ -446,7 +476,7 @@ impl Engine {
             },
         };
         if catalog.is_empty() {
-            return Err(Error::EmptyCatalog);
+            return Err(reason.unwrap_or(Error::EmptyCatalog));
         }
         meter.tell(Progress::of(Step::Saving, &catalog))?;
         let key = cipher(&secret.key)?;
@@ -601,16 +631,23 @@ impl Engine {
     pub fn movie(&self, source_id: i64, id: &str) -> Result<Movie> {
         self.check_open(&self.store(), source_id, Kind::Movie, id)?;
         let row = self.store().source(source_id)?;
-        if row.source.source_type == SourceType::M3u {
-            let (item, extension) = self.store().item(source_id, Kind::Movie, id)?.ok_or(Error::NotFound)?;
-            return Ok(Movie {
-                id: item.id,
-                details: Details { name: item.name, poster: item.image, ..Default::default() },
-                duration: 0,
-                extension: extension.unwrap_or_default(),
-            });
-        }
-        Ok(self.page(&row, Kind::Movie, id, |client| client.movie(id))?.0)
+        let error = if row.source.source_type == SourceType::M3u {
+            Error::NotFound
+        } else {
+            match self.page(&row, Kind::Movie, id, |client| client.movie(id)) {
+                Ok((movie, _)) => return Ok(movie),
+                Err(error @ (Error::Database(_) | Error::Vault(_))) => return Err(error),
+                Err(error) => error,
+            }
+        };
+        // Without a page of its own, what the catalogue says is enough to play it.
+        let (item, extension) = self.store().item(source_id, Kind::Movie, id)?.ok_or(error)?;
+        Ok(Movie {
+            id: item.id,
+            details: Details { name: item.name, poster: item.image, ..Default::default() },
+            duration: 0,
+            extension: extension.unwrap_or_else(|| "mp4".into()),
+        })
     }
 
     pub fn series(&self, source_id: i64, id: &str) -> Result<Series> {
@@ -1045,6 +1082,15 @@ impl Engine {
 
 fn read_settings(store: &Store) -> Result<Settings> {
     Ok(store.settings()?.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default())
+}
+
+/// Why the provider gives this account nothing, if it is the account's fault.
+fn ended(account: &Account) -> Option<Error> {
+    match subscription(account, now_ms() / 1000) {
+        Subscription::Expired => Some(Error::Expired),
+        Subscription::Blocked => Some(Error::AccountBlocked),
+        Subscription::Active | Subscription::EndsIn(_) => None,
+    }
 }
 
 fn resume_at(position: i64, duration: i64) -> Resume {

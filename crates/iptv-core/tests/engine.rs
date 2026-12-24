@@ -451,10 +451,72 @@ fn pages_are_kept_and_survive_an_absent_provider() {
     assert_eq!(series.episodes().count(), 4);
     bench.engine.series(id, "301").unwrap();
     assert_eq!(bench.provider.requests(), ["get_series_info"], "the second time comes from the database");
-    bench.provider.set("get_vod_info", Reply::Raw(500, String::new()));
-    assert!(matches!(bench.engine.movie(id, "203"), Err(Error::Http(500))));
-    bench.provider.json("get_vod_info", json!({"info": [], "movie_data": []}));
-    assert!(matches!(bench.engine.movie(id, "203"), Err(Error::NotFound)));
+}
+
+#[test]
+fn a_film_without_a_page_opens_with_what_the_catalogue_says() {
+    let bench = bench();
+    let id = bench.source();
+    let target = Target::Movie { id: "203".into() };
+    for reply in [
+        Reply::Raw(500, String::new()),
+        Reply::Raw(200, String::new()),
+        Reply::Json(json!([])),
+        Reply::Json(json!({"info": [], "movie_data": []})),
+    ] {
+        bench.provider.set("get_vod_info", reply);
+        let movie = bench.engine.movie(id, "203").unwrap();
+        assert_eq!((movie.details.name.as_str(), movie.extension.as_str()), ("Spider-Man", "mp4"));
+        assert!(bench.engine.address(id, &target).unwrap().reveal().ends_with("/203.mp4"));
+        assert!(matches!(
+            bench.engine.movie(id, "999"),
+            Err(Error::Http(500) | Error::InvalidResponse | Error::NotFound)
+        ));
+    }
+    // It was not kept in the place of the real one.
+    bench.provider.json("get_vod_info", json!({"info": {"plot": "Un film."}, "movie_data": []}));
+    assert_eq!(bench.engine.movie(id, "203").unwrap().details.plot, "Un film.");
+}
+
+#[test]
+fn an_address_without_a_scheme_is_never_used_in_clear_unasked() {
+    let bench = bench();
+    let place = bench.provider.address.strip_prefix("http://").unwrap();
+    let add = |server: &str| bench.engine.add_xtream("x", server, USER, PASSWORD);
+    bench.provider.requests();
+    assert!(matches!(add(place), Err(Error::NotSecure)));
+    // It was only looked at, without the account.
+    assert_eq!(bench.provider.requests(), ["/"]);
+    assert!(matches!(add("127.0.0.1:9"), Err(Error::Unreachable)));
+    let id = add(&format!("http://{place}")).unwrap().id;
+    assert!(matches!(bench.engine.change_xtream(id, place, USER, PASSWORD), Err(Error::NotSecure)));
+}
+
+#[test]
+fn an_account_that_ended_says_so() {
+    let bench = bench();
+    let login = |status: &str, until: i64| {
+        bench.provider.json("login", json!({"user_info": {"auth": 1, "status": status, "exp_date": until}}));
+    };
+    let add = || bench.engine.add_xtream("x", &bench.provider.address, USER, PASSWORD);
+    login("Expired", 1_500_000_000);
+    assert!(matches!(add(), Err(Error::Expired)));
+    login("Banned", 0);
+    assert!(matches!(add(), Err(Error::AccountBlocked)));
+
+    // A date in the past alone refuses nothing, but explains an empty catalogue.
+    login("Active", 1_500_000_000);
+    let id = add().unwrap().id;
+    let sync = || bench.engine.sync(id, |_| Continue(()));
+    sync().unwrap();
+    for key in ["get_live_streams", "get_vod_streams", "get_series"] {
+        bench.provider.json(key, json!([]));
+    }
+    assert!(matches!(sync(), Err(Error::Expired)));
+    bench.provider.set("get_live_streams", Reply::Json(json!({"user_info": {"auth": 0}})));
+    assert!(matches!(sync(), Err(Error::Expired)));
+    login("Active", 1_893_456_000);
+    assert!(matches!(sync(), Err(Error::Rejected)));
 }
 
 #[test]

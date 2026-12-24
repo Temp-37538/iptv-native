@@ -323,6 +323,10 @@ fn nothing(app: &App, kind: Kind) -> View {
     if app.syncing.with_untracked(Option::is_some) {
         return empty(kind_icon(kind), "The catalog is on its way", "It is downloading, this takes a few seconds.");
     }
+    let source = app.source.get_untracked();
+    if app.sources.with_untracked(|all| all.iter().any(|s| Some(s.id) == source && s.synced_at.is_none())) {
+        return empty(kind_icon(kind), "No catalog yet", "Refresh this playlist to download it.");
+    }
     empty(kind_icon(kind), "Nothing here", "Your provider has nothing in this part of the catalog.")
 }
 
