@@ -27,8 +27,9 @@ const LINKS_HEIGHT: f32 = 64.;
 const LINK_HEIGHT: f32 = 28.;
 const LINKS_GAP: f32 = 4.;
 const LINKS_PAD: f32 = 2.;
-/// From the line along the links to the links.
-const LINKS_INDENT: f32 = 10.;
+/// Where the line to a link comes down, and where the links start.
+const LINE_LEFT: f32 = 1.;
+const LINKS_INDENT: f32 = 11.;
 
 /// Follows `target` in a straight line, over 200 ms.
 pub(super) fn glide(cx: &mut Context, target: impl Fn() -> f32 + 'static) -> Signal<f32> {
@@ -236,8 +237,8 @@ fn part(
     })
 }
 
-/// The links of a part. A branch joins the line along them to the one that
-/// leads to the page shown, and glides from one to the other.
+/// The links of a part. A single line comes down from its icon and curves into
+/// the one that leads to the page shown. Nothing when neither does.
 fn part_links(app: &App, kind: Kind, [browse, search]: [&'static str; 2]) -> View {
     let app = app.clone();
     component(move |cx| links_of(&app, kind, [browse, search], cx))
@@ -262,24 +263,31 @@ fn links_of(app: &App, kind: Kind, [browse, search]: [&'static str; 2], cx: &mut
         .child(name(search))
         .on_click(with!([app] move || app.search_in(Some(kind))));
     let place = glide(cx, with!([searching] move || if searching() { LINK_HEIGHT + LINKS_GAP } else { 0. }));
-    let middle = LINKS_PAD + LINK_HEIGHT / 2.;
-    let branch =
-        div().absolute().left(0.).top(middle).w(LINKS_INDENT).h(1.).bg(rgb(BORDER)).reactive_style(move || {
-            let styles = Styles::new().translate(0., place.get());
-            if browsing() || searching() { styles.visible() } else { styles.invisible() }
-        });
+    // The bottom left corner of a larger frame, the rest of it out of sight.
+    let frame = div()
+        .absolute()
+        .left(0.)
+        .bottom(0.)
+        .size(4. * LINKS_INDENT, 2. * LINKS_HEIGHT)
+        .rounded(8.)
+        .border(1.)
+        .border_color(fade(MUTED, 0.6));
+    let line = div().absolute().left(LINE_LEFT).top(0.).w(LINKS_INDENT - LINE_LEFT).overflow_hidden().child(frame);
+    let line = line.reactive_style(move || {
+        let styles = Styles::new().h(LINKS_PAD + LINK_HEIGHT / 2. + place.get());
+        if browsing() || searching() { styles.visible() } else { styles.invisible() }
+    });
     column()
         .relative()
         .mx(14.)
-        .px(LINKS_INDENT)
+        .pl(LINKS_INDENT)
+        .pr(10.)
         .py(LINKS_PAD)
         .gap(LINKS_GAP)
         .items_stretch()
-        .border_edges(Insets { left: 1., ..Default::default() })
-        .border_color(rgb(BORDER))
         .child(browse)
         .child(search)
-        .child(branch)
+        .child(line)
 }
 
 fn progress_of_sync(app: &App) -> View {
