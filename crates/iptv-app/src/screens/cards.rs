@@ -2,7 +2,7 @@
 use super::shell::{MARGINS, main_width};
 use crate::{
     app::{App, List, Route, key},
-    media::picture,
+    media::growing_picture,
     motion::{Ease, pulsing, watch_pointer, while_on},
     ui::{rgb, *},
     with,
@@ -124,21 +124,21 @@ pub fn growing_poster(
     missing: impl Fn() -> View + 'static,
     zoom: Signal<f32>,
 ) -> View {
-    let image = picture(app, item.image.as_deref(), ObjectFit::Cover, (width, height), 0., missing)
-        .reactive_style(move || Styles::new().scale(1. + 0.05 * zoom.get()));
+    let image = growing_picture(app, item.image.as_deref(), ObjectFit::Cover, (width, height), missing, zoom);
     div().size(width, height).rounded(11.).overflow_hidden().child(image)
 }
 
 fn growing_logo(app: &App, item: &Item, (width, height): (f32, f32), zoom: Signal<f32>) -> View {
-    let logo = picture(app, item.image.as_deref(), ObjectFit::Contain, (width * 0.7, width * 0.7), 0., || {
-        row().items_center().justify_center().child(icon(Icon::Tv, 40., FAINT))
-    });
-    row()
-        .size(width, height)
-        .items_center()
-        .justify_center()
-        .bg(fade(RAISED, 0.6))
-        .child(logo.reactive_style(move || Styles::new().scale(1. + 0.05 * zoom.get())))
+    let missing = || row().items_center().justify_center().child(icon(Icon::Tv, 40., FAINT));
+    let size = (width * 0.7, width * 0.7);
+    row().size(width, height).items_center().justify_center().bg(fade(RAISED, 0.6)).child(growing_picture(
+        app,
+        item.image.as_deref(),
+        ObjectFit::Contain,
+        size,
+        missing,
+        zoom,
+    ))
 }
 
 /// A title at the size of a poster. A channel's logo stands in the middle.
@@ -262,12 +262,14 @@ pub fn channel_tile(app: &App, item: &Rc<Item>, width: f32) -> View {
                             .items_center()
                             .justify_center()
                             .reactive_style(with!([lit] move || Styles::new().bg(fade(RAISED, 0.4 + 0.4 * lit.get()))))
-                            .child(
-                                picture(&app, item.image.as_deref(), ObjectFit::Contain, logo, 0., || {
-                                    row().items_center().justify_center().child(icon(Icon::Tv, 24., FAINT))
-                                })
-                                .reactive_style(move || Styles::new().scale(1. + 0.05 * lit.get())),
-                            ),
+                            .child(growing_picture(
+                                &app,
+                                item.image.as_deref(),
+                                ObjectFit::Contain,
+                                logo,
+                                || row().items_center().justify_center().child(icon(Icon::Tv, 24., FAINT)),
+                                lit,
+                            )),
                     )
                     .child(
                         row()

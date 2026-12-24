@@ -13,8 +13,9 @@ use std::{
 use zgx::{
     background::BackgroundPool,
     compose::prelude::*,
-    image::ImageData,
+    image::{Decoding, ImageData},
     image_cache::{ImageCache, ImageLoadError},
+    reactive::Signal,
 };
 
 const DISK_BUDGET: u64 = 400 * 1024 * 1024;
@@ -98,6 +99,31 @@ pub fn picture(
     radius: f32,
     missing: impl Fn() -> View + 'static,
 ) -> View {
+    loaded(app, address, fit, size, radius, missing, None)
+}
+
+/// A picture that grows by 5 % as `zoom` goes to 1.
+pub fn growing_picture(
+    app: &App,
+    address: Option<&str>,
+    fit: ObjectFit,
+    size: (f32, f32),
+    missing: impl Fn() -> View + 'static,
+    zoom: Signal<f32>,
+) -> View {
+    loaded(app, address, fit, size, 0., missing, Some(zoom.clone()))
+        .reactive_style(move || Styles::new().scale(1. + 0.05 * zoom.get()))
+}
+
+fn loaded(
+    app: &App,
+    address: Option<&str>,
+    fit: ObjectFit,
+    size: (f32, f32),
+    radius: f32,
+    missing: impl Fn() -> View + 'static,
+    zoom: Option<Signal<f32>>,
+) -> View {
     let address = address.filter(|address| address.starts_with("http")).map(str::to_owned);
     let app = app.clone();
     let (width, height) = size;
@@ -126,6 +152,16 @@ pub fn picture(
                     }
                 })),
             }
+        }
+        if let Some(zoom) = zoom {
+            // zgx decodes a picture again when it first grows, and draws
+            // nothing meanwhile: it is to do so within the frame.
+            let effect = app.runtime.effect(with!([shown] move || {
+                if zoom.get() > 0. {
+                    shown.with(|image| image.iter().for_each(|image| image.set_decoding(Decoding::Sync)));
+                }
+            }));
+            cx.retain(effect);
         }
         switch(
             move || shown.get(),

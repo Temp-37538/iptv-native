@@ -1,6 +1,9 @@
 //! Requests to the provider: bounded in time and size, and errors that never
 //! repeat the address, which holds the credentials.
-use crate::{Error, Result};
+use crate::{
+    Error, Result,
+    loading::{Meter, Progress},
+};
 use base64::Engine as _;
 use serde::de::DeserializeOwned;
 use std::{
@@ -25,6 +28,9 @@ pub struct HttpOptions {
     pub answer_timeout: Duration,
     /// For a whole listing or M3U file.
     pub listing_timeout: Duration,
+    /// The waits before a catalogue refused for a moment is asked for again,
+    /// one after the other.
+    pub pauses: Vec<Duration>,
 }
 
 impl Default for HttpOptions {
@@ -34,6 +40,7 @@ impl Default for HttpOptions {
             connect_timeout: Duration::from_secs(10),
             answer_timeout: Duration::from_secs(20),
             listing_timeout: Duration::from_secs(180),
+            pauses: [1, 2, 4].map(Duration::from_secs).into(),
         }
     }
 }
@@ -169,6 +176,18 @@ impl Http {
     pub(crate) fn image(&self, address: &str) -> Result<Vec<u8>> {
         let bytes = self.get_ok(&web_address(address)?, false)?.bytes()?;
         if bytes.len() > MAX_IMAGE_BYTES { Err(Error::TooLarge) } else { Ok(bytes) }
+    }
+
+    /// `ask`, again after each pause while the provider refuses for what may
+    /// pass: some answer 404 to the first requests that follow a login.
+    pub(crate) fn insist<T>(&self, meter: &mut Meter, progress: Progress, ask: impl Fn() -> Result<T>) -> Result<T> {
+        for pause in &self.options.pauses {
+            match ask() {
+                Err(Error::NothingThere | Error::Http(429 | 500..=599)) => meter.wait(*pause, progress)?,
+                answer => return answer,
+            }
+        }
+        ask()
     }
 
     pub(crate) fn json<T: DeserializeOwned>(&self, url: &Url) -> Result<T> {

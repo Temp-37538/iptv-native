@@ -3,7 +3,7 @@
 use crate::{
     Error, Result,
     catalog::{Catalog, Listing, Row, safe_image, valid_item_id},
-    http::{Http, web_address},
+    http::{Body, Http, web_address},
     loading::{Meter, Progress, Step},
     model::{Account, Details, Episode, Kind, Movie, Programme, Season, SecretUrl, Series, Target},
 };
@@ -105,36 +105,24 @@ impl Xtream {
                 Kind::Movie => ("get_vod_categories", "get_vod_streams"),
                 Kind::Series => ("get_series_categories", "get_series"),
             };
-            self.each(categories, &mut |category| {
+            let mut listing = |action, catalog: &Catalog| {
+                let address = self.api(Some(action), &[]);
+                self.http.insist(meter, Progress::of(step, catalog), || self.http.get_ok(&address, true))
+            };
+            let body = listing(categories, &catalog)?;
+            each(body, &mut |category| {
                 catalog
                     .listing_mut(kind)
                     .add_category(&text(&category["category_id"]), &text(&category["category_name"]));
                 Ok(())
             })?;
-            self.each(items, &mut |item| {
+            let body = listing(items, &catalog)?;
+            each(body, &mut |item| {
                 add_item(catalog.listing_mut(kind), kind, &item, &[&self.password]);
                 meter.tick(|| Progress::of(step, &catalog))
             })?;
         }
         Ok(catalog)
-    }
-
-    /// Reads a listing one item at a time: the largest do not fit twice in memory.
-    /// An error of `visit` ends it there.
-    fn each(&self, action: &str, visit: &mut dyn FnMut(Value) -> Result<()>) -> Result<()> {
-        let body = self.http.get_ok(&self.api(Some(action), &[]), true)?;
-        let mut failed = None;
-        let read = body.parse(|reader| {
-            let mut json = serde_json::Deserializer::from_reader(reader);
-            let refused = Each { visit, failed: &mut failed }.deserialize(&mut json)?;
-            json.end()?;
-            Ok(refused)
-        });
-        match failed {
-            Some(error) => Err(error),
-            None if read? => Err(Error::Rejected),
-            None => Ok(()),
-        }
     }
 
     pub fn movie(&self, id: &str) -> Result<Movie> {
@@ -180,6 +168,23 @@ impl Xtream {
             .extend(middle)
             .push(&name);
         Ok(SecretUrl::new(url.into()))
+    }
+}
+
+/// Reads a listing one item at a time: the largest do not fit twice in memory.
+/// An error of `visit` ends it there.
+fn each(body: Body, visit: &mut dyn FnMut(Value) -> Result<()>) -> Result<()> {
+    let mut failed = None;
+    let read = body.parse(|reader| {
+        let mut json = serde_json::Deserializer::from_reader(reader);
+        let refused = Each { visit, failed: &mut failed }.deserialize(&mut json)?;
+        json.end()?;
+        Ok(refused)
+    });
+    match failed {
+        Some(error) => Err(error),
+        None if read? => Err(Error::Rejected),
+        None => Ok(()),
     }
 }
 

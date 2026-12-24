@@ -39,6 +39,8 @@ pub struct Typed {
     pub username: Signal<String>,
     pub password: Signal<String>,
     pub address: Signal<String>,
+    /// What to call it, or nothing.
+    pub name: Signal<String>,
 }
 
 pub struct Setup {
@@ -74,6 +76,7 @@ impl Setup {
                 username: empty(),
                 password: empty(),
                 address: empty(),
+                name: empty(),
             },
             error: r.signal(None),
             progress: r.signal(Progress::default()),
@@ -123,7 +126,7 @@ impl Typed {
     }
 
     fn clear(&self) {
-        for field in [&self.server, &self.username, &self.password, &self.address] {
+        for field in [&self.server, &self.username, &self.password, &self.address, &self.name] {
             field.set(String::new());
         }
     }
@@ -151,6 +154,8 @@ impl App {
         setup.open.set(true);
         if let Some(source) = sources.first() {
             if let Ok(access) = self.engine.access(source.id) {
+                // The name of a host was not typed.
+                setup.typed.name.set(if source.name == access.host() { String::new() } else { source.name.clone() });
                 setup.typed.fill(access);
             }
             setup.pending.set(Some(source.id));
@@ -172,14 +177,17 @@ impl App {
                 return;
             }
         };
+        let name = setup.typed.name.get_untracked();
         let before = setup.pending.take();
         self.load(Stage::Checking, move |engine, news, stop| {
             if let Some(id) = before {
                 engine.remove_source(id)?;
             }
             let source = match &access {
-                Access::Xtream { server, username, password } => engine.add_xtream("", server, username, password)?,
-                Access::M3u { url } => engine.add_m3u("", url, tell(news, stop))?,
+                Access::Xtream { server, username, password } => {
+                    engine.add_xtream(&name, server, username, password)?
+                }
+                Access::M3u { url } => engine.add_m3u(&name, url, tell(news, stop))?,
             };
             news.send(News::Added(source.id));
             read_catalog(engine, source.id, news, stop)
