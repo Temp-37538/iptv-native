@@ -118,7 +118,7 @@ pub fn screen(app: &App, kind: Kind, cx: &mut Context) -> View {
 }
 
 /// Takes the height left under a header.
-fn filling(body: View) -> View {
+pub fn filling(body: View) -> View {
     body.flex_col().items_stretch().w_full().flex_grow(1.).flex_basis(0.)
 }
 
