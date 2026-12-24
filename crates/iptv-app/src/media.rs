@@ -140,9 +140,11 @@ fn loaded(
             });
             let mut request = Box::pin(request);
             // One already in memory shows at once: a screen built again, for
-            // another width or another theme, does not blink.
+            // another width or another theme, does not blink. Drawn larger, as
+            // when the sidebar folds, it is decoded again: within the frame too.
             match request.as_mut().poll(&mut task::Context::from_waker(Waker::noop())) {
                 Poll::Ready(Ok(image)) => {
+                    image.set_decoding(Decoding::Sync);
                     shown.set(Some(image));
                 }
                 Poll::Ready(Err(_)) => {}
