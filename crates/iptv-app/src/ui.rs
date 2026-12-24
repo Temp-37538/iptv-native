@@ -67,6 +67,8 @@ pub const MUTED: Shade = shade(0xad9e94, 0x6e5c57);
 pub const PRIMARY: Shade = shade(0xfd9057, 0xe67339);
 pub const ON_PRIMARY: Shade = shade(0x0e0706, 0xfff9f4);
 pub const DANGER: Shade = shade(0xe15247, 0xd73f36);
+/// What brings something up to date.
+pub const REFRESH: Shade = shade(0x6fb0ea, 0x2468a8);
 pub const SHADOW: Shade = Shade::fixed(0);
 pub const SCROLLBAR: Shade = BORDER;
 
@@ -274,6 +276,13 @@ pub fn icon_button(symbol: Icon, label: &str) -> View {
 pub fn icon_button_on(symbol: Icon, label: &str, rest: Color) -> View {
     let view = base(label).size(34., 34.).rounded(6.).child(icon(symbol, 17., MUTED));
     tinted(view, rest, rgb(RAISED)).active(|s| s.bg(rgb(RAISED_MORE)))
+}
+
+/// A square button whose colour says what it does: the icon in `color`, on a
+/// touch of it.
+pub fn coded_button(symbol: Icon, label: &str, color: Shade) -> View {
+    let view = base(label).size(36., 32.).rounded(6.).child(icon(symbol, 16., color));
+    tinted(view, fade(color, 0.18), fade(color, 0.32)).active(move |s| s.bg(fade(color, 0.4)))
 }
 
 /// A box, ticked while `on` holds. What holds it takes the click.

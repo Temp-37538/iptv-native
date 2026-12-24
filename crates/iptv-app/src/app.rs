@@ -8,8 +8,8 @@ use crate::{
     toaster::{self, Toast, Toasts},
 };
 use iptv_core::{
-    Account, Before, Continue, Engine, Error, Item, ItemQuery, Kind, Listed, Settings, Sort, Source, SourceType, Step,
-    Target,
+    Account, Before, Continue, Engine, Error, Item, ItemQuery, Kind, Listed, Place, Screen, Settings, Sort, Source,
+    SourceType, Step, Target,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -125,6 +125,48 @@ pub struct Home {
     turn: Cell<u64>,
     /// The providers are being asked for new episodes.
     asking: Cell<bool>,
+}
+
+impl Route {
+    /// What to open at the next start.
+    fn screen(self) -> Screen {
+        match self {
+            // A form is not come back to.
+            Route::Home | Route::AddSource(_) => Screen::Home,
+            Route::Source => Screen::Source,
+            Route::Browse(kind) => Screen::Browse(kind),
+            Route::Category { kind, id, .. } => Screen::Category { kind, id },
+            Route::Title(item) => Screen::Title { source_id: item.source_id, kind: item.kind, id: item.id.clone() },
+            // Its page would play it: the list it was opened from.
+            Route::Channel { category: Some((id, _)), .. } => Screen::Category { kind: Kind::Live, id },
+            Route::Channel { category: None, .. } => Screen::Browse(Kind::Live),
+            Route::Search => Screen::Search,
+            Route::Favorites => Screen::Favorites,
+            Route::WatchLater => Screen::WatchLater,
+            Route::Settings => Screen::Settings,
+        }
+    }
+
+    /// The way back to `screen`: the home page when what it showed is gone or
+    /// locked since.
+    fn to(screen: Screen, engine: &Engine, source: Option<i64>) -> Self {
+        let found = match screen {
+            Screen::Home => None,
+            Screen::Source => source.map(|_| Route::Source),
+            Screen::Browse(kind) => Some(Route::Browse(kind)),
+            Screen::Category { kind, id } => source
+                .and_then(|source| engine.category_name(source, kind, &id).ok()?)
+                .map(|name| Route::Category { kind, id, name }),
+            Screen::Title { source_id, kind, id } => {
+                engine.item(source_id, kind, &id).ok().flatten().map(|item| Route::Title(Rc::new(item)))
+            }
+            Screen::Search => Some(Route::Search),
+            Screen::Favorites => Some(Route::Favorites),
+            Screen::WatchLater => Some(Route::WatchLater),
+            Screen::Settings => Some(Route::Settings),
+        };
+        found.unwrap_or(Route::Home)
+    }
 }
 
 /// What a worker answers, for a screen to show.
@@ -248,6 +290,11 @@ impl App {
     pub fn new(engine: Arc<Engine>, images: Images, cx: &WindowContext) -> Result<Self, String> {
         let sources = engine.sources().map_err(say)?;
         let settings = engine.settings().map_err(say)?;
+        let Place { source: chosen, screen } = settings.place.clone();
+        let kept = sources.iter().find(|source| Some(source.id) == chosen);
+        let source = kept.or(sources.first()).map(|source| source.id);
+        // What was shown was of the source chosen then.
+        let route = if kept.is_some() { Route::to(screen, &engine, source) } else { Route::Home };
         let r = &cx.ui.runtime;
         let shelf = |kind| Shelf {
             kind,
@@ -266,11 +313,11 @@ impl App {
         let playback = Playback::new(cx, settings.volume as f32);
         let app = Self(Rc::new(Shared {
             pool: BackgroundPool::new(4, 256).map_err(|error| error.to_string())?,
-            route: r.signal(Route::Home),
+            route: r.signal(route),
             channel: r.signal(None),
             history: RefCell::default(),
             ahead: RefCell::default(),
-            source: r.signal(sources.first().map(|source| source.id)),
+            source: r.signal(source),
             sources: r.signal(sources),
             accounts: r.signal(HashMap::new()),
             accounts_asked: RefCell::default(),
@@ -531,6 +578,18 @@ impl App {
             }
         }
         self.route.set(route);
+        self.keep_place();
+    }
+
+    pub fn place(&self) -> Place {
+        Place { source: self.source.get_untracked(), screen: self.route.get_untracked().screen() }
+    }
+
+    /// Kept at once, and again at the end: Windows may stop without closing
+    /// the app.
+    fn keep_place(&self) {
+        let place = self.place();
+        self.attempt(move |engine| engine.update_settings(|settings| settings.place = place), |_, _| {});
     }
 
     pub fn watch_channel(&self, item: Rc<Item>) {
@@ -678,6 +737,7 @@ impl App {
             _ => {}
         }
         self.source.set(id);
+        self.keep_place();
         self.reload();
     }
 
