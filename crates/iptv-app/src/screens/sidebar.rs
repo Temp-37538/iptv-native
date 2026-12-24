@@ -5,8 +5,8 @@ use super::{
     shell::{SIDEBAR_FOLDED, SIDEBAR_WIDTH},
 };
 use crate::{
-    app::{App, Peek, Route},
-    motion::{Ease, follow, opening},
+    app::{App, Route},
+    motion::{Ease, follow, opening, watch_pointer},
     ui::{rgb, *},
     with,
 };
@@ -173,7 +173,18 @@ fn hint(app: &App, view: View, label: &str) -> View {
     }))
 }
 
-/// A part of the catalogue: its links unfold under it.
+/// Whether the page shown is of this part of the catalogue.
+fn browsing(app: &App, kind: Kind) -> bool {
+    app.route.with(|route| match route {
+        Route::Browse(shown) | Route::Category { kind: shown, .. } => *shown == kind,
+        Route::Title(item) => item.kind == kind,
+        Route::Channel { .. } => kind == Kind::Live,
+        _ => false,
+    })
+}
+
+/// A part of the catalogue: a click opens its categories, and its arrow
+/// unfolds its links under it.
 fn part(
     app: &App,
     open: &Signal<f32>,
@@ -186,21 +197,33 @@ fn part(
     component(move |cx| {
         let unfolded = with!([app] move || app.sidebar_parts.with(|parts| parts.contains(&kind)));
         let turn = glide(cx, with!([unfolded] move || if unfolded() { 1. } else { 0. }));
-        let chevron =
-            icon_plain(Icon::ChevronRight, 16.).reactive_style(move || Styles::new().rotate(turn.get() * FRAC_PI_2));
+        // Its link is lit in its place once unfolded.
+        let current = with!([app, open, unfolded] move || {
+            browsing(&app, kind) && !(unfolded() && open.get() > 0.)
+        });
+        let over = cx.state(false);
         let trigger = menu_button(label, 32.)
-            .expanded_when(unfolded.clone())
+            .on_event(watch_pointer(over.clone()))
+            .reactive_style(with!([current] move || lit(current())))
             .child(icon_plain(symbol, 16.))
             .child(name(label))
-            .child(chevron)
-            .on_click(with!([app, unfolded] move || {
-                if app.sidebar_folded.get_untracked() {
-                    app.fold_sidebar(false);
-                    app.unfold_part(kind, true);
-                } else {
-                    app.unfold_part(kind, !unfolded());
-                }
-            }));
+            .on_click(with!([app] move || app.go(Route::Browse(kind))));
+        // The folded sidebar only has the icon.
+        let arrow = switch_or_none(
+            with!([open] move || open.get() > 0.),
+            with!([app, unfolded, turn] move |shown, _| {
+                shown.then(|| {
+                    let turned = with!([turn] move || Styles::new().rotate(turn.get() * FRAC_PI_2));
+                    ghost_frame(&format!("{label} links"))
+                        .expanded_when(unfolded.clone())
+                        .child(icon_plain(Icon::ChevronRight, 16.).reactive_style(turned))
+                        .on_click(with!([app, unfolded] move || app.unfold_part(kind, !unfolded())))
+                })
+            }),
+        );
+        let arrow = arrow.absolute().top(0.).right(0.).reactive_style(move || {
+            Styles::new().text_color(rgb(if current() || over.get() { ON_SIDEBAR_ACCENT } else { TEXT }))
+        });
         let height = follow(
             cx,
             if unfolded() { 1. } else { 0. },
@@ -226,23 +249,15 @@ fn part(
         column()
             .w_full()
             .items_stretch()
-            .child(hint(&app, trigger, label))
+            .child(div().relative().w_full().child(hint(&app, trigger, label)).child(arrow))
             .child(sub.flex_col().w_full().items_stretch())
     })
 }
 
 fn part_links(app: &App, kind: Kind, [browse, search]: [&str; 2]) -> View {
-    let browsing = with!([app] move || {
-        app.route.with(|route| match route {
-            Route::Browse(shown) | Route::Category { kind: shown, .. } => *shown == kind,
-            Route::Title(item) => item.kind == kind,
-            Route::Channel { .. } => kind == Kind::Live,
-            _ => false,
-        })
-    });
     let searching = with!([app] move || app.route.get() == Route::Search && app.query_kind.get() == Some(kind));
     let browse = menu_button(browse, 28.)
-        .reactive_style(move || lit(browsing()))
+        .reactive_style(with!([app] move || lit(browsing(&app, kind))))
         .child(name(browse))
         .on_click(with!([app] move || app.go(Route::Browse(kind))));
     let search = menu_button(search, 28.)
@@ -423,13 +438,9 @@ fn source_line(app: &App, id: i64, open: &Signal<bool>) -> View {
     let Some(source) = app.sources.with_untracked(|all| all.iter().find(|source| source.id == id).cloned()) else {
         return row();
     };
+    let square = |label: &str| plain(label).size(36., 32.).shrink_0().rounded(6.).items_center().justify_center();
     let action = |symbol: Icon, label: &str| {
-        plain(label)
-            .size(36., 32.)
-            .shrink_0()
-            .rounded(6.)
-            .items_center()
-            .justify_center()
+        square(label)
             .bg(rgb(PRIMARY))
             .text_color(rgb(ON_PRIMARY))
             .hover(|s| s.bg(fade(PRIMARY, 0.8)))
@@ -453,9 +464,14 @@ fn source_line(app: &App, id: i64, open: &Signal<bool>) -> View {
         open.set(false);
         app.sync(id);
     }));
-    let delete = action(Icon::Trash, "Delete").on_click(with!([app, open] move || {
-        open.set(false);
-        app.deleting.set(Some(deleted.clone()));
-    }));
+    // It stands back from the others: it is rarely the one wanted.
+    let delete = square("Delete")
+        .text_color(rgb(MUTED))
+        .hover(|s| s.bg(rgb(RAISED)).text_color(rgb(TEXT)))
+        .child(icon_plain(Icon::Trash, 16.))
+        .on_click(with!([app, open] move || {
+            open.set(false);
+            app.deleting.set(Some(deleted.clone()));
+        }));
     row().w_full().pr(8.).gap(8.).items_center().child(choose).child(edit).child(refresh).child(delete)
 }
