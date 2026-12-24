@@ -416,7 +416,8 @@ impl App {
         self.toasts.show(self, Toast { kind, title, about, undo, stays: Duration::from_secs(stays) });
     }
 
-    fn changed(&self) {
+    /// Something was saved, watched, marked or forgotten.
+    pub fn changed(&self) {
         self.version.update(|version| *version += 1);
         self.refresh_home();
     }
@@ -897,11 +898,6 @@ impl App {
                 }
             },
         );
-    }
-
-    /// Something was watched, marked or forgotten.
-    pub fn progress_changed(&self) {
-        self.changed();
     }
 }
 

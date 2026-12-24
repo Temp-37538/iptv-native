@@ -254,7 +254,7 @@ impl App {
             if app.playback.turn.get() == turn && !failed {
                 app.playback.stage.set(Stage::Ended);
             }
-            app.progress_changed();
+            app.changed();
         });
     }
 
@@ -269,7 +269,7 @@ impl App {
                 remote.set_muted(playback.muted.get_untracked());
                 self.look_around(source_id, name, target);
                 // The episode before this one was saved.
-                self.progress_changed();
+                self.changed();
             }
             Ok(Notice::Playing) => {
                 playback.stage.set(Stage::Playing);

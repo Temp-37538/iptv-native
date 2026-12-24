@@ -233,14 +233,9 @@ fn labelled(view: View, symbol: Option<View>, label: &str) -> View {
         .child(text(label.to_owned()).text_size(14.).font_weight(500))
 }
 
-pub fn primary(symbol: Option<Icon>, label: &str) -> View {
+pub fn primary(label: &str) -> View {
     let view = base(label).h(36.).px(14.).rounded(6.).bg(rgb(PRIMARY)).text_color(rgb(ON_PRIMARY));
-    let view = labelled(view, symbol.map(|symbol| icon_filled_if_play(symbol, ON_PRIMARY)), label);
-    tinted(view, rgb(PRIMARY), rgb(PRIMARY_HOVER)).active(|s| s.bg(rgb(PRIMARY_PRESSED)))
-}
-
-fn icon_filled_if_play(symbol: Icon, color: Shade) -> View {
-    if symbol == Icon::Play { icon_filled(symbol, 15., color) } else { icon(symbol, 16., color) }
+    tinted(labelled(view, None, label), rgb(PRIMARY), rgb(PRIMARY_HOVER)).active(|s| s.bg(rgb(PRIMARY_PRESSED)))
 }
 
 /// A view whose background goes from one colour to the other under the pointer.
@@ -481,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn numbers_and_durations_read_in_french() {
+    fn numbers_and_durations_read_in_english() {
         assert_eq!(thousands(7), "7");
         assert_eq!(thousands(1_234_567), "1,234,567");
         assert_eq!(duration(20), "1 min");

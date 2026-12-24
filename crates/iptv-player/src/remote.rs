@@ -1,7 +1,7 @@
 //! mpv inside the application's own window: where it draws, and what the
 //! controls ask of it.
 use iptv_core::playback::mpv_volume;
-use mpv_engine::{Player, SeekMode, SoftwareRenderer};
+use mpv_engine::{Player, SoftwareRenderer};
 use std::{
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak,
@@ -98,11 +98,7 @@ impl Remote {
     }
 
     pub fn seek_to(&self, seconds: f64) {
-        self.ask(|player| player.seek(seconds, SeekMode::Absolute));
-    }
-
-    pub fn seek_by(&self, seconds: f64) {
-        self.ask(|player| player.seek(seconds, SeekMode::Relative));
+        self.ask(|player| player.seek(seconds));
     }
 
     /// 0 to 100, linear in amplitude.

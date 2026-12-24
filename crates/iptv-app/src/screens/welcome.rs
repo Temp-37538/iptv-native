@@ -271,7 +271,7 @@ fn form(app: &App) -> View {
     let buttons = switch(
         with!([app] move || app.setup.stage.get() == Stage::Checking),
         with!([app, submit] move |checking, _| {
-            let add = primary(None, if checking { "Connecting..." } else { "Add playlist" })
+            let add = primary(if checking { "Connecting..." } else { "Add playlist" })
                 .h(48.)
                 .flex_grow(1.)
                 .disabled(checking)
@@ -381,7 +381,7 @@ fn state(app: &App) -> View {
                 Stage::Stopped(error) => view.child(line(&error).text_color(rgb(DANGER))).child(
                     row()
                         .gap(12.)
-                        .child(primary(None, "Try again").on_click(with!([app] move || app.retry_setup())))
+                        .child(primary("Try again").on_click(with!([app] move || app.retry_setup())))
                         .child(change("Change details")),
                 ),
                 Stage::Loading if saving => view.child(line("Saving to your library")),

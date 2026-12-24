@@ -214,7 +214,7 @@ fn form(app: &App, kind: SourceType, cx: &mut Context) -> View {
         .on_click(with!([app] move || app.go(Route::AddSource(None))));
     let on_key = on_enter(submit.clone());
     let send = switch(with!([busy] move || busy.get()), move |busy, _| {
-        primary(None, if busy { "Checking..." } else { "Add playlist" })
+        primary(if busy { "Checking..." } else { "Add playlist" })
             .w_full()
             .h(48.)
             .rounded(6.)

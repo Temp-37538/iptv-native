@@ -225,7 +225,7 @@ fn change(app: &App, kind: Kind, id: &str, change: Change) {
             Change::Hide(on) => engine.hide_category(source, kind, &id, on),
         },
         // A hidden category's titles leave the catalogue, a pinned one only moves.
-        move |app, ()| if matches!(change, Change::Pin(_)) { app.progress_changed() } else { app.reload() },
+        move |app, ()| if matches!(change, Change::Pin(_)) { app.changed() } else { app.reload() },
     );
 }
 
@@ -418,7 +418,7 @@ fn matches(app: &App, kind: Kind, found: Signal<Load<Vec<Item>>>, cx: &mut Conte
             if found.is_empty() {
                 return empty(Icon::Search, "No results", "Try another term in this category.");
             }
-            tile_rows(&app, kind, found.iter().cloned().map(|item| (Rc::new(item), true)).collect())
+            tile_rows(&app, kind, found.iter().cloned().map(Rc::new).collect())
         }),
     );
     scroll(cx.state(0.)).scrollbar_style(edge_bar()).w_full().flex_grow(1.).flex_basis(0.).child(results.px(40.))

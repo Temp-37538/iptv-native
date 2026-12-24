@@ -40,6 +40,8 @@ jobs:
           echo "$LIBMPV_SHA256  mpv.zip" | sha256sum -c -
           7z e mpv.zip libmpv-2.dll -r -y > /dev/null
           gzip -9n libmpv-2.dll
+      # Sous Windows, pour voir aussi le code propre a Windows.
+      - run: cargo clippy --release --locked -p iptv-app -p mpv-engine --all-targets -- -D warnings
       - run: cargo test --release --locked -p iptv-app
       - run: cargo build --release --locked -p iptv-app
       - name: Name it after its version
