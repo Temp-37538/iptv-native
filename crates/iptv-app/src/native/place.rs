@@ -43,7 +43,7 @@ const NEAREST_MONITOR: u32 = 2;
 /// `SWP_NOZORDER | SWP_NOACTIVATE`.
 const MOVE_ONLY: u32 = 0x4 | 0x10;
 /// `DWMWA_TRANSITIONS_FORCEDISABLED`.
-const NO_TRANSITIONS: u32 = 3;
+pub(super) const NO_TRANSITIONS: u32 = 3;
 /// `DWMWA_WINDOW_CORNER_PREFERENCE`, then two of its values.
 const CORNERS: u32 = 33;
 const SQUARE: u32 = 1;
@@ -127,8 +127,8 @@ impl Place {
             window
         };
         let place = Self { window, placement, frame };
-        place.set_attribute(CORNERS, SQUARE);
-        place.set_attribute(NO_TRANSITIONS, 1);
+        set_attribute(window, CORNERS, SQUARE);
+        set_attribute(window, NO_TRANSITIONS, 1);
         if placement.show == SHOW_MAXIMIZED {
             place.fill_screen();
         }
@@ -156,8 +156,8 @@ impl Place {
                 SetWindowPos(self.window, 0, left, top, right - left, bottom - top, MOVE_ONLY);
             }
         }
-        self.set_attribute(NO_TRANSITIONS, 0);
-        self.set_attribute(CORNERS, ROUND);
+        set_attribute(self.window, NO_TRANSITIONS, 0);
+        set_attribute(self.window, CORNERS, ROUND);
     }
 
     /// Unmaximized, for a maximized window leaves the taskbar its room, but
@@ -176,10 +176,10 @@ impl Place {
         // SAFETY: moves our own window, from its thread.
         unsafe { SetWindowPlacement(self.window, &placement) };
     }
+}
 
-    /// Windows 10 refuses the corners, which are square there anyway.
-    fn set_attribute(&self, attribute: u32, value: u32) {
-        // SAFETY: the attribute is read from a local, given with its size.
-        unsafe { DwmSetWindowAttribute(self.window, attribute, &value, size_of::<u32>() as u32) };
-    }
+/// Windows 10 refuses the corners, which are square there anyway.
+pub(super) fn set_attribute(window: Window, attribute: u32, value: u32) {
+    // SAFETY: the attribute is read from a local, given with its size.
+    unsafe { DwmSetWindowAttribute(window, attribute, &value, size_of::<u32>() as u32) };
 }

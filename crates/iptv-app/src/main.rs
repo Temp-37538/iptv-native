@@ -17,7 +17,7 @@ mod video;
 
 use app::App;
 use iptv_core::{Engine, Theme, http::HttpOptions, vault::Vault};
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 use ui::rgb;
 use zgx::{
     compose::prelude::*,
@@ -72,6 +72,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .run({
             let running = running.clone();
             move |cx| {
+                let (opening, frames) = (Rc::new(native::Opening::in_place()), cx.frames.clone());
+                cx.tasks.spawn(with!([opening] async move {
+                    // The sleep ends once that frame is drawn.
+                    frames.next().await;
+                    zgx::timer::sleep(Duration::from_millis(30)).await;
+                    opening.show();
+                }));
+                cx.tasks.spawn(async move {
+                    // Shown by then, whatever became of the first frame.
+                    zgx::timer::sleep(Duration::from_secs(2)).await;
+                    opening.done();
+                });
                 let themes = cx.ui.theme().clone();
                 register_themes(&themes);
                 // Ctrl + F opens the app's own search.
