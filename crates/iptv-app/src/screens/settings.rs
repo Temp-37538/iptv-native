@@ -94,7 +94,7 @@ fn source_card(app: &App, source: Source) -> View {
         crate::app::Load::Wait => "Checking the account".into(),
         crate::app::Load::Failed(error) => error,
     }));
-    let remove = icon_button(Icon::Trash, "Delete").on_click(with!([app, source] move || {
+    let remove = coded_button(Icon::Trash, "Delete", DANGER).on_click(with!([app, source] move || {
         app.deleting.set(Some(source.clone()));
     }));
     column().w_full().items_stretch().child(divider()).child(
@@ -116,13 +116,16 @@ fn source_card(app: &App, source: Source) -> View {
             )
             .child(
                 row()
-                    .gap(2.)
+                    .gap(8.)
                     .items_center()
                     .shrink_0()
-                    .child(icon_button(Icon::Refresh, "Refresh catalog").on_click(with!([app] move || app.sync(id))))
-                    .child(icon_button(Icon::Pencil, "Edit").on_click(with!([app, source] move || {
+                    .child(coded_button(Icon::Pencil, "Edit", PRIMARY).on_click(with!([app, source] move || {
                         app.editing.set(Some(source.clone()));
                     })))
+                    .child(
+                        coded_button(Icon::Refresh, "Refresh catalog", REFRESH)
+                            .on_click(with!([app] move || app.sync(id))),
+                    )
                     .child(remove),
             ),
     )
