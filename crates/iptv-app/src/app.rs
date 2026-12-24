@@ -13,7 +13,7 @@ use iptv_core::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     future::Future,
     ops::{ControlFlow, Deref},
     rc::Rc,
@@ -192,6 +192,8 @@ pub struct Shared {
     pub source: Signal<Option<i64>>,
     /// The source being synchronised and how far it is.
     pub syncing: Signal<Option<(i64, String)>>,
+    /// Those to synchronise after it, one at a time.
+    to_sync: RefCell<VecDeque<i64>>,
     /// The source whose name or account is being changed.
     pub editing: Signal<Option<Source>>,
     /// The source asked to be deleted, until it is confirmed.
@@ -263,6 +265,7 @@ impl App {
             accounts: r.signal(HashMap::new()),
             accounts_asked: RefCell::default(),
             syncing: r.signal(None),
+            to_sync: RefCell::default(),
             editing: r.signal(None),
             deleting: r.signal(None),
             theme_turns: Cell::new(false),
@@ -722,7 +725,8 @@ impl App {
         if self.source.get_untracked() != Some(id) {
             self.use_source(Some(id));
         }
-        self.sync(id);
+        // Even while it refreshes: that one started with the old account.
+        self.queue_sync(id);
     }
 
     pub fn remove_source(&self, id: i64) {
@@ -741,10 +745,37 @@ impl App {
     }
 
     pub fn sync(&self, id: i64) {
+        match self.syncing.with_untracked(|now| now.as_ref().map(|(now, _)| *now)) {
+            Some(now) if now == id => self.tell("This playlist is already refreshing."),
+            now => {
+                if now.is_some() {
+                    self.tell("This playlist refreshes after the current one.");
+                }
+                self.queue_sync(id);
+            }
+        }
+    }
+
+    fn queue_sync(&self, id: i64) {
+        let mut waiting = self.to_sync.borrow_mut();
+        if !waiting.contains(&id) {
+            waiting.push_back(id);
+        }
+        drop(waiting);
+        self.next_sync();
+    }
+
+    fn has_source(&self, id: i64) -> bool {
+        self.sources.with_untracked(|all| all.iter().any(|source| source.id == id))
+    }
+
+    /// Starts the next refresh, unless one is running: its end calls this.
+    fn next_sync(&self) {
         if self.syncing.with_untracked(Option::is_some) {
-            self.tell("A refresh is already running.");
             return;
         }
+        let next = || self.to_sync.borrow_mut().pop_front();
+        let Some(id) = std::iter::from_fn(next).find(|id| self.has_source(*id)) else { return };
         self.syncing.set(Some((id, "Connecting to the provider".into())));
         let (sender, receiver) = bridge::channel();
         let job = self.run(move |engine| {
@@ -774,8 +805,11 @@ impl App {
                     app.tell(format!("Catalog refreshed: {} titles", crate::ui::thousands(count as u64)));
                     app.reload();
                 }
+                // Deleted meanwhile, or about to be read again: nothing to say.
+                Err(_) if !app.has_source(id) || app.to_sync.borrow().contains(&id) => {}
                 Err(error) => app.warn("Unable to refresh the catalog", error),
             }
+            app.next_sync();
         });
     }
 
