@@ -341,7 +341,7 @@ fn theme_button(app: &App) -> View {
             )
             .on_click(with!([app] move || {
                 app.theme_turns.set(true);
-                app.change_settings(move |settings| settings.theme = to, false);
+                app.change_settings(move |settings| settings.theme = to);
             }))
             .tooltip(label)
     })

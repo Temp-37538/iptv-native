@@ -384,13 +384,13 @@ impl App {
     pub fn select_audio(&self, id: i64) {
         self.playback.remote().select_audio(id);
         let choice = choose(&self.playback.audio, Some(id));
-        self.change_settings(move |settings| settings.audio = choice, false);
+        self.change_settings(move |settings| settings.audio = choice);
     }
 
     pub fn select_subtitle(&self, id: Option<i64>) {
         self.playback.remote().select_subtitle(id);
         let choice = choose(&self.playback.subtitles, id);
-        self.change_settings(move |settings| settings.subtitle = choice, false);
+        self.change_settings(move |settings| settings.subtitle = choice);
     }
 
     /// Heard at once, kept once it settles: for the next title, and the next
@@ -406,7 +406,7 @@ impl App {
             zgx::timer::sleep(Duration::from_millis(500)).await;
             let kept = app.settings.with_untracked(|settings| settings.volume);
             if app.playback.volume_turn.get() == turn && kept != volume {
-                app.change_settings(move |settings| settings.volume = volume, false);
+                app.change_settings(move |settings| settings.volume = volume);
             }
         });
     }
