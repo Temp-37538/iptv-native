@@ -68,7 +68,20 @@ impl<'a> Meter<'a> {
         }
     }
 
-    /// The same, unless it was told an instant ago.
+    /// Lets `pause` go by, unless it is to stop.
+    pub fn wait(&mut self, pause: Duration, progress: Progress) -> Result<()> {
+        let start = Instant::now();
+        loop {
+            self.tell(progress)?;
+            let left = pause.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                return Ok(());
+            }
+            std::thread::sleep(left.min(EVERY));
+        }
+    }
+
+    /// The same as `tell`, unless it was told an instant ago.
     pub fn tick(&mut self, progress: impl FnOnce() -> Progress) -> Result<()> {
         if self.told.elapsed() < EVERY { Ok(()) } else { self.tell(progress()) }
     }

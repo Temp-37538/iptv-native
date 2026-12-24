@@ -411,7 +411,7 @@ impl Engine {
             Access::Xtream { server, username, password } => {
                 let client = self.xtream(server, username, password)?;
                 // Panels answer a wrong password with empty lists: ask first.
-                let login = client.login()?;
+                let login = self.http.insist(&mut meter, Progress::default(), || client.login())?;
                 self.store().set_live_formats(id, &login.live_formats)?;
                 Box::new(client.catalog(&mut meter)?)
             }

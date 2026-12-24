@@ -179,6 +179,7 @@ pub fn options() -> HttpOptions {
         connect_timeout: Duration::from_millis(500),
         answer_timeout: Duration::from_secs(1),
         listing_timeout: Duration::from_secs(20),
+        pauses: vec![Duration::from_millis(50); 2],
         ..Default::default()
     }
 }

@@ -124,6 +124,38 @@ fn the_same_account_is_only_added_once() {
 }
 
 #[test]
+fn a_catalogue_refused_for_a_moment_is_asked_for_again() {
+    let bench = bench();
+    let source = bench.engine.add_xtream("", &bench.provider.address, USER, PASSWORD).unwrap();
+    let refusal = || Reply::Raw(404, String::new());
+    bench.provider.set("get_live_categories", refusal());
+    bench.provider.requests();
+    // The provider changes its mind during the first pause.
+    let mut told = 0;
+    let report = bench.engine.sync(source.id, |progress| {
+        told += usize::from(progress.step == Step::Part(Kind::Live));
+        if told == 2 {
+            bench.provider.json("get_live_categories", json!([{"category_id": "1", "category_name": "News"}]));
+        }
+        Continue(())
+    });
+    assert_eq!(report.unwrap().live, 2);
+    assert_eq!(bench.provider.requests()[..3], ["login", "get_live_categories", "get_live_categories"]);
+
+    // Not for ever, and not once told to stop.
+    bench.provider.set("get_live_categories", refusal());
+    assert!(matches!(bench.engine.sync(source.id, |_| Continue(())), Err(Error::NothingThere)));
+    assert_eq!(bench.provider.requests().len(), 4);
+    let mut told = 0;
+    let stopped = bench.engine.sync(source.id, |progress| {
+        told += usize::from(progress.step == Step::Part(Kind::Live));
+        if told == 2 { Break(()) } else { Continue(()) }
+    });
+    assert!(matches!(stopped, Err(Error::Stopped)));
+    assert_eq!(bench.provider.requests().len(), 2);
+}
+
+#[test]
 fn a_failed_synchronisation_keeps_the_catalogue() {
     let bench = bench();
     let id = bench.source();
