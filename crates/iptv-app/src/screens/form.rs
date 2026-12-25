@@ -123,13 +123,12 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
         let [name, server, username, password, address] =
             [&name, &server, &username, &password, &address].map(|field| field.with_untracked(|t| t.trim().to_owned()));
         let (before, current) = (source.clone(), current.get_untracked());
+        // Only the name when nothing else changed.
+        let account = (&server, &username) != (&current.0, &current.1) || !password.is_empty() || !address.is_empty();
         let work = move |engine: &iptv_core::Engine| {
             if !name.is_empty() && name != before.name {
                 engine.rename_source(before.id, &name)?;
             }
-            // Only the name when nothing else changed.
-            let account =
-                (&server, &username) != (&current.0, &current.1) || !password.is_empty() || !address.is_empty();
             if account {
                 match is_xtream {
                     true => engine.change_xtream(before.id, &server, &username, &password)?,
@@ -139,7 +138,7 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
             Ok((before.id, account))
         };
         let (error, busy) = (error.clone(), busy.clone());
-        app.attempt(work, move |app, result| {
+        let saved = move |app: &App, result| {
             busy.set(false);
             match result {
                 Ok((id, true)) => app.source_ready(id),
@@ -151,7 +150,8 @@ fn content(app: &App, source: Source, cx: &mut Context) -> View {
                     error.set(Some(message));
                 }
             }
-        });
+        };
+        if account { app.when(app.ask(work), saved) } else { app.attempt(work, saved) }
     });
 
     let half = |label: &str, input: View| labelled(label, input).flex_grow(1.).flex_basis(0.).min_w(0.);

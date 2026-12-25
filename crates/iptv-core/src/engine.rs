@@ -214,6 +214,11 @@ impl Default for Settings {
     }
 }
 
+/// Whether a page fetched at `at` is still good.
+fn is_recent(at: i64) -> bool {
+    (0..DETAILS_SECONDS).contains(&(now_ms() / 1000 - at))
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Every write is a transaction: a panic elsewhere left nothing half done.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -641,6 +646,15 @@ impl Engine {
         Ok(store.category_names(source_id, kind)?.into_iter().find(|(known, _)| known == id).map(|(_, name)| name))
     }
 
+    /// Whether `movie` or `series` answers without asking the provider. A
+    /// channel has no page to ask for.
+    pub fn has_page(&self, source_id: i64, kind: Kind, id: &str) -> Result<bool> {
+        let store = self.store();
+        Ok(kind == Kind::Live
+            || store.source(source_id)?.source.source_type == SourceType::M3u
+            || store.details_at(source_id, kind, id)?.is_some_and(is_recent))
+    }
+
     pub fn movie(&self, source_id: i64, id: &str) -> Result<Movie> {
         self.check_open(&self.store(), source_id, Kind::Movie, id)?;
         let row = self.store().source(source_id)?;
@@ -686,10 +700,9 @@ impl Engine {
         let source_id = row.source.id;
         let kept = self.store().details(source_id, kind, id)?;
         let kept = kept.and_then(|(json, at)| Some((serde_json::from_str::<T>(&json).ok()?, at)));
-        let now = now_ms() / 1000;
         let is_m3u = row.source.source_type == SourceType::M3u;
         let kept = match kept {
-            Some((page, at)) if is_m3u || (0..DETAILS_SECONDS).contains(&(now - at)) => return Ok((page, None)),
+            Some((page, at)) if is_m3u || is_recent(at) => return Ok((page, None)),
             other => other.map(|(page, _)| page),
         };
         let Access::Xtream { server, username, password } = self.secret(row)?.access else {
@@ -698,7 +711,7 @@ impl Engine {
         match fetch(&self.xtream(&server, &username, &password)?) {
             Ok(page) => {
                 if let Ok(json) = serde_json::to_string(&page) {
-                    self.store().set_details(source_id, kind, id, &json, now)?;
+                    self.store().set_details(source_id, kind, id, &json, now_ms() / 1000)?;
                 }
                 Ok((page, None))
             }

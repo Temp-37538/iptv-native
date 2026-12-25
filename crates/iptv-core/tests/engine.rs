@@ -447,8 +447,11 @@ fn addresses_are_built_for_the_player() {
 fn pages_are_kept_and_survive_an_absent_provider() {
     let bench = bench();
     let id = bench.source();
+    let has_page = || bench.engine.has_page(id, Kind::Series, "301").unwrap();
+    assert!(!has_page());
     let series = bench.engine.series(id, "301").unwrap();
     assert_eq!(series.episodes().count(), 4);
+    assert!(has_page());
     bench.engine.series(id, "301").unwrap();
     assert_eq!(bench.provider.requests(), ["get_series_info"], "the second time comes from the database");
 }
@@ -467,6 +470,7 @@ fn a_film_without_a_page_opens_with_what_the_catalogue_says() {
         bench.provider.set("get_vod_info", reply);
         let movie = bench.engine.movie(id, "203").unwrap();
         assert_eq!((movie.details.name.as_str(), movie.extension.as_str()), ("Spider-Man", "mp4"));
+        assert!(!bench.engine.has_page(id, Kind::Movie, "203").unwrap());
         assert!(bench.engine.address(id, &target).unwrap().reveal().ends_with("/203.mp4"));
         assert!(matches!(
             bench.engine.movie(id, "999"),
@@ -585,6 +589,7 @@ fn a_silent_provider_is_waited_for_once() {
     // The pages kept are old enough to be asked for again.
     let database = rusqlite::Connection::open(bench.folder.path().join("iptv.db")).unwrap();
     assert_eq!(database.execute("UPDATE details SET fetched_at = 0", []).unwrap(), 2);
+    assert!(!engine.has_page(id, Kind::Series, "301").unwrap());
     bench.provider.requests();
     bench.provider.set("get_series_info", Reply::Silence);
 
@@ -737,6 +742,7 @@ fn an_m3u_file_is_browsed_and_played() {
     assert_eq!(engine.address(id, &channel).unwrap().reveal(), "http://cdn.example/1.ts?token=abc");
     assert!(engine.guide(id, &first(Kind::Live).id, 3).unwrap().is_empty());
     assert_eq!(engine.movie(id, &first(Kind::Movie).id).unwrap().details.name, "Heat");
+    assert!(engine.has_page(id, Kind::Movie, &first(Kind::Movie).id).unwrap(), "a file has nothing more to give");
 
     let show = engine.series(id, &first(Kind::Series).id).unwrap();
     let episodes: Vec<_> = show.episodes().map(|(_, e)| (e.number, e.title.clone(), e.id.clone())).collect();
