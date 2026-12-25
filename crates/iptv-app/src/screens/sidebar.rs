@@ -7,6 +7,7 @@ use super::{
 use crate::{
     app::{App, Load, Peek, Route},
     clock,
+    glide::smooth,
     motion::{Ease, follow, opening},
     ui::{rgb, *},
     with,
@@ -67,20 +68,20 @@ pub fn sidebar(app: &App) -> View {
         let inside = with!([open] move || {
             Styles::new().w(if open.get() > 0. { SIDEBAR_WIDTH } else { SIDEBAR_FOLDED })
         });
+        let offset = cx.state(0.);
+        let links = scroll(offset.clone())
+            .scrollbar_style(edge_bar())
+            .w_full()
+            .flex_grow(1.)
+            .flex_basis(0.)
+            .child(column().w_full().gap(8.).items_stretch().child(browse).child(library));
         let content = column()
             .h_full()
             .shrink_0()
             .items_stretch()
             .reactive_style(inside)
             .child(top(&app, &open))
-            .child(
-                scroll(cx.state(0.))
-                    .scrollbar_style(edge_bar())
-                    .w_full()
-                    .flex_grow(1.)
-                    .flex_basis(0.)
-                    .child(column().w_full().gap(8.).items_stretch().child(browse).child(library)),
-            )
+            .child(smooth(offset, links))
             .child(progress_of_sync(&app))
             .child(foot(&app, &open));
         row()

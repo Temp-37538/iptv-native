@@ -3,12 +3,13 @@
 use super::{cards::content_width, header, parts::*, player, shell::TITLE_BAR};
 use crate::{
     app::{App, Load, Peek},
+    glide::Glide,
     media::picture,
     ui::{rgb, *},
     with,
 };
 use iptv_core::{Item, Target, playback::neighbors};
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 use zgx::{
     compose::{RowAlign, prelude::*},
     input::{InputEvent, Key as Pressed},
@@ -197,8 +198,10 @@ fn switcher(app: &App, channels: &Channels, cx: &mut Context) -> View {
         .child(count)
         .child(step(Way::Next));
 
+    let offset = cx.state(0.);
+    let glide = Glide::new(cx, offset.clone());
     let rows = virtual_list(
-        cx.state(0.),
+        offset,
         ROW,
         OVERSCAN,
         with!([channels] move || channels.with(Vec::len)),
@@ -208,7 +211,8 @@ fn switcher(app: &App, channels: &Channels, cx: &mut Context) -> View {
             line(&app, item)
         }),
     );
-    let rows = rows
+    let rows = glide
+        .down(rows)
         .scrollbar_style(edge_bar())
         .ml(-BLEED)
         .reactive_style(with!([app, channels] move || {
@@ -223,15 +227,21 @@ fn switcher(app: &App, channels: &Channels, cx: &mut Context) -> View {
         }))
         // The channel that plays comes to the middle.
         .on_mount(with!([app, channels] move |list| {
-            let (tasks, node) = (app.tasks.clone(), list.clone());
+            let (tasks, node, shown) = (app.tasks.clone(), list.clone(), Rc::new(Cell::new(false)));
             let effect = app.runtime.effect(with!([app] move || {
                 let Some(at) = channels.with(|channels| place(&app, channels)) else { return };
-                let node = node.clone();
+                let count = channels.with(Vec::len);
                 // Once the list has its rows and its height.
-                tasks.spawn(async move {
+                tasks.spawn(with!([node, glide, shown] async move {
                     zgx::timer::sleep(std::time::Duration::from_millis(30)).await;
-                    node.scroll_to_row(at, RowAlign::Center);
-                });
+                    match glide.range() {
+                        // The list opens there, then goes from one to the next.
+                        Some(range) if shown.replace(true) => glide.to(middle_of(at, count, range)),
+                        _ => {
+                            node.scroll_to_row(at, RowAlign::Center);
+                        }
+                    }
+                }));
             }));
             list.retain(effect);
         }));
@@ -239,6 +249,12 @@ fn switcher(app: &App, channels: &Channels, cx: &mut Context) -> View {
         let styles = Styles::new().w(list_width(&app));
         if channels.with(Vec::is_empty) { styles.invisible() } else { styles.visible() }
     }))
+}
+
+/// Where the list is scrolled with a row in its middle.
+fn middle_of(at: usize, count: usize, range: f32) -> f32 {
+    let height = count as f32 * ROW - range;
+    (at as f32 + 0.5) * ROW - height / 2.
 }
 
 fn line(app: &App, item: Rc<Item>) -> View {

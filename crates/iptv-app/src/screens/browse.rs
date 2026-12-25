@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     app::{App, Load, Peek, Route, Shelf},
+    glide::smooth,
     motion::{Ease, QUICK, watch_pointer, while_on},
     ui::{rgb, *},
     with,
@@ -182,8 +183,8 @@ fn lay_out(shown: &[&Category], hidden: &[Category], columns: usize, open: bool)
 
 fn index(app: &App, kind: Kind, lines: Signal<Vec<Line>>, offset: Signal<f32>, open: Signal<bool>) -> View {
     let app = app.clone();
-    virtual_list(
-        offset,
+    let list = virtual_list(
+        offset.clone(),
         LINE,
         6,
         with!([lines] move || lines.with(Vec::len)),
@@ -200,7 +201,8 @@ fn index(app: &App, kind: Kind, lines: Signal<Vec<Line>>, offset: Signal<f32>, o
     .scrollbar_style(edge_bar())
     .w_full()
     .flex_grow(1.)
-    .flex_basis(0.)
+    .flex_basis(0.);
+    smooth(offset, list)
 }
 
 fn shown_line(app: &App, kind: Kind, categories: Vec<Named>) -> View {
@@ -423,7 +425,9 @@ fn matches(app: &App, kind: Kind, found: Signal<Load<Vec<Item>>>, cx: &mut Conte
             tile_rows(&app, kind, found.iter().cloned().map(Rc::new).collect())
         }),
     );
-    scroll(cx.state(0.)).scrollbar_style(edge_bar()).w_full().flex_grow(1.).flex_basis(0.).child(results.px(40.))
+    let offset = cx.state(0.);
+    let page = scroll(offset.clone()).scrollbar_style(edge_bar()).w_full().flex_grow(1.).flex_basis(0.);
+    smooth(offset, page.child(results.px(40.)))
 }
 
 fn titles(app: &App, shelf: &Shelf) -> View {

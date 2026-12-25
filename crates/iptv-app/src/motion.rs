@@ -32,7 +32,7 @@ impl Ease {
 
 /// A frame that took longer, building a screen, counts for this much: the
 /// move goes on from where it was instead of jumping to its end.
-const LONGEST_STEP: Duration = Duration::from_millis(34);
+pub const LONGEST_STEP: Duration = Duration::from_millis(34);
 
 /// Starts at `from`, then follows `target`, each change taking `length`.
 /// Goes there at once where the system asks for less motion.
