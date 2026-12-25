@@ -1,6 +1,7 @@
 //! The look of the site: its colours, its two typefaces, its small parts.
 use crate::{
     app::{App, List, Load, key},
+    glide::smooth,
     motion::{on_hover, pulsing},
     with,
 };
@@ -465,12 +466,13 @@ pub fn list_buttons(app: &App, item: &Rc<Item>) -> View {
 
 /// A page that scrolls as a whole.
 pub fn page(offset: Signal<f32>, content: View) -> View {
-    scroll(offset)
+    let page = scroll(offset.clone())
         .scrollbar_style(edge_bar())
         .w_full()
         .flex_grow(1.)
         .flex_basis(0.)
-        .child(content.w_full().px(40.).pt(24.).pb(48.))
+        .child(content.w_full().px(40.).pt(24.).pb(48.));
+    smooth(offset, page)
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     app::{App, Peek},
+    glide::smooth,
     media::picture,
     ui::{rgb, *},
     with,
@@ -201,10 +202,11 @@ fn whole(app: &App, kind: Kind, items: &[Item]) -> View {
                 let line = items.iter().skip(line * columns).take(columns).map(|item| result(&app, item));
                 columns_row(columns, line.collect()).px(40.).h(LINE)
             });
-            virtual_list(app.search_offset.clone(), LINE, 4, move || count, |line| line, build)
+            let lines = virtual_list(app.search_offset.clone(), LINE, 4, move || count, |line| line, build)
                 .scrollbar_style(edge_bar())
                 .w_full()
-                .h_full()
+                .h_full();
+            smooth(app.search_offset.clone(), lines)
         }),
     );
     filling(column()).gap(12.).child(title.px(40.)).child(filling(lines))

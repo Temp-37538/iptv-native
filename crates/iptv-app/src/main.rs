@@ -4,6 +4,7 @@
 mod app;
 mod bridge;
 mod clock;
+mod glide;
 mod libmpv;
 mod media;
 mod motion;

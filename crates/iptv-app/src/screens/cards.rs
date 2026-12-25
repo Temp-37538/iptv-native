@@ -2,6 +2,7 @@
 use super::shell::{MARGINS, main_width};
 use crate::{
     app::{App, List, Route, key},
+    glide::smooth,
     media::growing_picture,
     motion::{Ease, pulsing, watch_pointer, while_on},
     ui::{rgb, *},
@@ -316,7 +317,7 @@ pub fn grid(
             });
             grid.row(&app, tiles).px(40.).h(grid.row_height())
         });
-        virtual_list(
+        let rows = virtual_list(
             offset.clone(),
             grid.row_height(),
             2,
@@ -334,7 +335,8 @@ pub fn grid(
         .on_end(1500., more.clone())
         .scrollbar_style(edge_bar())
         .w_full()
-        .h_full()
+        .h_full();
+        smooth(offset.clone(), rows)
     })
     .w_full()
     .flex_grow(1.)

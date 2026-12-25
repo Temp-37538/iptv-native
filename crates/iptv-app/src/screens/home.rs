@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     app::{App, Load, Route},
+    glide::Glide,
     motion::{Ease, on_hover, opening, watch_pointer, while_on},
     ui::{rgb, *},
     with,
@@ -90,10 +91,11 @@ fn titles<T: Clone + PartialEq + 'static>(
     card: fn(&App, &T, f32) -> View,
 ) -> View {
     let offset = cx.state(0.);
+    let glide = Glide::new(cx, offset.clone());
     switch_or_none(
         with!([list] move || list.get()),
         with!([app] move |list: Vec<T>, _| {
-            (!list.is_empty()).then(|| rail(&app, title, list, offset.clone(), middle, card).pb(40.))
+            (!list.is_empty()).then(|| rail(&app, title, list, offset.clone(), &glide, middle, card).pb(40.))
         }),
     )
     .w_full()
@@ -105,6 +107,7 @@ fn rail<T: 'static>(
     title: &str,
     list: Vec<T>,
     offset: Signal<f32>,
+    glide: &Glide,
     middle: f32,
     card: fn(&App, &T, f32) -> View,
 ) -> View {
@@ -120,11 +123,7 @@ fn rail<T: 'static>(
             true => offset.get() < last() - 4.,
             false => offset.get() > 4.,
         });
-        let step = with!([offset, last, shown] move || {
-            let by = shown() * if forward { 0.85 } else { -0.85 };
-            let end = last();
-            offset.update(|at| *at = (*at + by).clamp(0., end));
-        });
+        let step = with!([glide, shown] move || glide.by(shown() * if forward { 0.85 } else { -0.85 }));
         let side = with!([app] move || {
             // In the middle of the pictures, not of the names under them.
             let place = Styles::new().absolute().top(card_width(&app) * middle - 18.);
@@ -149,11 +148,14 @@ fn rail<T: 'static>(
             row().gap(CARD_GAP).items_start().children(list.iter().map(|entry| card(&app, entry, width)).collect::<Vec<_>>())
         }),
     );
-    column()
-        .gap(16.)
-        .items_stretch()
-        .child(section_title(title))
-        .child(div().relative().w_full().child(scroll_x(offset).w_full().child(cards)).child(previous).child(next))
+    column().gap(16.).items_stretch().child(section_title(title)).child(
+        div()
+            .relative()
+            .w_full()
+            .child(glide.across(scroll_x(offset).w_full().child(cards)))
+            .child(previous)
+            .child(next),
+    )
 }
 
 fn card(app: &App, entry: &Continue, width: f32) -> View {
