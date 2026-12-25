@@ -1648,7 +1648,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "flate2",
@@ -1663,7 +1663,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "iptv-core",
  "iptv-player",
@@ -1675,7 +1675,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "ring",
@@ -1693,7 +1693,7 @@ dependencies = [
 
 [[package]]
 name = "iptv-player"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "iptv-core",
  "mpv-engine",
@@ -2003,7 +2003,7 @@ dependencies = [
 
 [[package]]
 name = "mpv-engine"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "libloading",
  "serde",
