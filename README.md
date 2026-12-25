@@ -10,7 +10,7 @@ Le dépôt contient l'application, son moteur et un outil en ligne de commande p
 
 ### La lancer sous Windows
 
-1. Onglet **Actions**, workflow **Interface**, dernière exécution : télécharger `IPTV-0.1.N.exe`. Chaque version poussée a le sien, gardé 90 jours.
+1. Onglet **Actions**, workflow **Interface**, dernière exécution : télécharger `IPTV-1.0.0.exe` (`IPTV-1.0.0-N.exe` pour un essai, hors de `main`). Chaque version poussée a le sien, gardé 90 jours.
 2. Le lancer : rien à installer ni à extraire. Pour mettre à jour, remplacer le fichier par le nouveau ; les données restent.
 
 L'exe contient `libmpv-2.dll` et le dépose au premier lancement dans `%LOCALAPPDATA%\iptv-native\mpv`. Il le compare au sien à chaque lancement et le remplace s'il diffère. Les autres DLL viennent seulement du dossier système de Windows. Une construction sans la variable `IPTV_LIBMPV` ne le contient pas : elle le cherche à côté du programme.

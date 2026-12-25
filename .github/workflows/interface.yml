@@ -22,7 +22,6 @@ jobs:
       run:
         shell: bash
     env:
-      VERSION: 0.1.${{ github.run_number }}
       # Mis dans l'exe par crates/iptv-app/build.rs.
       IPTV_LIBMPV: ${{ github.workspace }}/libmpv-2.dll.gz
       # Runtime C statique : rien d'autre a installer.
@@ -33,6 +32,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt -p iptv-app --check
+      # Celle de l'appli ; hors de main, suivie du numero de l'execution.
+      - name: Read the version
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' crates/iptv-app/Cargo.toml)
+          if [ "$GITHUB_REF" != refs/heads/main ]; then version="$version-$GITHUB_RUN_NUMBER"; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Fetch libmpv
         run: |
           set -euo pipefail
