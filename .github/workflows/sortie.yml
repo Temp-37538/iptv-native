@@ -1,0 +1,49 @@
+name: Sortie
+
+# Une seule fois : publie dans les Releases l'exe deja construit depuis main.
+# Cette branche n'est pas a fusionner.
+on:
+  push:
+    branches: [temp/project-thread-64j3tu-sortie]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: "51737827929"
+      SHA: ce922870d55d303134ca530742b5508aadaf3619
+      EXE: IPTV-1.0.0.exe
+    steps:
+      - name: Wait for the build of main
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq '.head_branch + " " + .head_sha')" = "main $SHA"
+          gh run watch "$RUN" --exit-status --interval 20 > /dev/null
+      - name: Fetch the exe
+        run: |
+          set -euo pipefail
+          read -r id digest < <(gh api "repos/$GH_REPO/actions/runs/$RUN/artifacts" --jq ".artifacts[] | select(.name == \"$EXE\") | \"\(.id) \(.digest)\"")
+          gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$EXE"
+          echo "${digest#sha256:}  $EXE" | sha256sum -c -
+          test "$(head -c 2 "$EXE")" = MZ
+      - name: Publish it
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'N'
+          Première version stable du lecteur IPTV pour Windows.
+
+          Télécharger `IPTV-1.0.0.exe` et le lancer : rien à installer. Pour mettre à jour une version d'essai, remplacer l'ancien fichier par celui-ci, les données restent.
+
+          - Playlists Xtream et M3U : chaînes, films et séries, avec recherche, favoris et liste à regarder plus tard.
+          - Lecture dans l'appli, plein écran, petite fenêtre et reprise là où on s'était arrêté.
+          - Verrou pour les catégories adultes, thèmes sombre et clair.
+          - Nouveau depuis les versions d'essai : défilement fluide dans toute l'appli.
+          N
+          gh release create v1.0.0 "$EXE" --target "$SHA" --title "IPTV 1.0.0" --notes-file notes.md --latest
