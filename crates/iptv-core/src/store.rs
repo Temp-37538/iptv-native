@@ -257,6 +257,14 @@ impl Store {
         Ok(Self { db })
     }
 
+    /// Another connection to a database already opened, which refuses to write.
+    pub fn open_reader(path: &Path) -> Result<Self> {
+        let db = Connection::open(path)?;
+        db.busy_timeout(Duration::from_secs(15))?;
+        db.pragma_update(None, "query_only", true)?;
+        Ok(Self { db })
+    }
+
     // ------------------------------------------------------------- sources --
 
     pub fn sources(&self) -> Result<Vec<SourceRow>> {
@@ -753,5 +761,15 @@ mod tests {
         assert_eq!(store.saved(0).unwrap().len(), 1);
         store.save_channel(1, "3", 9).unwrap();
         assert!(store.watched_channels().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_reader_refuses_to_write_and_sees_what_was_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.db");
+        let (writer, reader) = (Store::open(&path).unwrap(), Store::open_reader(&path).unwrap());
+        assert!(reader.set_settings("no").is_err());
+        writer.set_settings("yes").unwrap();
+        assert_eq!(reader.settings().unwrap().as_deref(), Some("yes"));
     }
 }
