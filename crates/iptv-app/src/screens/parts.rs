@@ -6,7 +6,7 @@ use crate::{
     ui::{rgb, *},
     with,
 };
-use iptv_core::Target;
+use iptv_core::{Kind, Target};
 use std::time::Duration;
 use zgx::{compose::prelude::*, platform::PlatformService, reactive::Signal, scene::Color, theme::mix};
 
@@ -101,9 +101,18 @@ pub fn copy_link(app: &App, source: i64, target: Target, color: Color) -> View {
         let copied = cx.state(false);
         let copy = with!([copied] move || {
             let (platform, copied, target) = (platform.clone(), copied.clone(), target.clone());
-            app.act(
-                move |engine| engine.link(source, &target),
+            let page = match &target {
+                Target::Live { id } | Target::CatchUp { id, .. } => (source, Kind::Live, id.clone()),
+                Target::Movie { id } => (source, Kind::Movie, id.clone()),
+                Target::Episode { series_id, .. } => (source, Kind::Series, series_id.clone()),
+            };
+            app.when(
+                app.read_page(page, move |engine| engine.link(source, &target)),
                 move |app, link| {
+                    let link = match link {
+                        Ok(link) => link,
+                        Err(error) => return app.warn("Something went wrong", error),
+                    };
                     if !platform.0.set_clipboard_text(link.reveal().to_owned()) {
                         return app.warn("Something went wrong", "Could not copy the stream link.".into());
                     }

@@ -350,12 +350,13 @@ impl App {
     fn look_around(&self, source_id: i64, name: String, target: Target) {
         let Target::Episode { series_id, .. } = &target else { return };
         let (series_id, playing) = (series_id.clone(), target.clone());
-        self.attempt(
-            move |engine| {
+        let page = (source_id, Kind::Series, series_id.clone());
+        self.when(
+            self.read_page(page, move |engine| {
                 let series = engine.series(source_id, &series_id)?;
                 let (previous, next) = iptv_player::neighbors(&series, &name, &target);
                 Ok(Around { previous, next })
-            },
+            }),
             move |app, around| {
                 let same = app.playback.playing.with_untracked(|now| now.as_ref().is_some_and(|n| n.target == playing));
                 // Without them the two buttons stay off: nothing to report.

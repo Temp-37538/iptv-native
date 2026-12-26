@@ -158,11 +158,11 @@ fn form(app: &App, kind: SourceType, cx: &mut Context) -> View {
         }
         busy.set(true);
         let (error, busy) = (error.clone(), busy.clone());
-        app.attempt(
-            move |engine| match kind {
+        app.when(
+            app.ask(move |engine| match kind {
                 SourceType::Xtream => engine.add_xtream(&name, &server, &username, &password),
                 SourceType::M3u => engine.add_m3u(&name, &address, |_| ControlFlow::Continue(())),
-            },
+            }),
             move |app, added| {
                 busy.set(false);
                 match added {
