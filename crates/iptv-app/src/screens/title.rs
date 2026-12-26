@@ -14,13 +14,13 @@ use crate::{
     with,
 };
 use iptv_core::{
-    Details, Episode, Item, Kind, Movie, Resume, Season, Series, Target,
+    Details, Episode, Item, Kind, Movie, Resume, Series, Target,
     progress::{NextKind, episode_label},
     time::timestamp,
 };
 use std::{collections::HashMap, rc::Rc};
 use zgx::{
-    compose::{RowAlign, ScrollIntoView, prelude::*},
+    compose::{RowAlign, ScrollIntoView, prelude::*, switch_keeping_focus},
     reactive::Signal,
     scene::{BoxShadow, Insets, Transform},
     theme::mix,
@@ -50,6 +50,16 @@ struct Show {
     next: Option<(String, NextKind)>,
 }
 
+impl Show {
+    fn episodes(&self, season: i64) -> &[Episode] {
+        self.series.seasons.iter().find(|known| known.number == season).map_or(&[], |season| &season.episodes)
+    }
+
+    fn resume(&self, episode: &Episode) -> Option<Resume> {
+        self.progress.get(&episode.id).copied()
+    }
+}
+
 /// The first answer: a page built on it stays, with what plays in it, when a
 /// later one comes.
 fn first<T: 'static>(app: &App, answer: &Signal<Load<T>>, cx: &mut Context) -> Signal<Load<T>> {
@@ -64,6 +74,17 @@ fn first<T: 'static>(app: &App, answer: &Signal<Load<T>>, cx: &mut Context) -> S
     first
 }
 
+/// An episode, and what was watched of it.
+type Watched = (Episode, Option<Resume>);
+
+/// The answer to show now: a later one that failed changes nothing.
+fn newest<T: 'static>(first: &Rc<T>, latest: &Signal<Load<T>>) -> impl Fn() -> Rc<T> + Clone + 'static {
+    with!([first, latest] move || match latest.get() {
+        Load::Ready(newest) => newest,
+        _ => first.clone(),
+    })
+}
+
 pub fn screen(app: &App, item: Rc<Item>, cx: &mut Context) -> View {
     let offset = cx.state(0.);
     let body = match item.kind {
@@ -75,7 +96,7 @@ pub fn screen(app: &App, item: Rc<Item>, cx: &mut Context) -> View {
                     app.version.get();
                     let (source, id) = (item.source_id, item.id.clone());
                     move |engine: &iptv_core::Engine| {
-                        let series = engine.series(source, &id)?;
+                        let series = engine.series_kept(source, &id)?;
                         let progress = engine.series_progress(source, &id)?;
                         let next = engine.next_episode(source, &series)?;
                         Ok(Show { series, progress, next })
@@ -96,7 +117,7 @@ pub fn screen(app: &App, item: Rc<Item>, cx: &mut Context) -> View {
                     app.version.get();
                     let (source, id) = (item.source_id, item.id.clone());
                     move |engine: &iptv_core::Engine| {
-                        let movie = engine.movie(source, &id)?;
+                        let movie = engine.movie_kept(source, &id)?;
                         Ok(Film { movie, resume: engine.resume(source, &Target::Movie { id })? })
                     }
                 }),
@@ -104,7 +125,7 @@ pub fn screen(app: &App, item: Rc<Item>, cx: &mut Context) -> View {
             loaded_or(
                 waiting_title,
                 first(app, &film, cx),
-                with!([app, item] move |first: Rc<Film>, _| film_page(&app, &item, &first.movie, &film)),
+                with!([app, item] move |first: Rc<Film>, _| film_page(&app, &item, &first, &film)),
             )
         }
     };
@@ -115,24 +136,33 @@ fn non_empty<'a>(first: &'a str, second: &'a str) -> &'a str {
     if first.trim().is_empty() { second } else { first }
 }
 
-/// The poster on the left and what stays under it, the rest beside it.
-fn layout(app: &App, item: &Rc<Item>, details: &Details, facts: Vec<String>, under: Option<View>, rest: View) -> View {
-    let image = details.poster.clone().or_else(|| item.image.clone());
+/// The poster on the left and what stays under it, the rest beside it. What
+/// is said `about` the title follows its provider.
+fn layout(
+    app: &App,
+    item: &Rc<Item>,
+    about: impl Fn() -> (Details, Vec<String>) + Clone + 'static,
+    under: Option<View>,
+    rest: View,
+) -> View {
     let symbol = kind_icon(item.kind);
     let poster = switch(
-        with!([app] move || poster_width(&app)),
-        with!([app] move |width, _| {
+        with!([app, item, about] move || (poster_width(&app), about().0.poster.or_else(|| item.image.clone()))),
+        with!([app] move |(width, image), _| {
             let size = (width - 2., width * 1.5 - 2.);
             let picture = picture(&app, image.as_deref(), ObjectFit::Cover, size, 15., placeholder(symbol, 48.));
             div().rounded(16.).border_1().border_color(fade(BORDER, 0.4)).shadow(deep_shadow()).child(picture)
         }),
     );
-    let facts: Vec<View> = facts.into_iter().map(|fact| muted(fact, 12.).font_weight(500)).collect();
+    let facts = switch_or_none(with!([about] move || about().1), |facts, _| {
+        let facts: Vec<View> = facts.into_iter().map(|fact| muted(fact, 12.).font_weight(500)).collect();
+        (!facts.is_empty()).then(|| row().pt(20.).gap(24.).flex_wrap().justify_center().children(facts))
+    });
     let left = column()
         .shrink_0()
         .items_stretch()
         .child(poster)
-        .when(!facts.is_empty(), |view| view.child(row().pt(20.).gap(24.).flex_wrap().justify_center().children(facts)))
+        .child(facts)
         .child(
             row()
                 .mt(20.)
@@ -153,9 +183,22 @@ fn layout(app: &App, item: &Rc<Item>, details: &Details, facts: Vec<String>, und
             true => Styles::new().w(poster_width(&app)).sticky_top(24.),
             false => Styles::new().w(POSTER_ALONE).align_self(zgx::scene::Align::Center),
         }));
-    let genres = details.genres.join(" · ").to_uppercase();
+    let words = switch(move || about().0, with!([item] move |details, _| words(&item, &details)));
     let right = column()
         .min_w(0.)
+        .items_stretch()
+        .child(words)
+        .child(rest)
+        .reactive_style(with!([app] move || Styles::new().w(text_width(&app))));
+    div().w_full().child(left).child(right).reactive_style(with!([app] move || match side_by_side(&app) {
+        true => Styles::new().flex_row().items_start().gap(GAP),
+        false => Styles::new().flex_col().items_stretch().gap(40.),
+    }))
+}
+
+fn words(item: &Item, details: &Details) -> View {
+    let genres = details.genres.join(" · ").to_uppercase();
+    column()
         .items_stretch()
         .child(page_title(non_empty(&details.name, &item.name)))
         .when(!genres.is_empty(), |view| {
@@ -172,12 +215,6 @@ fn layout(app: &App, item: &Rc<Item>, details: &Details, facts: Vec<String>, und
                     .pt(24.),
             )
         })
-        .child(rest)
-        .reactive_style(with!([app] move || Styles::new().w(text_width(&app))));
-    div().w_full().child(left).child(right).reactive_style(with!([app] move || match side_by_side(&app) {
-        true => Styles::new().flex_row().items_start().gap(GAP),
-        false => Styles::new().flex_col().items_stretch().gap(40.),
-    }))
 }
 
 fn side_by_side(app: &App) -> bool {
@@ -255,7 +292,11 @@ fn waiting_title() -> View {
     )
 }
 
-fn people(details: &Details) -> View {
+fn people(about: &(impl Fn() -> (Details, Vec<String>) + Clone + 'static)) -> View {
+    switch(with!([about] move || about().0), |details, _| cast(&details))
+}
+
+fn cast(details: &Details) -> View {
     let parts = [("Director", &details.directors), ("Cast", &details.cast)];
     let parts: Vec<View> = parts
         .into_iter()
@@ -283,22 +324,26 @@ fn people(details: &Details) -> View {
         .children(parts)
 }
 
-fn film_page(app: &App, item: &Rc<Item>, movie: &Movie, film: &Signal<Load<Film>>) -> View {
-    let details = &movie.details;
-    let mut facts = Vec::new();
-    if movie.duration > 0 {
-        facts.push(duration(movie.duration));
-    }
-    facts.extend(details.release_date.get(..4).map(str::to_owned));
-    let name = non_empty(&details.name, &item.name).to_owned();
+/// Built on the `first` answer, as is a series; the rest follows the `latest`.
+fn film_page(app: &App, item: &Rc<Item>, first: &Rc<Film>, latest: &Signal<Load<Film>>) -> View {
+    let film = newest(first, latest);
+    let about = with!([film] move || {
+        let Movie { details, duration: length, .. } = film().movie.clone();
+        let mut facts = Vec::new();
+        if length > 0 {
+            facts.push(duration(length));
+        }
+        facts.extend(details.release_date.get(..4).map(str::to_owned));
+        (details, facts)
+    });
+    let name = non_empty(&first.movie.details.name, &item.name).to_owned();
     let play = with!([app, item] move || {
         app.play_title(&item, &name, Target::Movie { id: item.id.clone() });
     });
     // `None` while it plays.
-    let resume = with!([app, item, film] move || match film.get() {
-        _ if is_watching(&app, &item) => None,
-        Load::Ready(film) => Some(film.resume),
-        _ => Some(None),
+    let resume = with!([app, item, film] move || match is_watching(&app, &item) {
+        true => None,
+        false => Some(film().resume),
     });
     // From the beginning: what was watched is forgotten first.
     let restart = with!([app, item, play] move || {
@@ -313,16 +358,19 @@ fn film_page(app: &App, item: &Rc<Item>, movie: &Movie, film: &Signal<Load<Film>
         .child(switch_or_none(resume.clone(), move |resume, _| {
             started(resume.flatten()).map(|_| ghost("Start over").on_click(restart.clone()))
         }));
-    let shown = details.clone();
+    let images = move || {
+        let Details { backdrop, poster, .. } = &film().movie.details;
+        (backdrop.clone(), poster.clone())
+    };
     let screen = switch(
-        resume,
-        with!([app, item] move |resume, _| match resume {
-            Some(resume) => screen_frame(&app, &item, &shown, resume, play.clone()),
+        move || resume().map(|resume| (resume, images())),
+        with!([app, item] move |frame, _| match frame {
+            Some((resume, images)) => screen_frame(&app, &item, images, resume, play.clone()),
             None => watched(&app),
         }),
     );
-    let rest = column().pt(40.).gap(12.).items_stretch().child(title).child(screen).child(people(details));
-    layout(app, item, details, facts, None, rest)
+    let rest = column().pt(40.).gap(12.).items_stretch().child(title).child(screen).child(people(&about));
+    layout(app, item, about, None, rest)
 }
 
 /// Where to go on from, for a film left on the way.
@@ -334,7 +382,7 @@ fn started(resume: Option<Resume>) -> Option<Resume> {
 fn screen_frame(
     app: &App,
     item: &Item,
-    details: &Details,
+    (backdrop, poster): (Option<String>, Option<String>),
     resume: Option<Resume>,
     play: impl Fn() + Clone + 'static,
 ) -> View {
@@ -347,9 +395,9 @@ fn screen_frame(
     let left = started
         .map(|resume| (resume.position as f32 / resume.duration.max(1) as f32, resume.duration - resume.position));
     // A backdrop fills the frame, a poster stands in its middle.
-    let (image, fit) = match &details.backdrop {
-        Some(backdrop) => (Some(backdrop.clone()), ObjectFit::Cover),
-        None => (details.poster.clone().or_else(|| item.image.clone()), ObjectFit::Contain),
+    let (image, fit) = match backdrop {
+        Some(backdrop) => (Some(backdrop), ObjectFit::Cover),
+        None => (poster.or_else(|| item.image.clone()), ObjectFit::Contain),
     };
     let app = app.clone();
     switch(with!([app] move || picture_size(&app)), move |(width, height), cx| {
@@ -403,7 +451,8 @@ fn screen_frame(
     })
 }
 
-/// Built on the `first` answer; what was watched follows the `latest`.
+/// Built on the `first` answer, for what plays to stay; the rest follows the
+/// `latest`.
 fn series_page(
     app: &App,
     item: &Rc<Item>,
@@ -411,19 +460,20 @@ fn series_page(
     latest: &Signal<Load<Show>>,
     offset: &Signal<f32>,
 ) -> View {
-    let details = &first.series.details;
-    let mut facts: Vec<String> = details.release_date.get(..4).map(str::to_owned).into_iter().collect();
-    let seasons = first.series.seasons.iter().filter(|season| season.number > 0).count();
-    if seasons > 0 {
-        facts.push(counted(seasons as u64, "season", "seasons"));
-    }
-    let name: Rc<str> = non_empty(&details.name, &item.name).into();
-    // The answer to show now: a later one that failed changes nothing.
-    let newest = with!([first] move |answer| match answer {
-        Load::Ready(show) => show,
-        _ => first.clone(),
+    let show = newest(first, latest);
+    let about = with!([show] move || {
+        let Series { details, seasons, .. } = &show().series;
+        let mut facts: Vec<String> = details.release_date.get(..4).map(str::to_owned).into_iter().collect();
+        let seasons = seasons.iter().filter(|season| season.number > 0).count();
+        if seasons > 0 {
+            facts.push(counted(seasons as u64, "season", "seasons"));
+        }
+        (details.clone(), facts)
     });
-    let next = with!([app, item, name] move |show: &Show| {
+    let name: Rc<str> = non_empty(&first.series.details.name, &item.name).into();
+    // Only what it shows, for it to keep the focus when the rest changes.
+    let next = with!([item, name, show] move || {
+        let show = show();
         let (id, kind) = show.next.as_ref()?;
         let (season, episode) = show.series.episodes().find(|(_, episode)| episode.id == *id)?;
         let what = match kind {
@@ -432,35 +482,36 @@ fn series_page(
             NextKind::Start => "Play",
             NextKind::Rewatch => "Watch again",
         };
-        let place = format!("{} - E{:02}", season_name(season), episode.number);
+        let place = format!("{} - E{:02}", season_name(season.number), episode.number);
         let target = Target::Episode { series_id: item.id.clone(), id: id.clone() };
         let title = format!("{name} {}", episode_label(season.number, episode.number));
-        let play = with!([app, item] move || app.play_title(&item, &title, target.clone()));
-        Some(resume_button(&app, what, &place, show.progress.get(id).copied()).on_click(play))
+        Some((what, place, target, title, show.progress.get(id).copied()))
     });
-    let next =
-        switch_or_none(with!([latest] move || latest.get()), with!([newest] move |answer, _| next(&newest(answer))));
-    let list = switch(
-        with!([latest] move || latest.get()),
-        with!([app, item, offset] move |answer, _| {
-            let show = newest(answer);
-            let seasons = &show.series.seasons;
-            let parts: Vec<View> =
-                seasons.iter().map(|season| season_part(&app, &item, &show, season, &name, &offset)).collect();
-            column()
-                .w_full()
-                .gap(48.)
-                .items_stretch()
-                .when(parts.is_empty(), |view| view.child(muted("No seasons available.", 14.)))
-                .children(parts)
+    let next = switch_or_none(
+        next,
+        with!([app, item] move |next, _| {
+            let (what, place, target, title, resume) = next?;
+            let play = with!([app, item] move || app.play_title(&item, &title, target.clone()));
+            Some(resume_button(&app, what, &place, resume).on_click(play))
         }),
     );
+    // Only what changed is built again: a page being read keeps its focus and
+    // its place when its provider answers.
+    let seasons = with!([show] move || show().series.seasons.iter().map(|season| season.number).collect::<Vec<_>>());
+    let none = switch_or_none(with!([seasons] move || seasons().is_empty()), |none, _| {
+        none.then(|| muted("No seasons available.", 14.))
+    });
+    let parts = keyed(
+        seasons,
+        with!([app, item, offset] move |number, _| season_part(&app, &item, show.clone(), number, &name, &offset)),
+    );
+    let list = column().items_stretch().child(none).child(parts.flex_col().w_full().gap(48.).items_stretch());
     let player = switch_or_none(
         with!([app, item] move || is_watching(&app, &item)),
         with!([app] move |on, _| on.then(|| row().pt(40.).child(watched(&app)))),
     );
-    let rest = column().items_stretch().child(player).child(people(details)).child(list.w_full().pt(48.));
-    layout(app, item, details, facts, Some(next), rest)
+    let rest = column().items_stretch().child(player).child(people(&about)).child(list.w_full().pt(48.));
+    layout(app, item, about, Some(next), rest)
 }
 
 /// The episode to go on with, under the poster.
@@ -499,8 +550,8 @@ fn resume_button(app: &App, what: &str, place: &str, resume: Option<Resume>) -> 
     tinted(view, fade(RAISED, 0.), fade(RAISED, 0.4))
 }
 
-fn season_name(season: &Season) -> String {
-    if season.number == 0 { "Specials".into() } else { format!("Season {}", season.number) }
+fn season_name(number: i64) -> String {
+    if number == 0 { "Specials".into() } else { format!("Season {number}") }
 }
 
 /// A season: its title, then its episodes on two columns, only those in sight
@@ -508,71 +559,84 @@ fn season_name(season: &Season) -> String {
 fn season_part(
     app: &App,
     item: &Rc<Item>,
-    show: &Rc<Show>,
-    season: &Season,
+    show: impl Fn() -> Rc<Show> + Clone + 'static,
+    number: i64,
     name: &Rc<str>,
     offset: &Signal<f32>,
 ) -> View {
-    let number = season.number;
-    let seen = |episode: &Episode| show.progress.get(&episode.id).is_some_and(|resume| resume.completed);
-    let all = !season.episodes.is_empty() && season.episodes.iter().all(seen);
-    let ids = season.episodes.iter().map(|episode| episode.id.clone()).collect();
-    let label = if all { "Mark as unwatched" } else { "Mark as watched" };
-    let title = row()
-        .w_full()
-        .pb(12.)
-        .items_center()
-        .justify_between()
-        .border_edges(Insets { bottom: 1., ..Default::default() })
-        .border_color(fade(BORDER, 0.5))
-        .child(section_title(&season_name(season)))
-        .child(
-            row()
-                .gap(12.)
-                .items_center()
-                .child(muted(counted(season.episodes.len() as u64, "episode", "episodes"), 12.).font_weight(500))
-                .when(!season.episodes.is_empty(), |view| {
-                    view.child(ghost(label).h(24.).px(8.).on_click(mark(
-                        app,
-                        item,
-                        ids,
-                        !all,
-                        Some(season_name(season)),
-                    )))
-                }),
-        );
-    if season.episodes.is_empty() {
-        return column()
-            .items_stretch()
-            .child(title)
-            .child(muted("No episodes available for this season.", 14.).py(24.));
-    }
-    // Every line of a season is as tall as its fullest.
-    let any = |test: &dyn Fn(&Episode) -> bool| season.episodes.iter().any(test);
-    let plot = any(&|episode| !episode.plot.trim().is_empty());
-    let started = |episode: &Episode| show.progress.get(&episode.id).is_some_and(|r| !r.completed && r.position > 0);
-    let time = any(&|episode| episode.duration > 0 || started(episode));
-    let height = 52. + if plot { 43. } else { 0. } + if time { 22. } else { 0. };
-    let rows = season.episodes.len().div_ceil(2);
-    let build = with!([app, item, show, name] move |_: Signal<usize>, at: usize, _: &mut Context| {
-        let Some(season) = show.series.seasons.iter().find(|season| season.number == number) else { return row() };
-        let cell = |at: usize| match season.episodes.get(at) {
-            Some(episode) => episode_cell(&app, &item, &show, season, episode, &name),
-            None => div(),
-        };
-        let line = || Insets { bottom: 1., ..Default::default() };
-        let half = |view: View| view.flex_grow(1.).flex_basis(0.).min_w(0.).h_full();
-        row()
-            .w_full()
-            .h(height)
-            .items_stretch()
-            .border_edges(line())
-            .border_color(fade(BORDER, 0.4))
-            .child(half(cell(at * 2)))
-            .child(div().w(1.).h_full().bg(fade(BORDER, 0.4)))
-            .child(half(cell(at * 2 + 1)))
+    let ids = with!([show] move || {
+        let show = show();
+        let episodes = show.episodes(number);
+        let seen = |episode: &Episode| show.resume(episode).is_some_and(|resume| resume.completed);
+        let all = !episodes.is_empty() && episodes.iter().all(seen);
+        (episodes.iter().map(|episode| episode.id.clone()).collect::<Vec<_>>(), all)
     });
-    let list = virtual_list(offset.clone(), height, 4, move || rows, |at| at, build).virtualize_in_ancestor().w_full();
+    let title = switch_keeping_focus(
+        ids,
+        with!([app, item] move |(ids, all), _| {
+            let count = ids.len();
+            let label = if all { "Mark as unwatched" } else { "Mark as watched" };
+            row()
+                .w_full()
+                .pb(12.)
+                .items_center()
+                .justify_between()
+                .border_edges(Insets { bottom: 1., ..Default::default() })
+                .border_color(fade(BORDER, 0.5))
+                .child(section_title(&season_name(number)))
+                .child(
+                    row()
+                        .gap(12.)
+                        .items_center()
+                        .child(muted(counted(count as u64, "episode", "episodes"), 12.).font_weight(500))
+                        .when(count > 0, |view| {
+                            let mark = mark(&app, &item, ids, !all, Some(season_name(number)));
+                            view.child(ghost(label).h(24.).px(8.).on_click(mark))
+                        }),
+                )
+        }),
+    );
+    // Every line of a season is as tall as its fullest.
+    let height = with!([show] move || {
+        let show = show();
+        let episodes = show.episodes(number);
+        let plot = episodes.iter().any(|episode| !episode.plot.trim().is_empty());
+        let time = episodes.iter().any(|episode| episode.duration > 0 || started(show.resume(episode)).is_some());
+        (!episodes.is_empty()).then_some(52. + if plot { 43. } else { 0. } + if time { 22. } else { 0. })
+    });
+    let list = switch(
+        height,
+        with!([app, item, name, offset] move |height, _| {
+            let Some(height) = height else {
+                return muted("No episodes available for this season.", 14.).py(24.);
+            };
+            let rows = with!([show] move || show().episodes(number).len().div_ceil(2));
+            let build = with!([app, item, name, show] move |_: Signal<usize>, at: usize, _: &mut Context| {
+                // Each on its own, for the focus to stay on the episode marked.
+                let half = |at: usize| {
+                    let watched = with!([show] move || {
+                        let show = show();
+                        show.episodes(number).get(at).map(|episode| (episode.clone(), show.resume(episode)))
+                    });
+                    let cell = with!([app, item, name] move |watched: Option<Watched>, _: &mut Context| {
+                        let cell = watched.map_or_else(div, |watched| episode_cell(&app, &item, number, watched, &name));
+                        cell.w_full().h_full()
+                    });
+                    switch_keeping_focus(watched, cell).flex_grow(1.).flex_basis(0.).min_w(0.).h_full()
+                };
+                row()
+                    .w_full()
+                    .h(height)
+                    .items_stretch()
+                    .border_edges(Insets { bottom: 1., ..Default::default() })
+                    .border_color(fade(BORDER, 0.4))
+                    .child(half(at * 2))
+                    .child(div().w(1.).h_full().bg(fade(BORDER, 0.4)))
+                    .child(half(at * 2 + 1))
+            });
+            virtual_list(offset.clone(), height, 4, rows, |at| at, build).virtualize_in_ancestor().w_full()
+        }),
+    );
     column().items_stretch().child(title).child(list)
 }
 
@@ -595,11 +659,10 @@ fn mark(app: &App, item: &Rc<Item>, ids: Vec<String>, watched: bool, season: Opt
     })
 }
 
-fn episode_cell(app: &App, item: &Rc<Item>, show: &Show, season: &Season, episode: &Episode, name: &str) -> View {
-    let resume = show.progress.get(&episode.id).copied();
+fn episode_cell(app: &App, item: &Rc<Item>, season: i64, (episode, resume): Watched, name: &str) -> View {
     let watched = resume.is_some_and(|resume| resume.completed);
     let started = started(resume);
-    let title = format!("{name} {}", episode_label(season.number, episode.number));
+    let title = format!("{name} {}", episode_label(season, episode.number));
     let target = Target::Episode { series_id: item.id.clone(), id: episode.id.clone() };
     let copy = copy_link(app, item.source_id, target.clone(), fade(MUTED, 0.4));
     let play = with!([app, item] move || app.play_title(&item, &title, target.clone()));

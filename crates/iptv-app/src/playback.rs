@@ -1,7 +1,7 @@
 //! What plays in the window: the thread that runs it, and its state for the
 //! player to show.
 use crate::{
-    app::{App, Peek, Route},
+    app::{App, Key, Peek, Route},
     bridge::{self, Receiver},
     native::Place,
     with,
@@ -353,7 +353,7 @@ impl App {
         let page = (source_id, Kind::Series, series_id.clone());
         self.when(
             self.read_page(page, move |engine| {
-                let series = engine.series(source_id, &series_id)?;
+                let series = engine.series_kept(source_id, &series_id)?;
                 let (previous, next) = iptv_player::neighbors(&series, &name, &target);
                 Ok(Around { previous, next })
             }),
@@ -365,6 +365,15 @@ impl App {
                 }
             },
         );
+    }
+
+    /// The same once the page of a series changed, if it is the one that plays.
+    pub fn look_around_again(&self, (source, kind, id): &Key) {
+        let Some(Playing { source_id, name, target }) = self.playback.playing.get_untracked() else { return };
+        let same = matches!(&target, Target::Episode { series_id, .. } if series_id == id);
+        if same && (source_id, Kind::Series) == (*source, *kind) {
+            self.look_around(source_id, name, target);
+        }
     }
 
     /// Pauses or goes on; starts over once the end was reached.
