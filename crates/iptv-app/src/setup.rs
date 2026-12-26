@@ -229,7 +229,7 @@ impl App {
         setup.progress.set(Progress::default());
         setup.stage.set(stage);
         let (news, receiver) = bridge::channel();
-        let job = self.run(with!([stop] move |engine| work(engine, &news, &stop)));
+        let job = self.ask(with!([stop] move |engine| work(engine, &news, &stop)));
         let app = self.clone();
         self.tasks.spawn(async move {
             let setup = &app.setup;
