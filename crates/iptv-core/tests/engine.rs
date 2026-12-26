@@ -9,7 +9,8 @@ use iptv_core::{
 use serde_json::{Value, json};
 use std::{
     ops::ControlFlow::{Break, Continue},
-    sync::Arc,
+    sync::{Arc, mpsc::channel},
+    time::Duration,
 };
 use support::*;
 
@@ -824,6 +825,63 @@ fn the_catalogue_stays_readable_during_a_synchronisation() {
         }
         assert_eq!(sync.join().unwrap().unwrap().movies, 30_000);
     });
+}
+
+#[test]
+fn reads_answer_while_a_write_waits_for_the_database() {
+    let bench = bench();
+    let id = bench.source();
+    bench.engine.set_favorite(id, Kind::Movie, "201", true).unwrap();
+    // As a catalogue being saved, for as long as the test wants.
+    let saving = rusqlite::Connection::open(bench.folder.path().join("iptv.db")).unwrap();
+    saving.execute_batch("BEGIN IMMEDIATE; DELETE FROM items").unwrap();
+    std::thread::scope(|scope| {
+        let (engine, (waits, waiting), (answer, answered)) = (&bench.engine, channel(), channel());
+        let write = scope.spawn(move || {
+            engine.update_settings(|settings| {
+                waits.send(()).unwrap();
+                settings.volume = 40.;
+            })
+        });
+        waiting.recv().unwrap();
+        scope.spawn(move || {
+            assert_eq!(engine.sources().unwrap().len(), 1);
+            assert!(!engine.needs_sync(id).unwrap());
+            assert!(engine.has_catalog(id).unwrap());
+            assert_eq!(engine.categories(id, Kind::Live).unwrap().len(), 2);
+            assert_eq!(engine.items(&all(id, Kind::Movie)).unwrap().len(), 4);
+            assert_eq!(engine.search(id, "film", &Kind::ALL, 10).unwrap().len(), 0);
+            assert_eq!(engine.favorites().unwrap().len(), 1);
+            assert!(engine.continue_watching_kept(10).unwrap().is_empty());
+            assert!(engine.recent_channels(10).unwrap().is_empty());
+            assert_eq!(engine.settings().unwrap().volume, 100.);
+            answer.send(()).unwrap();
+        });
+        // Less than a write waits before it gives up.
+        let answered = answered.recv_timeout(Duration::from_secs(5));
+        let waited = !write.is_finished();
+        saving.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(write.join().unwrap().unwrap().volume, 40.);
+        assert!(answered.is_ok(), "a read waited for the write");
+        assert!(waited, "the write had nothing to wait for");
+    });
+    assert_eq!(bench.engine.settings().unwrap().volume, 40.);
+}
+
+#[test]
+fn a_read_sees_the_write_just_made() {
+    let bench = bench();
+    let id = bench.source();
+    let engine = &bench.engine;
+    let film = Target::Movie { id: "201".into() };
+    for turn in 1..=50 {
+        engine.update_settings(|settings| settings.volume = turn as f64).unwrap();
+        assert_eq!(engine.settings().unwrap().volume, turn as f64);
+        engine.set_favorite(id, Kind::Movie, "201", turn % 2 == 1).unwrap();
+        assert_eq!(engine.favorites().unwrap().len(), turn % 2);
+        engine.save_progress(id, &film, turn as f64, 1000.).unwrap();
+        assert_eq!(engine.resume(id, &film).unwrap().unwrap().position, turn as i64);
+    }
 }
 
 #[test]
