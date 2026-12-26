@@ -951,3 +951,38 @@ fn the_home_page_leaves_out_the_same_as_the_rest() {
     hide(false);
     check(&[6, 0, 8, 1], &[6, 0, 8, 1], &[0, 1, 3, 8], &[102, 101]);
 }
+
+#[test]
+fn search_finds_what_is_shown_behind_many_matches_left_out() {
+    let bench = bench();
+    // The best 40 matches are for adults, the next 40 have a hidden category.
+    let films: Vec<_> = (1..=100)
+        .map(|id| {
+            let category = if id <= 40 {
+                "11"
+            } else if id <= 80 {
+                "12"
+            } else {
+                "10"
+            };
+            json!({"stream_id": id, "name": format!("Spider {}", "a".repeat(id)), "category_id": category})
+        })
+        .collect();
+    bench.provider.json("get_vod_streams", json!(films));
+    let (id, engine) = (bench.source(), &bench.engine);
+    let check = |shown: std::ops::RangeInclusive<usize>| {
+        let shown: Vec<String> = shown.map(|id| id.to_string()).collect();
+        for limit in [0, 1, 3, 15, 90, 200, u64::MAX] {
+            let found = engine.search(id, "spider", &[Kind::Movie], limit).unwrap();
+            assert_eq!(ids(&found), shown[..shown.len().min(limit as usize)], "{limit}");
+        }
+    };
+    check(1..=100);
+    engine.hide_category(id, Kind::Movie, "11", true).unwrap();
+    check(41..=100);
+    engine.hide_category(id, Kind::Movie, "12", true).unwrap();
+    check(81..=100);
+    engine.hide_category(id, Kind::Movie, "11", false).unwrap();
+    engine.lock_adult("2580").unwrap();
+    check(81..=100);
+}

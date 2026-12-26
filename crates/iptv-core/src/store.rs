@@ -487,6 +487,26 @@ impl Store {
         limit: u64,
         veil: &Veil,
     ) -> Result<Vec<Item>> {
+        // Without a real limit every match has to be checked anyway.
+        if veil.restricts() && category.is_none() && limit <= 1000 {
+            // Checking every match takes most of the time: rank them first, then
+            // check from the best. When these are not enough, start over below.
+            let asked = limit.saturating_mul(8);
+            let ranked = self.search(source_id, kind, None, tokens, asked, &Veil::default())?;
+            let all = (ranked.len() as u64) < asked;
+            let mut found = Vec::new();
+            for item in ranked {
+                if found.len() as u64 == limit {
+                    break;
+                }
+                if self.passes(source_id, kind, &item.id, veil)? {
+                    found.push(item);
+                }
+            }
+            if all || found.len() as u64 == limit {
+                return Ok(found);
+            }
+        }
         let words: String = (0..tokens.len()).map(|at| format!(" AND instr(i.search, :word{at}) > 0")).collect();
         let visible = veil.visible();
         let sql = format!(
