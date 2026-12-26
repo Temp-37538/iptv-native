@@ -22,6 +22,9 @@ pub struct Picture {
 struct Screen {
     /// The box's size in device pixels, set by the window.
     wanted: Mutex<(u32, u32)>,
+    /// `wanted` changed, even if it has since come back to what it was: the
+    /// picture drawn at that size may have gone to another box.
+    resized: AtomicBool,
     latest: Mutex<Option<Picture>>,
     /// A used buffer, to be filled again.
     spare: Mutex<Vec<u8>>,
@@ -41,44 +44,55 @@ impl Screen {
         self.wake.notify_one();
     }
 
-    fn draw(&self, mut renderer: SoftwareRenderer) {
-        let mut last_size = (0, 0);
+    fn draw(&self, mut renderer: SoftwareRenderer, came: &dyn Fn()) {
         while !self.stop.load(Relaxed) {
             {
                 let waiting = self.wake.wait_timeout_while(lock(&self.dirty), Duration::from_millis(200), |d| !*d);
                 *waiting.unwrap_or_else(PoisonError::into_inner).0 = false;
             }
+            let resized = self.resized.swap(false, Relaxed);
             let size = *lock(&self.wanted);
             let fresh = renderer.needs_frame();
-            if size.0 == 0 || size.1 == 0 || (!fresh && size == last_size) {
+            if size.0 == 0 || size.1 == 0 || !(fresh || resized) {
                 continue;
             }
-            last_size = size;
             let mut pixels = std::mem::take(&mut *lock(&self.spare));
             if renderer.render(size.0, size.1, &mut pixels).is_err() {
                 continue;
             }
-            let unseen = lock(&self.latest).replace(Picture { size, pixels });
-            if let Some(unseen) = unseen {
-                *lock(&self.spare) = unseen.pixels;
-            }
+            self.show(Picture { size, pixels });
+            came();
+        }
+    }
+
+    fn show(&self, picture: Picture) {
+        let unseen = lock(&self.latest).replace(picture);
+        if let Some(unseen) = unseen {
+            *lock(&self.spare) = unseen.pixels;
         }
     }
 }
 
 /// What the application holds of a playback shown in its window. Does nothing
 /// while no player is open.
-#[derive(Default)]
 pub struct Remote {
     screen: Arc<Screen>,
+    came: Arc<dyn Fn() + Send + Sync>,
     player: Mutex<Weak<Player>>,
 }
 
 impl Remote {
+    /// `came` is called from another thread, once each new picture is there to
+    /// take.
+    pub fn new(came: impl Fn() + Send + Sync + 'static) -> Self {
+        Self { screen: Arc::default(), came: Arc::new(came), player: Mutex::default() }
+    }
+
     /// The size mpv must draw at, in device pixels.
     pub fn resize(&self, size: (u32, u32)) {
         let changed = std::mem::replace(&mut *lock(&self.screen.wanted), size) != size;
         if changed {
+            self.screen.resized.store(true, Relaxed);
             self.screen.wake();
         }
     }
@@ -137,8 +151,8 @@ impl Remote {
         })
         .map_err(|error| error.to_string())?;
         let thread = std::thread::Builder::new().name("image".into()).spawn({
-            let screen = screen.clone();
-            move || screen.draw(renderer)
+            let (screen, came) = (screen.clone(), self.came.clone());
+            move || screen.draw(renderer, &*came)
         });
         let thread = Some(thread.map_err(|error| error.to_string())?);
         *lock(&self.player) = Arc::downgrade(player);
@@ -159,5 +173,57 @@ impl Drop for Drawing {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mpv_engine::{Library, PlayerOptions};
+    use std::sync::mpsc::{Receiver, channel};
+
+    #[test]
+    fn the_latest_picture_replaces_one_nobody_took() {
+        let screen = Screen::default();
+        let picture = |shade| Picture { size: (1, 1), pixels: vec![shade; 4] };
+        screen.show(picture(1));
+        screen.show(picture(2));
+        assert_eq!(lock(&screen.latest).take().unwrap().pixels, [2; 4]);
+        assert_eq!(*lock(&screen.spare), [1; 4]);
+    }
+
+    /// As when paused: mpv has nothing new, only the box changes.
+    #[test]
+    fn a_still_picture_comes_again_only_for_a_new_size() {
+        // Not every machine that runs the tests has it.
+        let Ok(library) = Library::open_default() else { return };
+        let extra = [("vo", "libmpv"), ("ao", "null")].map(|(key, value)| (key.to_owned(), value.to_owned()));
+        let options = PlayerOptions { extra: extra.into(), ..Default::default() };
+        let player = Arc::new(Player::new(library, &options).unwrap());
+        let (sender, came) = channel();
+        let remote = Remote::new(move || sender.send(()).unwrap());
+        let _drawing = remote.attach(&player).unwrap();
+        let settled = |came: &Receiver<()>| {
+            let mut count = 0;
+            while came.recv_timeout(Duration::from_millis(500)).is_ok() {
+                count += 1;
+            }
+            count
+        };
+        assert_eq!(settled(&came), 0, "no size yet");
+
+        for size in [(320, 180), (640, 360)] {
+            remote.resize(size);
+            assert!(settled(&came) > 0);
+            assert_eq!(remote.take_picture().unwrap().size, size);
+        }
+        remote.resize((640, 360));
+        assert_eq!(settled(&came), 0, "the same size");
+
+        // Two boxes at once, as between a page and picture in picture.
+        remote.resize((320, 180));
+        remote.resize((640, 360));
+        assert!(settled(&came) > 0);
+        assert_eq!(remote.take_picture().unwrap().size, (640, 360));
     }
 }
