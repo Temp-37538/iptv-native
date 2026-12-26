@@ -872,3 +872,18 @@ fn the_adult_lock_leaves_out_what_the_provider_does_not_name() {
     assert!(engine.favorites().unwrap().is_empty());
     assert!(matches!(engine.movie(id, "2"), Err(Error::Blocked)));
 }
+
+#[test]
+fn an_image_tells_as_soon_as_its_host_answers() {
+    let bench = bench();
+    bench.provider.set("/poster.png", Reply::Raw(200, "pixels".into()));
+    for (path, expected) in [("poster.png", Some(b"pixels".to_vec())), ("nothing.png", None)] {
+        let mut answered = false;
+        let image = bench.engine.image(&format!("{}/{path}", bench.provider.address), || answered = true);
+        assert_eq!(image.ok(), expected);
+        assert!(answered, "{path}");
+    }
+    let mut answered = false;
+    assert!(bench.engine.image("http://127.0.0.1:1/poster.png", || answered = true).is_err());
+    assert!(!answered);
+}

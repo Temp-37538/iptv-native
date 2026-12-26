@@ -86,6 +86,13 @@ impl Body {
         }
     }
 
+    fn ok(self) -> Result<Self> {
+        match self.status {
+            200..=299 => Ok(self),
+            status => Err(refused(status)),
+        }
+    }
+
     pub fn bytes(mut self) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
         match self.reader.read_to_end(&mut bytes) {
@@ -166,15 +173,13 @@ impl Http {
     }
 
     pub(crate) fn get_ok(&self, url: &Url, listing: bool) -> Result<Body> {
-        let body = self.get(url, listing)?;
-        match body.status {
-            200..=299 => Ok(body),
-            status => Err(refused(status)),
-        }
+        self.get(url, listing)?.ok()
     }
 
-    pub(crate) fn image(&self, address: &str) -> Result<Vec<u8>> {
-        let bytes = self.get_ok(&web_address(address)?, false)?.bytes()?;
+    pub(crate) fn image(&self, address: &str, answered: impl FnOnce()) -> Result<Vec<u8>> {
+        let body = self.get(&web_address(address)?, false)?;
+        answered();
+        let bytes = body.ok()?.bytes()?;
         if bytes.len() > MAX_IMAGE_BYTES { Err(Error::TooLarge) } else { Ok(bytes) }
     }
 
