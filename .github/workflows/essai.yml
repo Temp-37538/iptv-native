@@ -1,0 +1,49 @@
+name: Essai
+on:
+  push:
+    branches: ["temp/project-thread-cjopnj-essai"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  ouvrir:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [51898340142, 51737827929]
+        machine: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: gh run download ${{ matrix.run }} -R ${{ github.repository }} -p 'IPTV-*' -D exe && find exe -type f
+      - shell: pwsh
+        run: |
+          $exe = (Get-ChildItem exe -Recurse -Filter *.exe)[0].FullName
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          foreach ($turn in 1..8) {
+            Remove-Item "$env:LOCALAPPDATA/iptv-native" -Recurse -Force -ErrorAction SilentlyContinue
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            $app = Start-Process $exe -PassThru
+            do { Start-Sleep -Milliseconds 100; $app.Refresh() } while (-not $app.MainWindowTitle -and $clock.Elapsed.TotalSeconds -lt 45 -and -not $app.HasExited)
+            $shown = [int]$clock.ElapsedMilliseconds
+            $title = $app.MainWindowTitle
+            $state = "processeur $([int]$app.TotalProcessorTime.TotalMilliseconds) ms, fils $($app.Threads.Count), memoire $([int]($app.WorkingSet64 / 1MB)) Mo, modules $($app.Modules.Count)"
+            if (-not $title) {
+              $app.Threads | Group-Object { "$($_.ThreadState) $($_.WaitReason)" } | ForEach-Object { "  $($_.Count) $($_.Name)" }
+              $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+              [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+              $small = New-Object System.Drawing.Bitmap $picture, 800, 600
+              $bytes = New-Object IO.MemoryStream
+              $small.Save($bytes, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+              "IMAGE $([Convert]::ToBase64String($bytes.ToArray()))"
+            }
+            Start-Sleep -Seconds 2
+            $app.CloseMainWindow() | Out-Null
+            $closed = $app.WaitForExit(5000)
+            "MESURE essai $turn, titre '$title' en $shown ms, ferme $closed, $state"
+            if (-not $closed) { Stop-Process $app -Force; Start-Sleep 1 }
+          }
