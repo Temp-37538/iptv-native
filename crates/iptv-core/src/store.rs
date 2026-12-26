@@ -2,12 +2,16 @@
 //! often contain some, are stored encrypted (see `engine`).
 use crate::{
     Error, Result,
-    catalog::{Catalog, Listing},
+    catalog::{Catalog, Listing, Row as CatalogRow},
     model::{Category, Item, Kind, Source, SourceType},
     progress::Resume,
 };
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, named_params, params};
-use std::{collections::HashMap, path::Path, time::Duration};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, Transaction, TransactionBehavior, named_params, params};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+    time::Duration,
+};
 
 /// One entry a version. A released entry never changes: add another.
 const MIGRATIONS: [&str; 2] = [
@@ -136,6 +140,10 @@ CREATE TABLE watched_channels (
 CREATE INDEX items_added ON items (source_id, kind, added);
 ",
 ];
+
+/// Memory SQLite may take while a catalogue is saved. With its own 2 MB, a page
+/// is written many times over.
+const CACHE_KB: i64 = 8 * 1024;
 
 pub struct Store {
     pub db: Connection,
@@ -339,7 +347,10 @@ impl Store {
     // ----------------------------------------------------------- catalogue --
 
     /// Puts `catalog` in place of the current one, all or nothing. `seal`
-    /// encrypts an address for the item it belongs to.
+    /// encrypts an address for the item it belongs to, `unseal` reads it back.
+    ///
+    /// Most of a catalogue is the same from one time to the next: only what
+    /// differs is written, and it is looked for while others can still write.
     pub fn replace_catalog(
         &mut self,
         source_id: i64,
@@ -347,37 +358,31 @@ impl Store {
         now: i64,
         catalog: &Catalog,
         seal: impl Fn(&str, &str) -> Result<Vec<u8>>,
+        unseal: impl Fn(&str, Vec<u8>) -> Result<String>,
     ) -> Result<()> {
-        let write = self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let current = "SELECT 1 FROM sources WHERE id = ?1 AND revision = ?2";
-        if !write.prepare(current)?.exists([source_id, revision])? {
-            return Err(Error::SourceChanged);
+        self.db.pragma_update(None, "cache_size", -CACHE_KB)?;
+        let mut behavior = TransactionBehavior::Deferred;
+        loop {
+            let write = self.db.transaction_with_behavior(behavior)?;
+            let changes = Changes::find(&write, source_id, catalog, &unseal)?;
+            // The first write. SQLite refuses it when anything was written since
+            // the comparison began: the next one is made with the others waiting.
+            let current = "UPDATE sources SET synced_at = ?3 WHERE id = ?1 AND revision = ?2";
+            match write.execute(current, [source_id, revision, now]) {
+                Err(error)
+                    if matches!(behavior, TransactionBehavior::Deferred)
+                        && error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) =>
+                {
+                    behavior = TransactionBehavior::Immediate;
+                    continue;
+                }
+                Ok(0) => return Err(Error::SourceChanged),
+                updated => updated?,
+            };
+            changes.write(&write, source_id, now, &seal)?;
+            write.commit()?;
+            return Ok(());
         }
-        for table in ["categories", "items", "item_categories", "addresses"] {
-            write.execute(&format!("DELETE FROM {table} WHERE source_id = ?1"), [source_id])?;
-        }
-        for kind in Kind::ALL {
-            write_listing(&write, source_id, kind, catalog.listing(kind), &seal)?;
-        }
-        {
-            let mut address = write.prepare("INSERT OR REPLACE INTO addresses VALUES (?1, ?2, ?3)")?;
-            for (id, value) in &catalog.episode_addresses {
-                address.execute(params![source_id, id, seal(id, value)?])?;
-            }
-            let mut details = write.prepare("INSERT OR REPLACE INTO details VALUES (?1, ?2, ?3, ?4, ?5)")?;
-            for show in &catalog.shows {
-                let json = serde_json::to_string(show).map_err(|_| Error::InvalidResponse)?;
-                details.execute(params![source_id, Kind::Series.code(), show.id, json, now])?;
-            }
-        }
-        write.execute(
-            "DELETE FROM details WHERE source_id = ?1 AND NOT EXISTS (SELECT 1 FROM items i
-                WHERE i.source_id = details.source_id AND i.kind = details.kind AND i.id = details.item_id)",
-            [source_id],
-        )?;
-        write.execute("UPDATE sources SET synced_at = ?2 WHERE id = ?1", [source_id, now])?;
-        write.commit()?;
-        Ok(())
     }
 
     pub fn has_items(&self, source_id: i64) -> Result<bool> {
@@ -770,45 +775,264 @@ fn migrate(db: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-fn write_listing(
-    write: &Transaction,
-    source_id: i64,
+/// What differs between a new catalogue and the database.
+struct Changes<'a> {
+    listings: Vec<ListingChanges<'a>>,
+    addresses_gone: Vec<String>,
+    addresses: BTreeMap<&'a str, &'a str>,
+    /// Id and JSON.
+    shows: Vec<(&'a str, String)>,
+}
+
+struct ListingChanges<'a> {
     kind: Kind,
-    listing: &Listing,
-    seal: impl Fn(&str, &str) -> Result<Vec<u8>>,
-) -> Result<()> {
-    let code = kind.code();
-    let mut category = write.prepare_cached("INSERT INTO categories VALUES (?1, ?2, ?3, ?4, ?5)")?;
-    for (position, (id, name)) in listing.categories.iter().enumerate() {
-        category.execute(params![source_id, code, id, position as i64, name])?;
-    }
-    let mut item =
-        write.prepare_cached("INSERT INTO items VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)")?;
-    let mut link = write.prepare_cached("INSERT OR IGNORE INTO item_categories VALUES (?1, ?2, ?3, ?4)")?;
-    let mut address = write.prepare_cached("INSERT OR REPLACE INTO addresses VALUES (?1, ?2, ?3)")?;
-    for (position, row) in listing.rows.iter().enumerate() {
-        item.execute(params![
-            source_id,
-            code,
-            row.id,
-            position as i64,
-            row.name,
-            row.search,
-            row.image,
-            row.number,
-            row.added,
-            row.rating,
-            row.archive_days,
-            row.extension
-        ])?;
-        for id in &row.categories {
-            link.execute(params![source_id, code, id, row.id])?;
+    /// All of them, when one differs: they are few.
+    categories: Option<&'a [(String, String)]>,
+    gone: Vec<String>,
+    /// With its position, and whether an index has to follow.
+    titles: Vec<(&'a CatalogRow, i64, bool)>,
+    /// Category and title, as `links`.
+    unlinked: Vec<(String, String)>,
+    links: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> Changes<'a> {
+    fn find(
+        db: &Connection,
+        source_id: i64,
+        catalog: &'a Catalog,
+        unseal: impl Fn(&str, Vec<u8>) -> Result<String>,
+    ) -> Result<Self> {
+        let listings = Kind::ALL
+            .into_iter()
+            .map(|kind| ListingChanges::find(db, source_id, kind, catalog.listing(kind)))
+            .collect::<Result<_>>()?;
+
+        let mut addresses: BTreeMap<&str, &str> = Kind::ALL
+            .into_iter()
+            .flat_map(|kind| &catalog.listing(kind).rows)
+            .filter_map(|row| Some((row.id.as_str(), row.address.as_deref()?)))
+            .chain(catalog.episode_addresses.iter().map(|(id, address)| (id.as_str(), address.as_str())))
+            .collect();
+        let mut addresses_gone = Vec::new();
+        let mut query = db.prepare("SELECT item_id, address FROM addresses WHERE source_id = ?1")?;
+        let mut rows = query.query([source_id])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            match addresses.get(id.as_str()) {
+                None => addresses_gone.push(id),
+                Some(new) => {
+                    // One that cannot be read any more is written again.
+                    if unseal(&id, row.get(1)?).is_ok_and(|old| old == *new) {
+                        addresses.remove(id.as_str());
+                    }
+                }
+            }
         }
-        if let Some(value) = &row.address {
-            address.execute(params![source_id, row.id, seal(&row.id, value)?])?;
+
+        let mut shows = Vec::new();
+        let mut same =
+            db.prepare("SELECT 1 FROM details WHERE source_id = ?1 AND kind = ?2 AND item_id = ?3 AND json = ?4")?;
+        for show in &catalog.shows {
+            let json = serde_json::to_string(show).map_err(|_| Error::InvalidResponse)?;
+            if !same.exists(params![source_id, Kind::Series.code(), show.id, json])? {
+                shows.push((show.id.as_str(), json));
+            }
         }
+        Ok(Self { listings, addresses_gone, addresses, shows })
     }
-    Ok(())
+
+    fn write(
+        &self,
+        write: &Transaction,
+        source_id: i64,
+        now: i64,
+        seal: impl Fn(&str, &str) -> Result<Vec<u8>>,
+    ) -> Result<()> {
+        for listing in &self.listings {
+            listing.write(write, source_id)?;
+        }
+        let mut remove = write.prepare("DELETE FROM addresses WHERE source_id = ?1 AND item_id = ?2")?;
+        for id in &self.addresses_gone {
+            remove.execute(params![source_id, id])?;
+        }
+        let mut address = write.prepare("INSERT OR REPLACE INTO addresses VALUES (?1, ?2, ?3)")?;
+        for (id, value) in &self.addresses {
+            address.execute(params![source_id, id, seal(id, value)?])?;
+        }
+        let mut details = write.prepare("INSERT OR REPLACE INTO details VALUES (?1, ?2, ?3, ?4, ?5)")?;
+        for (id, json) in &self.shows {
+            details.execute(params![source_id, Kind::Series.code(), id, json, now])?;
+        }
+        write.execute(
+            "DELETE FROM details WHERE source_id = ?1 AND NOT EXISTS (SELECT 1 FROM items i
+                WHERE i.source_id = details.source_id AND i.kind = details.kind AND i.id = details.item_id)",
+            [source_id],
+        )?;
+        Ok(())
+    }
+}
+
+impl<'a> ListingChanges<'a> {
+    /// The database and the new listing are gone through side by side, both in
+    /// the order of their keys.
+    fn find(db: &Connection, source_id: i64, kind: Kind, listing: &'a Listing) -> Result<Self> {
+        let of_kind = [source_id, kind.code()];
+        let categories: Vec<(String, String)> = db
+            .prepare("SELECT id, name FROM categories WHERE source_id = ?1 AND kind = ?2 ORDER BY position")?
+            .query_map(of_kind, |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let categories = (categories != listing.categories).then_some(&listing.categories[..]);
+
+        let mut by_id: Vec<usize> = (0..listing.rows.len()).collect();
+        by_id.sort_unstable_by_key(|at| &listing.rows[*at].id);
+        let id_of = |at: &usize| listing.rows[*at].id.as_str();
+        let mut gone = Vec::new();
+        let mut places = vec![None; listing.rows.len()];
+        // Whether the title is the same, and what the indexes hold of it.
+        let mut same = vec![(false, false); listing.rows.len()];
+        let mut query = db.prepare(
+            "SELECT id, position, name, search, image, number, added, rating, archive_days, extension
+             FROM items WHERE source_id = ?1 AND kind = ?2 ORDER BY id",
+        )?;
+        let mut rows = query.query(of_kind)?;
+        let mut new = by_id.iter().copied().peekable();
+        while let Some(old) = rows.next()? {
+            let text = |column| old.get_ref(column)?.as_str_or_null().map_err(rusqlite::Error::from);
+            let id = text(0)?.unwrap_or_default();
+            while new.next_if(|at| id_of(at) < id).is_some() {}
+            let Some(at) = new.next_if(|at| id_of(at) == id) else {
+                gone.push(id.to_owned());
+                continue;
+            };
+            let row = &listing.rows[at];
+            places[at] = Some(old.get(1)?);
+            let indexed = text(3)? == Some(&row.search) && old.get::<_, Option<i64>>(6)? == row.added;
+            let whole = indexed
+                && text(2)? == Some(&row.name)
+                && text(4)? == row.image.as_deref()
+                && old.get::<_, Option<i64>>(5)? == row.number
+                && old.get::<_, Option<f64>>(7)? == row.rating
+                && old.get::<_, i64>(8)? == row.archive_days
+                && text(9)? == row.extension.as_deref();
+            same[at] = (whole, indexed);
+        }
+        let positions = positions(&places);
+        let titles = by_id
+            .iter()
+            .filter(|at| !same[**at].0 || places[**at] != Some(positions[**at]))
+            .map(|at| (&listing.rows[*at], positions[*at], !same[*at].1))
+            .collect();
+
+        let mut new: Vec<(&str, &str)> = listing
+            .rows
+            .iter()
+            .flat_map(|row| row.categories.iter().map(|category| (category.as_str(), row.id.as_str())))
+            .collect();
+        new.sort_unstable();
+        new.dedup();
+        let mut new = new.into_iter().peekable();
+        let (mut unlinked, mut links) = (Vec::new(), Vec::new());
+        let mut query = db.prepare(
+            "SELECT category_id, item_id FROM item_categories
+             WHERE source_id = ?1 AND kind = ?2 ORDER BY category_id, item_id",
+        )?;
+        let mut rows = query.query(of_kind)?;
+        while let Some(row) = rows.next()? {
+            let text = |column| row.get_ref(column)?.as_str().map_err(rusqlite::Error::from);
+            let old = (text(0)?, text(1)?);
+            links.extend(std::iter::from_fn(|| new.next_if(|link| *link < old)));
+            if new.next_if(|link| *link == old).is_none() {
+                unlinked.push((old.0.to_owned(), old.1.to_owned()));
+            }
+        }
+        links.extend(new);
+        Ok(Self { kind, categories, gone, titles, unlinked, links })
+    }
+
+    fn write(&self, write: &Transaction, source_id: i64) -> Result<()> {
+        let code = self.kind.code();
+        if let Some(categories) = self.categories {
+            write.execute("DELETE FROM categories WHERE source_id = ?1 AND kind = ?2", [source_id, code])?;
+            let mut category = write.prepare_cached("INSERT INTO categories VALUES (?1, ?2, ?3, ?4, ?5)")?;
+            for (position, (id, name)) in categories.iter().enumerate() {
+                category.execute(params![source_id, code, id, position as i64, name])?;
+            }
+        }
+        let mut remove = write.prepare_cached("DELETE FROM items WHERE source_id = ?1 AND kind = ?2 AND id = ?3")?;
+        for id in &self.gone {
+            remove.execute(params![source_id, code, id])?;
+        }
+        let mut put =
+            write.prepare_cached("INSERT INTO items VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)")?;
+        // Leaves the indexes alone.
+        let mut update = write.prepare_cached(
+            "UPDATE items SET position = ?4, name = ?5, image = ?6, number = ?7, rating = ?8, archive_days = ?9,
+                extension = ?10 WHERE source_id = ?1 AND kind = ?2 AND id = ?3",
+        )?;
+        for (row, position, indexed) in &self.titles {
+            let CatalogRow { id, name, search, image, number, added, rating, archive_days, extension, .. } = row;
+            if *indexed {
+                // Not OR REPLACE: it copies every page it touches to a journal first.
+                remove.execute(params![source_id, code, id])?;
+                put.execute(params![
+                    source_id,
+                    code,
+                    id,
+                    position,
+                    name,
+                    search,
+                    image,
+                    number,
+                    added,
+                    rating,
+                    archive_days,
+                    extension
+                ])?;
+            } else {
+                update.execute(params![
+                    source_id,
+                    code,
+                    id,
+                    position,
+                    name,
+                    image,
+                    number,
+                    rating,
+                    archive_days,
+                    extension
+                ])?;
+            }
+        }
+        let mut unlink = write.prepare_cached(
+            "DELETE FROM item_categories WHERE source_id = ?1 AND kind = ?2 AND category_id = ?3 AND item_id = ?4",
+        )?;
+        for (category, item) in &self.unlinked {
+            unlink.execute(params![source_id, code, category, item])?;
+        }
+        let mut link = write.prepare_cached("INSERT INTO item_categories VALUES (?1, ?2, ?3, ?4)")?;
+        for (category, item) in &self.links {
+            link.execute(params![source_id, code, category, item])?;
+        }
+        Ok(())
+    }
+}
+
+/// Where each title goes, given where it is: any numbers that go up. From the
+/// end, since most new titles come first: the others then stay where they are.
+fn positions(places: &[Option<i64>]) -> Vec<i64> {
+    let after = places.iter().flatten().max().map_or(0, |last| last + 1);
+    let mut next = after + places.len() as i64;
+    let mut positions: Vec<i64> = places
+        .iter()
+        .rev()
+        .map(|place| {
+            next = place.filter(|place| *place < next).unwrap_or(next - 1);
+            next
+        })
+        .collect();
+    positions.reverse();
+    positions
 }
 
 #[cfg(test)]
@@ -842,5 +1066,229 @@ mod tests {
         assert!(reader.set_settings("no").is_err());
         writer.set_settings("yes").unwrap();
         assert_eq!(reader.settings().unwrap().as_deref(), Some("yes"));
+    }
+
+    const KEY: &str = "key ";
+
+    fn seal(item: &str, address: &str) -> Result<Vec<u8>> {
+        Ok(format!("{KEY}{item} {address}").into())
+    }
+
+    fn unseal(item: &str, sealed: Vec<u8>) -> Result<String> {
+        let text = String::from_utf8(sealed).unwrap();
+        text.strip_prefix(&format!("{KEY}{item} ")).map(str::to_owned).ok_or(Error::EmptyCatalog)
+    }
+
+    fn put(store: &mut Store, source: i64, catalog: &Catalog) -> Result<()> {
+        store.replace_catalog(source, 0, 9, catalog, seal, unseal)
+    }
+
+    /// A store in a file, with two sources.
+    fn store() -> (tempfile::TempDir, Store) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("db")).unwrap();
+        for secret in ["a", "b"] {
+            store.add_source("TV", SourceType::M3u, secret, &[]).unwrap();
+        }
+        (folder, store)
+    }
+
+    fn catalog(kind: Kind, ids: &[&str]) -> Catalog {
+        let mut listing = Listing::default();
+        for id in ids {
+            listing.add(CatalogRow {
+                id: id.to_string(),
+                name: format!("Title {id}"),
+                categories: vec!["1".into()],
+                address: Some(format!("http://cdn.example/{id}")),
+                ..Default::default()
+            });
+        }
+        let mut catalog = Catalog::default();
+        match kind {
+            Kind::Live => catalog.live = listing,
+            Kind::Movie => catalog.movies = listing,
+            Kind::Series => catalog.series = listing,
+        }
+        catalog
+    }
+
+    fn positions_of(store: &Store, kind: Kind) -> Vec<(String, i64)> {
+        let mut query = store.db.prepare("SELECT id, position FROM items WHERE kind = ?1 ORDER BY position").unwrap();
+        query.query_map([kind.code()], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().map(Result::unwrap).collect()
+    }
+
+    /// Everything the database holds of a source is what `catalog` says.
+    fn assert_holds(store: &Store, source: i64, catalog: &Catalog) {
+        for kind in Kind::ALL {
+            let listing = catalog.listing(kind);
+            assert_eq!(store.category_names(source, kind).unwrap(), listing.categories);
+            let mut query = store
+                .db
+                .prepare(
+                    "SELECT id, name, search, image, number, added, rating, archive_days, extension
+                     FROM items WHERE source_id = ?1 AND kind = ?2 ORDER BY position",
+                )
+                .unwrap();
+            let rows = query.query_map([source, kind.code()], |row| {
+                Ok(CatalogRow {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    search: row.get(2)?,
+                    image: row.get(3)?,
+                    number: row.get(4)?,
+                    added: row.get(5)?,
+                    rating: row.get(6)?,
+                    archive_days: row.get(7)?,
+                    extension: row.get(8)?,
+                    ..Default::default()
+                })
+            });
+            let rows: Vec<_> = rows.unwrap().map(Result::unwrap).collect();
+            let bare = |row: &CatalogRow| CatalogRow { categories: vec![], address: None, ..row.clone() };
+            assert_eq!(rows, listing.rows.iter().map(bare).collect::<Vec<_>>());
+
+            let mut query =
+                store.db.prepare("SELECT item_id, category_id FROM item_categories WHERE source_id = ?1 AND kind = ?2");
+            let links = query.as_mut().unwrap().query_map([source, kind.code()], |row| Ok((row.get(0)?, row.get(1)?)));
+            let mut links: Vec<(String, String)> = links.unwrap().map(Result::unwrap).collect();
+            links.sort();
+            let of_row = |row: &CatalogRow| row.categories.iter().map(|id| (row.id.clone(), id.clone())).collect();
+            let mut expected: Vec<(String, String)> = listing.rows.iter().flat_map::<Vec<_>, _>(of_row).collect();
+            expected.sort();
+            expected.dedup();
+            assert_eq!(links, expected);
+        }
+
+        let mut addresses: HashMap<String, String> = catalog.episode_addresses.iter().cloned().collect();
+        for row in Kind::ALL.into_iter().flat_map(|kind| &catalog.listing(kind).rows) {
+            addresses.extend(row.address.clone().map(|address| (row.id.clone(), address)));
+        }
+        let count = "SELECT count(*) FROM addresses WHERE source_id = ?1";
+        assert_eq!(store.db.query_row(count, [source], |row| row.get::<_, i64>(0)).unwrap(), addresses.len() as i64);
+        for (id, address) in addresses {
+            assert_eq!(unseal(&id, store.address(source, &id).unwrap().unwrap()).unwrap(), address);
+        }
+        // A page opened before stays as long as its title.
+        let orphan = "SELECT 1 FROM details WHERE source_id = ?1 AND item_id NOT IN (SELECT id FROM items i
+            WHERE i.source_id = details.source_id AND i.kind = details.kind)";
+        assert!(!store.db.prepare(orphan).unwrap().exists([source]).unwrap());
+        for show in &catalog.shows {
+            let (json, _) = store.details(source, Kind::Series, &show.id).unwrap().unwrap();
+            assert_eq!(json, serde_json::to_string(show).unwrap());
+        }
+        assert_eq!(store.source(source).unwrap().source.synced_at, Some(9));
+    }
+
+    /// Few different values, so that titles come back, move and change.
+    fn random_catalog(random: &mut impl FnMut(u64) -> u64) -> Catalog {
+        let mut catalog = Catalog::default();
+        for kind in Kind::ALL {
+            let mut listing = Listing::default();
+            for _ in 0..random(4) {
+                listing.add_category(&random(5).to_string(), ["News", "Films", "Kids"][random(3) as usize]);
+            }
+            for _ in 0..random(30) {
+                let id = format!("{}{}", kind.code(), random(40));
+                listing.add(CatalogRow {
+                    name: format!("Title {id}{}", ["", "", "", " é"][random(4) as usize]),
+                    categories: (0..1 + random(3)).map(|_| random(5).to_string()).collect(),
+                    image: (random(4) == 0).then(|| "http://img.example/1.jpg".into()),
+                    number: (random(4) == 0).then(|| random(3) as i64),
+                    added: (random(4) == 0).then(|| random(3) as i64),
+                    rating: (random(4) == 0).then(|| random(3) as f64 / 2.),
+                    archive_days: i64::from(random(4) == 0),
+                    extension: (random(4) == 0).then(|| "mkv".into()),
+                    address: (random(2) == 0).then(|| format!("http://cdn.example/{id}/{}", random(3) / 2)),
+                    id,
+                    ..Default::default()
+                });
+            }
+            match kind {
+                Kind::Live => catalog.live = listing,
+                Kind::Movie => catalog.movies = listing,
+                Kind::Series => catalog.series = listing,
+            }
+        }
+        for row in catalog.series.rows.iter().step_by(2) {
+            let details = crate::model::Details { name: random(2).to_string(), ..Default::default() };
+            catalog.shows.push(crate::model::Series { id: row.id.clone(), details, ..Default::default() });
+            catalog.episode_addresses.push((format!("e{}", row.id), format!("http://cdn.example/{}", random(2))));
+        }
+        catalog
+    }
+
+    #[test]
+    fn whatever_was_there_the_new_catalogue_takes_its_place() {
+        let mut state = 7_u64;
+        let mut random = move |below: u64| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % below
+        };
+        let (_folder, mut store) = store();
+        let mut current = [Catalog::default(), Catalog::default()];
+        for source in [1, 2] {
+            put(&mut store, source, &Catalog::default()).unwrap();
+        }
+        for _ in 0..400 {
+            let at = random(2) as usize;
+            current[at] = random_catalog(&mut random);
+            put(&mut store, at as i64 + 1, &current[at]).unwrap();
+            assert_holds(&store, 1, &current[0]);
+            assert_holds(&store, 2, &current[1]);
+        }
+    }
+
+    #[test]
+    fn titles_that_did_not_change_are_not_written() {
+        let (_folder, mut store) = store();
+        put(&mut store, 1, &catalog(Kind::Movie, &["a", "b", "c", "d"])).unwrap();
+        let written = store.db.total_changes();
+        put(&mut store, 1, &catalog(Kind::Movie, &["a", "b", "c", "d"])).unwrap();
+        assert_eq!(store.db.total_changes() - written, 1, "the date alone");
+
+        let new = catalog(Kind::Movie, &["y", "z", "a", "c", "d"]);
+        put(&mut store, 1, &new).unwrap();
+        let expected = [("y", -2), ("z", -1), ("a", 0), ("c", 2), ("d", 3)];
+        assert_eq!(positions_of(&store, Kind::Movie), expected.map(|(id, at)| (id.to_owned(), at)));
+        assert_holds(&store, 1, &new);
+    }
+
+    #[test]
+    fn a_write_during_the_comparison_is_seen() {
+        let (folder, mut store) = store();
+        put(&mut store, 1, &catalog(Kind::Live, &["a", "b"])).unwrap();
+        // `unseal` is called in the middle of the comparison.
+        let during = |store: &mut Store, sql: &str| {
+            let other = Store::open(&folder.path().join("db")).unwrap();
+            let sql = std::cell::Cell::new(Some(sql));
+            let new = catalog(Kind::Live, &["b", "a"]);
+            let result = store.replace_catalog(1, 0, 9, &new, seal, |item, sealed| {
+                if let Some(sql) = sql.take() {
+                    other.db.execute_batch(sql).unwrap();
+                }
+                unseal(item, sealed)
+            });
+            result.map(|()| assert_holds(store, 1, &new))
+        };
+        during(&mut store, "DELETE FROM items; UPDATE addresses SET address = x'00' WHERE item_id = 'a'").unwrap();
+        assert!(matches!(
+            during(&mut store, "UPDATE sources SET revision = 1 WHERE id = 1"),
+            Err(Error::SourceChanged)
+        ));
+        store.db.execute("UPDATE sources SET revision = 0", []).unwrap();
+        assert!(matches!(during(&mut store, "DELETE FROM sources WHERE id = 1"), Err(Error::SourceChanged)));
+        assert!(!store.has_items(1).unwrap());
+    }
+
+    #[test]
+    fn a_catalogue_saved_halfway_leaves_the_old_one() {
+        let (_folder, mut store) = store();
+        let old = catalog(Kind::Live, &["a", "b"]);
+        put(&mut store, 1, &old).unwrap();
+        let new = catalog(Kind::Movie, &["c"]);
+        let failed = store.replace_catalog(1, 0, 10, &new, |_, _| Err(Error::EmptyCatalog), unseal);
+        assert!(failed.is_err());
+        assert_holds(&store, 1, &old);
     }
 }
