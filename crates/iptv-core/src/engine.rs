@@ -722,8 +722,9 @@ impl Engine {
     }
 
     /// The bytes of a poster or a logo. Kept nowhere: that is the caller's.
-    pub fn image(&self, address: &str) -> Result<Vec<u8>> {
-        self.http.image(address)
+    /// `answered` is called once the host answers, whatever it says.
+    pub fn image(&self, address: &str, answered: impl FnOnce()) -> Result<Vec<u8>> {
+        self.http.image(address, answered)
     }
 
     /// The address to give the player.
