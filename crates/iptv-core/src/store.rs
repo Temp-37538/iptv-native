@@ -154,6 +154,11 @@ pub struct Veil {
 }
 
 impl Veil {
+    /// Whether anything is left out at all.
+    pub fn restricts(&self) -> bool {
+        self.locked || !self.hidden.is_empty()
+    }
+
     pub fn blocks(&self, category: &str) -> bool {
         self.hidden.iter().chain(&self.adult).any(|blocked| blocked == category)
     }
@@ -161,7 +166,7 @@ impl Veil {
     /// `i` is the items table. A title is shown when it has a category that is
     /// not hidden and none that is locked. Under the lock, one has a name as well.
     fn visible(&self) -> &'static str {
-        if self.hidden.is_empty() && !self.locked {
+        if !self.restricts() {
             // Nothing is left out, and looking at every title's categories
             // takes most of the time. The parameters still have to appear.
             "(:hidden = :hidden AND :adult = :adult AND :locked = :locked)"
@@ -171,6 +176,7 @@ impl Veil {
     }
 }
 
+/// `Store::passes` says the same of one title.
 const VISIBLE: &str = "
     EXISTS (SELECT 1 FROM item_categories c
         WHERE c.source_id = i.source_id AND c.kind = i.kind AND c.item_id = i.id
@@ -451,6 +457,25 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The titles with a date, latest added first.
+    pub fn latest(&self, source_id: i64, kind: Kind, limit: u64, veil: &Veil) -> Result<Vec<Item>> {
+        // With restrictions SQLite would rather sort the whole kind.
+        let mut query = self.db.prepare_cached(&format!(
+            "SELECT {ITEM} FROM items i INDEXED BY items_added
+             WHERE i.source_id = :source AND i.kind = :kind AND i.added IS NOT NULL AND {}
+             ORDER BY i.added DESC, i.position LIMIT :limit",
+            veil.visible()
+        ))?;
+        let rows = query.query_map(
+            named_params! {
+                ":source": source_id, ":kind": kind.code(), ":limit": limit as i64,
+                ":hidden": json(&veil.hidden), ":adult": json(&veil.adult), ":locked": veil.locked,
+            },
+            read_item,
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Best matches first: the exact name, names starting with the query,
     /// names with a word starting like its first word, then the rest.
     pub fn search(
@@ -514,15 +539,38 @@ impl Store {
     }
 
     pub fn is_visible(&self, source_id: i64, kind: Kind, id: &str, veil: &Veil) -> Result<bool> {
-        let sql = format!(
-            "SELECT 1 FROM items i WHERE i.source_id = :source AND i.kind = :kind AND i.id = :id AND {}",
-            veil.visible()
-        );
-        let mut query = self.db.prepare_cached(&sql)?;
-        Ok(query.exists(named_params! {
-            ":source": source_id, ":kind": kind.code(), ":id": id,
-            ":hidden": json(&veil.hidden), ":adult": json(&veil.adult), ":locked": veil.locked,
-        })?)
+        Ok(self.lists(source_id, kind, id)? && self.passes(source_id, kind, id, veil)?)
+    }
+
+    /// Whether the catalogue has this title.
+    pub fn lists(&self, source_id: i64, kind: Kind, id: &str) -> Result<bool> {
+        let mut query = self.db.prepare_cached("SELECT 1 FROM items WHERE source_id = ?1 AND kind = ?2 AND id = ?3")?;
+        Ok(query.exists(params![source_id, kind.code(), id])?)
+    }
+
+    /// Whether the restrictions let a title of the catalogue through. `VISIBLE`
+    /// for one title: a single small query, where SQLite would read the lists of
+    /// the veil again for each.
+    pub fn passes(&self, source_id: i64, kind: Kind, id: &str, veil: &Veil) -> Result<bool> {
+        if !veil.restricts() {
+            return Ok(true);
+        }
+        let mut query = self.db.prepare_cached(
+            "SELECT c.category_id, EXISTS (SELECT 1 FROM categories k
+                 WHERE k.source_id = c.source_id AND k.kind = c.kind AND k.id = c.category_id)
+             FROM item_categories c WHERE c.source_id = ?1 AND c.kind = ?2 AND c.item_id = ?3",
+        )?;
+        let mut rows = query.query(params![source_id, kind.code(), id])?;
+        let (mut shown, mut named) = (false, false);
+        while let Some(row) = rows.next()? {
+            let category: String = row.get(0)?;
+            if veil.adult.contains(&category) {
+                return Ok(false);
+            }
+            shown |= !veil.hidden.contains(&category);
+            named |= row.get::<_, bool>(1)?;
+        }
+        Ok(shown && (named || !veil.locked))
     }
 
     pub fn address(&self, source_id: i64, item_id: &str) -> Result<Option<Vec<u8>>> {
@@ -644,9 +692,10 @@ impl Store {
 
     /// The channels watched that the provider still has, latest first.
     pub fn watched_channels(&self) -> Result<Vec<Item>> {
+        // CROSS keeps the order of the tables: these few first, not every channel.
         let mut query = self.db.prepare_cached(&format!(
             "SELECT {ITEM} FROM watched_channels w
-             JOIN items i ON i.source_id = w.source_id AND i.kind = ?1 AND i.id = w.item_id
+             CROSS JOIN items i ON i.source_id = w.source_id AND i.kind = ?1 AND i.id = w.item_id
              ORDER BY w.watched_at DESC, i.id"
         ))?;
         let rows = query.query_map([Kind::Live.code()], read_item)?;
@@ -753,5 +802,7 @@ mod tests {
         assert_eq!(store.saved(0).unwrap().len(), 1);
         store.save_channel(1, "3", 9).unwrap();
         assert!(store.watched_channels().unwrap().is_empty());
+        // Fails without the index it asks for.
+        assert!(store.latest(1, Kind::Movie, 1, &Veil::default()).unwrap().is_empty());
     }
 }

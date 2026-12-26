@@ -497,11 +497,10 @@ impl App {
         self.home.turn.set(turn);
         self.attempt(
             |engine| {
-                let favorites = engine.favorites()?.into_iter().filter(|entry| entry.available);
                 Ok((
                     engine.continue_watching_kept(HOME_ROW)?,
                     engine.recent_channels(HOME_ROW)?,
-                    favorites.map(|entry| entry.item).take(HOME_ROW).collect(),
+                    engine.favorites_available(HOME_ROW)?,
                     engine.recently_added(Kind::Movie, HOME_ROW)?,
                     engine.recently_added(Kind::Series, HOME_ROW)?,
                 ))

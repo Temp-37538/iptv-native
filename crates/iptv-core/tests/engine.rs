@@ -872,3 +872,82 @@ fn the_adult_lock_leaves_out_what_the_provider_does_not_name() {
     assert!(engine.favorites().unwrap().is_empty());
     assert!(matches!(engine.movie(id, "2"), Err(Error::Blocked)));
 }
+
+#[test]
+fn the_home_page_leaves_out_the_same_as_the_rest() {
+    let bench = bench();
+    let film = |id: i64, categories: &[i64], added: Option<i64>| json!({"stream_id": id, "name": format!("Film {id}"), "category_ids": categories, "added": added});
+    let named = json!([
+        {"category_id": "10", "category_name": "Action"}, {"category_id": "11", "category_name": "Films X"},
+        {"category_id": "12", "category_name": "Drama"}
+    ]);
+    let films = vec![
+        film(1, &[10], Some(500)),
+        film(2, &[11], Some(900)),
+        film(3, &[12], Some(500)),
+        // The provider does not name its category.
+        film(5, &[99], Some(700)),
+        film(6, &[10, 12], None),
+        film(7, &[12, 11], Some(600)),
+        film(8, &[10, 99], Some(400)),
+        film(9, &[12], Some(950)),
+    ];
+    bench.provider.json("get_vod_categories", named.clone());
+    bench.provider.json("get_vod_streams", json!(films));
+    let other = Provider::start();
+    other.json("get_vod_categories", named);
+    other.json("get_vod_streams", json!([film(1, &[10], Some(650))]));
+    let (first, engine) = (bench.source(), &bench.engine);
+    let second = engine.add_xtream("Autre", &other.address, USER, PASSWORD).unwrap().id;
+    engine.sync(second, |_| Continue(())).unwrap();
+
+    // Film 1 of the second source is written 0. The last touched comes first.
+    let films_touched = [(first, 9), (first, 6), (second, 1), (first, 8), (first, 5), (first, 2), (first, 1)];
+    for (source, id) in films_touched.into_iter().rev() {
+        let id = id.to_string();
+        engine.set_favorite(source, Kind::Movie, &id, true).unwrap();
+        engine.save_progress(source, &Target::Movie { id }, 100., 1000.).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    // A series with nothing left to watch does not take the place of a film.
+    engine.series(first, "301").unwrap();
+    let last = Target::Episode { series_id: "301".into(), id: "501".into() };
+    engine.save_progress(first, &last, 1000., 1000.).unwrap();
+    for id in ["101", "102", "103"] {
+        engine.channel_watched(first, id).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    // Film 9 is dropped by its provider. Channel 103 never was in the catalogue.
+    bench.provider.json("get_vod_streams", json!(films[..7]));
+    engine.sync(first, |_| Continue(())).unwrap();
+
+    let short = |source: i64, id: &str| if source == second { 0 } else { id.parse::<i64>().unwrap() };
+    let shown = |items: Vec<Item>| items.iter().map(|item| short(item.source_id, &item.id)).collect::<Vec<_>>();
+    let check = |favorites: &[i64], started: &[i64], added: &[i64], channels: &[i64]| {
+        // A shorter answer is the start of the whole one.
+        for limit in [0, 1, 2, 3, 20] {
+            let first_of = |all: &[i64]| all[..limit.min(all.len())].to_vec();
+            assert_eq!(shown(engine.favorites_available(limit).unwrap()), first_of(favorites));
+            let kept = engine.continue_watching_kept(limit).unwrap();
+            assert_eq!(
+                kept.iter().map(|entry| short(entry.source_id, &entry.id)).collect::<Vec<_>>(),
+                first_of(started)
+            );
+            assert_eq!(shown(engine.recently_added(Kind::Movie, limit).unwrap()), first_of(added));
+            assert_eq!(shown(engine.recent_channels(limit).unwrap()), first_of(channels));
+        }
+    };
+    let hide = |on: bool| {
+        for source in [first, second] {
+            engine.hide_category(source, Kind::Movie, "10", on).unwrap();
+        }
+        engine.hide_category(first, Kind::Live, "2", on).unwrap();
+    };
+    check(&[6, 0, 8, 5, 2, 1], &[9, 6, 0, 8, 5, 2, 1], &[2, 5, 0, 7, 1, 3, 8], &[102, 101]);
+    hide(true);
+    check(&[6, 8, 5, 2], &[9, 6, 8, 5, 2], &[2, 5, 7, 3, 8], &[101]);
+    engine.lock_adult("2580").unwrap();
+    check(&[6, 8], &[6, 8], &[3, 8], &[101]);
+    hide(false);
+    check(&[6, 0, 8, 1], &[6, 0, 8, 1], &[0, 1, 3, 8], &[102, 101]);
+}
