@@ -1,7 +1,7 @@
 //! mpv's picture as a box of the interface.
 use crate::{app::App, with};
 use iptv_player::Picture;
-use zgx::compose::prelude::*;
+use zgx::{compose::prelude::*, reactive::Signal};
 use zgx_desktop::{
     viewport::{Viewport, ViewportFrame},
     wgpu,
@@ -10,12 +10,17 @@ use zgx_desktop::{
 /// What plays, filling its box.
 pub fn view(app: &App) -> View {
     let view = zgx_desktop::viewport::view(Video { app: app.clone(), gpu: None });
-    // Each refresh looks for a new picture: mpv's own clock paces them.
-    view.animate(true);
+    // Drawn again only when asked: a paused picture costs nothing, and mpv's
+    // own clock paces the others.
     gpu_view("Video", &view).on_mount(with!([app] move |mounted| {
+        // Out of sight, as in a minimized window, nothing is drawn: it is once
+        // back.
+        let seen = [mounted.observe_shown(), mounted.observe_visibility()];
         mounted.retain(app.runtime.effect(with!([app, view] move || {
             app.playback.redraw.get();
-            view.invalidate();
+            if seen.iter().flatten().all(Signal::get) {
+                view.invalidate();
+            }
         })));
     }))
 }
