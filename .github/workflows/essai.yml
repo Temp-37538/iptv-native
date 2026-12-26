@@ -18,7 +18,11 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
-        run: gh run download ${{ matrix.run }} -R ${{ github.repository }} -p 'IPTV-*' -D exe && find exe -type f
+        run: |
+          mkdir exe
+          id=$(gh api repos/${{ github.repository }}/actions/runs/${{ matrix.run }}/artifacts --jq '.artifacts[] | select(.name | startswith("IPTV-")) | .id')
+          gh api repos/${{ github.repository }}/actions/artifacts/$id/zip > exe/iptv.exe
+          ls -l exe && head -c 2 exe/iptv.exe
       - shell: pwsh
         run: |
           $exe = (Get-ChildItem exe -Recurse -Filter *.exe)[0].FullName
