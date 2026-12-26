@@ -33,6 +33,9 @@ use url::Url;
 const FRESH_SECONDS: i64 = 6 * 3600;
 /// A film's or a series' page: new episodes must show up the same day.
 const DETAILS_SECONDS: i64 = 6 * 3600;
+/// How long after a page was asked for again it may be once more: a provider in
+/// trouble is not asked at each opening.
+const RENEWED_AFTER: Duration = Duration::from_secs(60);
 /// How long the M3U file read to check an address serves the `sync` that
 /// follows.
 const DOWNLOADED_FOR: Duration = Duration::from_secs(60);
@@ -56,6 +59,8 @@ pub struct Engine {
     http: Http,
     syncing: Mutex<HashSet<i64>>,
     downloaded: Mutex<Option<Downloaded>>,
+    /// The pages asked for again lately, and when.
+    renewed: Mutex<HashMap<(i64, Kind, String), Instant>>,
 }
 
 /// The M3U file read when its address was checked, for the first `sync`.
@@ -241,6 +246,7 @@ impl Engine {
             http: Http::new(http),
             syncing: Mutex::default(),
             downloaded: Mutex::default(),
+            renewed: Mutex::default(),
         })
     }
 
@@ -663,22 +669,70 @@ impl Engine {
         Ok(store.category_names(source_id, kind)?.into_iter().find(|(known, _)| known == id).map(|(_, name)| name))
     }
 
-    /// Whether `movie` or `series` answers without asking the provider. A
-    /// channel has no page to ask for.
+    /// Whether `movie_kept` or `series_kept` answers without asking the
+    /// provider. A channel has no page to ask for.
     pub fn has_page(&self, source_id: i64, kind: Kind, id: &str) -> Result<bool> {
         let store = self.store();
-        Ok(kind == Kind::Live
-            || store.source(source_id)?.source.source_type == SourceType::M3u
-            || store.details_at(source_id, kind, id)?.is_some_and(is_recent))
+        Ok(store.source(source_id)?.source.source_type == SourceType::M3u
+            || match kind {
+                Kind::Live => true,
+                Kind::Movie => kept::<Movie>(&store, source_id, kind, id)?.is_some(),
+                Kind::Series => kept::<Series>(&store, source_id, kind, id)?.is_some(),
+            })
+    }
+
+    /// Asks the provider again for a page kept for too long. Whether it
+    /// changed: a failure changes nothing, nor does a page being asked for or
+    /// that just was.
+    pub fn renew_page(&self, source_id: i64, kind: Kind, id: &str) -> Result<bool> {
+        self.check_open(&self.store(), source_id, kind, id)?;
+        let row = self.store().source(source_id)?;
+        match kind {
+            Kind::Live => Ok(false),
+            Kind::Movie => self.renew(&row, kind, id, |client| client.movie(id)),
+            Kind::Series => self.renew(&row, kind, id, |client| client.series(id)),
+        }
+    }
+
+    fn renew<T: Serialize + DeserializeOwned + PartialEq>(
+        &self,
+        row: &SourceRow,
+        kind: Kind,
+        id: &str,
+        fetch: impl FnOnce(&Xtream) -> Result<T>,
+    ) -> Result<bool> {
+        let old = match kept::<T>(&self.store(), row.source.id, kind, id)? {
+            Some((page, at)) if row.source.source_type != SourceType::M3u && !is_recent(at) => page,
+            _ => return Ok(false),
+        };
+        {
+            let mut renewed = lock(&self.renewed);
+            renewed.retain(|_, at| at.elapsed() < RENEWED_AFTER);
+            match renewed.entry((row.source.id, kind, id.to_owned())) {
+                Entry::Occupied(_) => return Ok(false),
+                Entry::Vacant(place) => place.insert(Instant::now()),
+            };
+        }
+        Ok(self.page(row, kind, id, false, fetch)?.0 != old)
     }
 
     pub fn movie(&self, source_id: i64, id: &str) -> Result<Movie> {
+        self.movie_page(source_id, id, false)
+    }
+
+    /// The same, but a page once read is not asked for again, whatever its age:
+    /// see `renew_page`.
+    pub fn movie_kept(&self, source_id: i64, id: &str) -> Result<Movie> {
+        self.movie_page(source_id, id, true)
+    }
+
+    fn movie_page(&self, source_id: i64, id: &str, any_age: bool) -> Result<Movie> {
         self.check_open(&self.store(), source_id, Kind::Movie, id)?;
         let row = self.store().source(source_id)?;
         let error = if row.source.source_type == SourceType::M3u {
             Error::NotFound
         } else {
-            match self.page(&row, Kind::Movie, id, |client| client.movie(id)) {
+            match self.page(&row, Kind::Movie, id, any_age, |client| client.movie(id)) {
                 Ok((movie, _)) => return Ok(movie),
                 Err(error @ (Error::Database(_) | Error::Vault(_))) => return Err(error),
                 Err(error) => error,
@@ -695,31 +749,36 @@ impl Engine {
     }
 
     pub fn series(&self, source_id: i64, id: &str) -> Result<Series> {
-        Ok(self.series_page(source_id, id)?.0)
+        Ok(self.series_page(source_id, id, false)?.0)
+    }
+
+    /// As `movie_kept`. An episode added since the page was read is missing.
+    pub fn series_kept(&self, source_id: i64, id: &str) -> Result<Series> {
+        Ok(self.series_page(source_id, id, true)?.0)
     }
 
     /// As `page` answers.
-    fn series_page(&self, source_id: i64, id: &str) -> Result<(Series, Option<Error>)> {
+    fn series_page(&self, source_id: i64, id: &str, any_age: bool) -> Result<(Series, Option<Error>)> {
         self.check_open(&self.store(), source_id, Kind::Series, id)?;
         let row = self.store().source(source_id)?;
-        self.page(&row, Kind::Series, id, |client| client.series(id))
+        self.page(&row, Kind::Series, id, any_age, |client| client.series(id))
     }
 
-    /// A page from the database while it is recent, from the provider
-    /// otherwise. When the provider fails, the old one again, with the error.
+    /// A page from the database while it is recent, or at `any_age`, from the
+    /// provider otherwise. When the provider fails, the old one again, with the error.
     fn page<T: Serialize + DeserializeOwned>(
         &self,
         row: &SourceRow,
         kind: Kind,
         id: &str,
+        any_age: bool,
         fetch: impl FnOnce(&Xtream) -> Result<T>,
     ) -> Result<(T, Option<Error>)> {
         let source_id = row.source.id;
-        let kept = self.store().details(source_id, kind, id)?;
-        let kept = kept.and_then(|(json, at)| Some((serde_json::from_str::<T>(&json).ok()?, at)));
+        let kept = kept::<T>(&self.store(), source_id, kind, id)?;
         let is_m3u = row.source.source_type == SourceType::M3u;
         let kept = match kept {
-            Some((page, at)) if is_m3u || is_recent(at) => return Ok((page, None)),
+            Some((page, at)) if is_m3u || any_age || is_recent(at) => return Ok((page, None)),
             other => other.map(|(page, _)| page),
         };
         let Access::Xtream { server, username, password } = self.secret(row)?.access else {
@@ -793,13 +852,19 @@ impl Engine {
                         let listed = self.store().item(source_id, kind, id)?.and_then(|(_, extension)| extension);
                         Some(match listed {
                             Some(extension) => extension,
-                            None => self.movie(source_id, id)?.extension,
+                            None => self.movie_kept(source_id, id)?.extension,
                         })
                     }
                     Target::Episode { series_id, id } => {
-                        let series = self.series(source_id, series_id)?;
-                        let episode = series.episodes().find(|(_, episode)| episode.id == *id);
-                        Some(episode.ok_or(Error::NotFound)?.1.extension.clone())
+                        let extension = |series: Series| {
+                            series.episodes().find(|(_, e)| e.id == *id).map(|(_, e)| e.extension.clone())
+                        };
+                        let known = extension(self.series_kept(source_id, series_id)?);
+                        // Added since the page was read, maybe.
+                        Some(match known {
+                            Some(known) => known,
+                            None => extension(self.series(source_id, series_id)?).ok_or(Error::NotFound)?,
+                        })
                     }
                 };
                 let live_formats = live_format.map_or(row.live_formats, |format| vec![format.to_owned()]);
@@ -1054,7 +1119,7 @@ impl Engine {
             let series = if !ask_providers || unreachable.contains(&row.source_id) {
                 kept_series(&self.store(), row.source_id, &id)?
             } else {
-                let (series, error) = match self.series_page(row.source_id, &id) {
+                let (series, error) = match self.series_page(row.source_id, &id, false) {
                     Ok((series, error)) => (Some(series), error),
                     Err(Error::Database(error)) => return Err(error.into()),
                     Err(error) => (None, Some(error)),
@@ -1231,9 +1296,14 @@ fn resume_at(position: i64, duration: i64) -> Resume {
     Resume { position, duration, completed: is_completed(position, duration), updated_at: now_ms() }
 }
 
-/// A series' page already in the database, however old.
+/// A page already in the database, however old, and when it was fetched.
+fn kept<T: DeserializeOwned>(store: &Store, source_id: i64, kind: Kind, id: &str) -> Result<Option<(T, i64)>> {
+    let row = store.details(source_id, kind, id)?;
+    Ok(row.and_then(|(json, at)| Some((serde_json::from_str(&json).ok()?, at))))
+}
+
 fn kept_series(store: &Store, source_id: i64, id: &str) -> Result<Option<Series>> {
-    Ok(store.details(source_id, Kind::Series, id)?.and_then(|(json, _)| serde_json::from_str(&json).ok()))
+    Ok(kept(store, source_id, Kind::Series, id)?.map(|(series, _)| series))
 }
 
 fn label_of(series: &Series, episode_id: &str) -> Option<String> {
