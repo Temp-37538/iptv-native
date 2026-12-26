@@ -787,6 +787,22 @@ impl Engine {
         self.saved(FAVORITES)
     }
 
+    /// The latest favourites that the provider still has.
+    pub fn favorites_available(&self, limit: usize) -> Result<Vec<Item>> {
+        let store = self.store();
+        let mut is_open = self.open_ones(&store);
+        let mut kept = Vec::new();
+        for (item, available, _) in store.saved(FAVORITES)? {
+            if kept.len() == limit {
+                break;
+            }
+            if available && is_open(item.source_id, item.kind, &item.id)? {
+                kept.push(item);
+            }
+        }
+        Ok(kept)
+    }
+
     pub fn set_watch_later(&self, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<Before> {
         self.set_saved(WATCH_LATER, source_id, kind, id, on)
     }
@@ -962,9 +978,15 @@ impl Engine {
             let store = self.store();
             let mut is_open = self.open_ones(&store);
             let mut open = Vec::new();
+            let mut unfinished = 0;
             for row in store.recent()? {
+                // A finished episode may have none after it. These always count.
+                if unfinished == limit {
+                    break;
+                }
                 let (kind, id) = title_of(&row);
                 if is_open(row.source_id, kind, id)? {
+                    unfinished += usize::from(!row.resume.completed);
                     open.push(row);
                 }
             }
@@ -1052,9 +1074,8 @@ impl Engine {
     pub fn recently_added(&self, kind: Kind, limit: usize) -> Result<Vec<Item>> {
         let mut all = Vec::new();
         for source in self.sources()? {
-            let sort = Sort::Recent;
-            let query = ItemQuery { source_id: source.id, kind, category: None, sort, offset: 0, limit: limit as u64 };
-            all.extend(self.items(&query)?.into_iter().filter(|item| item.added.is_some()));
+            let store = self.store();
+            all.extend(store.latest(source.id, kind, limit as u64, &self.veil(&store, source.id, kind)?)?);
         }
         all.sort_by_key(|item| std::cmp::Reverse(item.added));
         all.truncate(limit);
@@ -1156,10 +1177,10 @@ fn title_of(row: &ProgressRow) -> (Kind, &str) {
 /// Whether the restrictions let a title through. One that is not in the
 /// catalogue is out under the adult lock: nothing says it is not for adults.
 fn is_open(store: &Store, source_id: i64, kind: Kind, id: &str, veil: &Veil) -> Result<bool> {
-    match store.item(source_id, kind, id)? {
-        Some(_) => store.is_visible(source_id, kind, id, veil),
-        None => Ok(!veil.locked),
+    if !veil.restricts() {
+        return Ok(true);
     }
+    if store.lists(source_id, kind, id)? { store.passes(source_id, kind, id, veil) } else { Ok(!veil.locked) }
 }
 
 fn read_settings(store: &Store) -> Result<Settings> {
