@@ -495,8 +495,14 @@ impl Engine {
         meter.tell(Progress::of(Step::Saving, &catalog))?;
         let key = cipher(&secret.key)?;
         // A connection of its own: the application goes on reading meanwhile.
-        Store::open(&self.path)?
-            .replace_catalog(id, row.revision, now_ms() / 1000, &catalog, |item, address| seal(&key, item, address))?;
+        Store::open(&self.path)?.replace_catalog(
+            id,
+            row.revision,
+            now_ms() / 1000,
+            &catalog,
+            |item, address| seal(&key, item, address),
+            |item, sealed| unseal(&key, item, sealed),
+        )?;
         Ok(SyncReport {
             live: catalog.live.rows.len(),
             movies: catalog.movies.rows.len(),
