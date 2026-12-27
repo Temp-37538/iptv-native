@@ -1,5 +1,5 @@
 //! Posters and logos: downloaded once, then read from the disk.
-use crate::{app::App, with};
+use crate::{app::App, downloads::Downloads, with};
 use iptv_core::Engine;
 use std::{
     fs,
@@ -14,7 +14,7 @@ use zgx::{
     background::BackgroundPool,
     compose::prelude::*,
     image::{Decoding, ImageData},
-    image_cache::{ImageCache, ImageLoadError},
+    image_cache::{ImageCache, ImageLoadError, ImageRequest},
     reactive::Signal,
 };
 
@@ -23,20 +23,40 @@ const MEMORY_BUDGET: usize = 64 * 1024 * 1024;
 
 pub struct Images {
     cache: ImageCache,
-    pool: BackgroundPool,
+    /// Reads the disk only: what is there never waits for the network.
+    disk: BackgroundPool,
+    downloads: Downloads<Arc<ImageData>>,
     folder: Arc<Path>,
 }
 
 impl Images {
     pub fn new(folder: PathBuf) -> std::io::Result<Self> {
         let folder: Arc<Path> = folder.into();
-        let pool = BackgroundPool::new(6, 256)?;
+        // Room for all that a fast scroll asks for then drops.
+        let disk = BackgroundPool::new(2, 4096)?;
         let to_prune = folder.clone();
         std::thread::spawn(move || {
             let _ = fs::create_dir_all(&to_prune);
             prune(&to_prune, DISK_BUDGET);
         });
-        Ok(Self { cache: ImageCache::new(MEMORY_BUDGET), pool, folder })
+        Ok(Self { cache: ImageCache::new(MEMORY_BUDGET), disk, downloads: Downloads::new()?, folder })
+    }
+
+    fn request(&self, engine: &Arc<Engine>, address: String) -> ImageRequest {
+        let (engine, folder) = (engine.clone(), self.folder.clone());
+        let (disk, downloads) = (self.disk.clone(), self.downloads.clone());
+        let wanted = address.clone();
+        self.cache.load(address, move || async move {
+            let path = folder.join(file_name(&wanted));
+            let job = disk.spawn(with!([path] move || on_disk(&path)));
+            let job = job.map_err(|_| ImageLoadError::from("queue full"))?;
+            if let Some(image) = job.await.map_err(|_| ImageLoadError::from("dropped"))? {
+                return Ok(image);
+            }
+            let address = wanted.clone();
+            let job = downloads.run(&wanted, move |answered| download(&engine, &path, &address, answered));
+            job.await.map_err(ImageLoadError::from)
+        })
     }
 }
 
@@ -71,19 +91,24 @@ fn file_name(address: &str) -> String {
     format!("{:016x}{:016x}", hash(0), hash(1))
 }
 
-fn read(engine: &Engine, folder: &Path, address: &str) -> Result<Arc<ImageData>, String> {
-    let path = folder.join(file_name(address));
-    let decode = |bytes: Vec<u8>| zgx_gpu::assets::decode_image_kept(bytes.into()).map_err(|error| error.to_string());
-    if let Ok(bytes) = fs::read(&path)
-        && let Ok(image) = decode(bytes)
-    {
+fn decode(bytes: Vec<u8>) -> Result<Arc<ImageData>, String> {
+    zgx_gpu::assets::decode_image_kept(bytes.into()).map_err(|error| error.to_string())
+}
+
+fn on_disk(path: &Path) -> Option<Arc<ImageData>> {
+    decode(fs::read(path).ok()?).ok()
+}
+
+fn download(engine: &Engine, path: &Path, address: &str, answered: &dyn Fn()) -> Result<Arc<ImageData>, String> {
+    // It may have come while this one waited: asked for, dropped, asked again.
+    if let Some(image) = on_disk(path) {
         return Ok(image);
     }
-    let bytes = engine.image(address).map_err(|error| error.to_string())?;
+    let bytes = engine.image(address, answered).map_err(|error| error.to_string())?;
     let image = decode(bytes.clone())?;
     // Written aside first: a file cut short would be read as a broken image.
     let aside = path.with_extension(format!("{:?}", std::thread::current().id()));
-    if fs::write(&aside, bytes).is_err() || fs::rename(&aside, &path).is_err() {
+    if fs::write(&aside, bytes).is_err() || fs::rename(&aside, path).is_err() {
         let _ = fs::remove_file(&aside);
     }
     Ok(image)
@@ -130,14 +155,7 @@ fn loaded(
     component(move |cx| {
         let shown = cx.state(None::<Arc<ImageData>>);
         if let Some(address) = address {
-            let (engine, images) = (app.engine.clone(), &app.images);
-            let (folder, pool) = (images.folder.clone(), images.pool.clone());
-            let wanted = address.clone();
-            let request = images.cache.load(address, move || async move {
-                let job = pool.spawn(move || read(&engine, &folder, &wanted));
-                let job = job.map_err(|_| ImageLoadError::from("queue full"))?;
-                job.await.map_err(|_| ImageLoadError::from("dropped"))?.map_err(ImageLoadError::from)
-            });
+            let request = app.images.request(&app.engine, address);
             let mut request = Box::pin(request);
             // One already in memory shows at once: a screen built again, for
             // another width or another theme, does not blink. Drawn larger, as
@@ -200,5 +218,47 @@ mod tests {
         let name = file_name("http://example.test/user/pass/1.png");
         assert_eq!(name.len(), 32);
         assert_ne!(name, file_name("http://example.test/user/pass/2.png"));
+    }
+
+    /// A PNG of one grey pixel.
+    const PIXEL: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x00\x00\x00\x00:~\x9bU\x00\x00\x00\x0aIDATx\x9cch\x00\x00\x00\x82\x00\x81w\xcdr\xb6\x00\x00\x00\x00IEND\xaeB`\x82";
+
+    /// Posters of `host` numbered from 0.
+    fn posters(host: &str, count: usize) -> Vec<String> {
+        (0..count).map(|n| format!("http://{host}/{n}.png")).collect()
+    }
+
+    #[test]
+    fn a_poster_on_the_disk_does_not_wait_for_silent_hosts() {
+        let folder = std::env::temp_dir().join(format!("iptv-silent-{}", std::process::id()));
+        fs::create_dir_all(folder.join("images")).unwrap();
+        let vault = Arc::new(iptv_core::vault::MemoryVault::default());
+        let engine = Arc::new(Engine::open(folder.join("db"), vault, Default::default()).unwrap());
+        let images = Images::new(folder.join("images")).unwrap();
+        // They take the connection and say nothing.
+        let silent: Vec<_> = (0..8).map(|_| std::net::TcpListener::bind("127.0.0.1:0").unwrap()).collect();
+        let kept = "http://good.test/kept.png".to_owned();
+        fs::write(folder.join("images").join(file_name(&kept)), PIXEL).unwrap();
+
+        let mut tasks = zgx::task::LocalExecutor::new();
+        for address in silent.iter().flat_map(|host| posters(&host.local_addr().unwrap().to_string(), 8)) {
+            let request = images.request(&engine, address);
+            tasks.spawn(async move { drop(request.await) });
+        }
+        tasks.tick();
+        let (shown, was_shown) = std::sync::mpsc::channel();
+        let request = images.request(&engine, kept);
+        tasks.spawn(async move { shown.send(request.await.is_ok()).unwrap() });
+        let started = std::time::Instant::now();
+        let result = loop {
+            tasks.tick();
+            if let Ok(result) = was_shown.try_recv() {
+                break result;
+            }
+            assert!(started.elapsed().as_secs() < 5, "it waits behind the network");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        assert!(result);
+        let _ = fs::remove_dir_all(&folder);
     }
 }

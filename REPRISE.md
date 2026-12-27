@@ -17,7 +17,7 @@
 
 Tout le travail part de `main`, où les PR 1 à 39 sont fusionnées. Chaque nouveau travail a sa branche et sa pull request, vers `main` ou empilées.
 
-- `crates/iptv-core` : comptes, catalogue, recherche, favoris, reprise, base SQLite. Ses appels bloquent : toujours depuis un fil de travail (`App::watch`, `App::act`).
+- `crates/iptv-core` : comptes, catalogue, recherche, favoris, reprise, base SQLite. Ses appels bloquent : toujours depuis un fil de travail (`App::watch`, `App::act`), et par `App::ask` ou `App::watch_page` pour ce qui interroge le fournisseur : la base n'attend jamais le réseau (`workers.rs`).
 - `crates/iptv-player` : la lecture, dans la fenêtre de l'appli ou dans une fenêtre mpv à part pour l'outil.
 - `crates/mpv-engine` : libmpv chargée à l'exécution, et son rendu vers une image (`render.rs`).
 - `crates/iptv-app` : l'interface zgx. `crates/iptv-cli` : l'outil `iptv`, à garder pour les agents.

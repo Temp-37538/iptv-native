@@ -6,6 +6,7 @@ use crate::{
     screens::shell::{SIDEBAR_FOLDED, SIDEBAR_WIDTH},
     setup::Setup,
     toaster::{self, Toast, Toasts},
+    workers::{Lane, Workers},
 };
 use iptv_core::{
     Account, Before, Continue, Engine, Error, Item, ItemQuery, Kind, Listed, Place, Screen, Settings, Sort, Source,
@@ -17,11 +18,10 @@ use std::{
     future::Future,
     ops::{ControlFlow, Deref},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 use zgx::{
-    background::BackgroundPool,
     compose::Context,
     reactive::{Runtime, Signal},
 };
@@ -295,7 +295,7 @@ pub struct Shared {
     pub runtime: Runtime,
     pub tasks: TaskSpawner,
     pub viewport: Signal<(f32, f32)>,
-    pool: BackgroundPool,
+    workers: Workers,
 
     pub route: Signal<Route>,
     history: RefCell<Vec<Route>>,
@@ -334,6 +334,8 @@ pub struct Shared {
     pub watch_later: Signal<HashSet<Key>>,
     /// Bumped when the catalogue or what was watched changes.
     pub version: Signal<u64>,
+    /// Bumped when a provider changed a page kept for too long.
+    pages: Signal<u64>,
 
     pub home: Home,
     shelves: [Shelf; 3],
@@ -389,7 +391,7 @@ impl App {
         };
         let playback = Playback::new(cx, settings.volume as f32);
         let app = Self(Rc::new(Shared {
-            pool: BackgroundPool::new(4, 256).map_err(|error| error.to_string())?,
+            workers: Workers::new().map_err(|error| error.to_string())?,
             route: r.signal(route.clone()),
             channel: r.signal(None),
             history: RefCell::default(),
@@ -412,6 +414,7 @@ impl App {
             favorites: r.signal(HashSet::new()),
             watch_later: r.signal(HashSet::new()),
             version: r.signal(0),
+            pages: r.signal(0),
             home: Home {
                 ready: r.signal(false),
                 continued: r.signal(Vec::new()),
@@ -456,13 +459,55 @@ impl App {
 
     // ------------------------------------------------------------- working --
 
-    /// Runs `work` on a worker thread.
-    pub fn run<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&Engine) -> Result<T, Error> + Send + 'static,
-    ) -> impl Future<Output = Result<T, String>> + 'static {
+    /// Runs `work`, which asks no provider, on a worker thread.
+    pub fn run<T, W>(&self, work: W) -> impl Future<Output = Result<T, String>> + use<T, W>
+    where
+        T: Send + 'static,
+        W: FnOnce(&Engine) -> Result<T, Error> + Send + 'static,
+    {
+        self.run_on(Lane::Local, work)
+    }
+
+    /// Like `run`, for what asks a provider while the user waits.
+    pub fn ask<T, W>(&self, work: W) -> impl Future<Output = Result<T, String>> + use<T, W>
+    where
+        T: Send + 'static,
+        W: FnOnce(&Engine) -> Result<T, Error> + Send + 'static,
+    {
+        self.run_on(Lane::Asked, work)
+    }
+
+    /// Like `run`, for what asks a provider and can wait.
+    fn ask_behind<T, W>(&self, work: W) -> impl Future<Output = Result<T, String>> + use<T, W>
+    where
+        T: Send + 'static,
+        W: FnOnce(&Engine) -> Result<T, Error> + Send + 'static,
+    {
+        self.run_on(Lane::Behind, work)
+    }
+
+    /// Like `run`, for what reads the page of a title: only one that is not
+    /// kept waits for its turn to ask the provider.
+    pub fn read_page<T, W>(&self, page: Key, work: W) -> impl Future<Output = Result<T, String>> + use<T, W>
+    where
+        T: Send + 'static,
+        W: FnOnce(&Engine) -> Result<T, Error> + Send + 'static,
+    {
+        let app = self.clone();
+        let kept = self.run(move |engine| engine.has_page(page.0, page.1, &page.2));
+        async move {
+            let lane = if kept.await? { Lane::Local } else { Lane::Asked };
+            app.run_on(lane, work).await
+        }
+    }
+
+    fn run_on<T, W>(&self, lane: Lane, work: W) -> impl Future<Output = Result<T, String>> + use<T, W>
+    where
+        T: Send + 'static,
+        W: FnOnce(&Engine) -> Result<T, Error> + Send + 'static,
+    {
         let engine = self.engine.clone();
-        let job = self.pool.spawn(move || work(&engine));
+        let job = self.workers.run(lane, move || work(&engine));
         async move {
             let job = job.map_err(|_| "Too many requests at once. Try again.".to_owned())?;
             job.await.map_err(|_| "Unexpected error.".to_owned())?.map_err(say)
@@ -476,13 +521,50 @@ impl App {
         T: Send + 'static,
         W: FnOnce(&Engine) -> Result<T, Error> + Send + 'static,
     {
+        let app = self.clone();
+        self.follow(cx, move || app.run(ask()))
+    }
+
+    /// Like `watch`, for what `read_page` reads. A page kept for too long shows
+    /// at once, and its provider is asked behind it.
+    pub fn watch_page<T, W>(&self, cx: &mut Context, page: Key, mut ask: impl FnMut() -> W + 'static) -> Signal<Load<T>>
+    where
+        T: Send + 'static,
+        W: FnOnce(&Engine) -> Result<T, Error> + Send + 'static,
+    {
+        let (app, open) = (self.clone(), Arc::new(()));
+        self.follow(cx, move || {
+            app.pages.get();
+            app.renew_page(page.clone(), Arc::downgrade(&open));
+            app.read_page(page.clone(), ask())
+        })
+    }
+
+    /// Nothing is asked once the page is no longer `open`. Asked before that,
+    /// the answer serves whatever shows the page by then.
+    fn renew_page(&self, page: Key, open: Weak<()>) {
+        let (source, kind, id) = page.clone();
+        let renewed = self.ask(move |engine| Ok(open.strong_count() > 0 && engine.renew_page(source, kind, &id)?));
+        self.when(renewed, move |app, changed| {
+            // A failure leaves the page as it was: nothing to report.
+            if changed == Ok(true) {
+                app.pages.update(|pages| *pages += 1);
+                app.look_around_again(&page);
+            }
+        });
+    }
+
+    fn follow<T, F>(&self, cx: &mut Context, mut start: impl FnMut() -> F + 'static) -> Signal<Load<T>>
+    where
+        T: 'static,
+        F: Future<Output = Result<T, String>> + 'static,
+    {
         let answer = cx.state(Load::Wait);
-        let (app, tasks, turn) = (self.clone(), cx.tasks(), Rc::new(Cell::new(0_u64)));
+        let (tasks, turn) = (cx.tasks(), Rc::new(Cell::new(0_u64)));
         let effect = self.runtime.effect(with!([answer] move || {
-            let work = ask();
+            let job = start();
             turn.set(turn.get() + 1);
             let (mine, turn, answer) = (turn.get(), turn.clone(), answer.clone());
-            let job = app.run(work);
             tasks.spawn(async move {
                 let result = job.await;
                 if turn.get() == mine {
@@ -504,12 +586,9 @@ impl App {
         work: impl FnOnce(&Engine) -> Result<T, Error> + Send + 'static,
         then: impl FnOnce(&App, T) + 'static,
     ) {
-        let (app, job) = (self.clone(), self.run(work));
-        self.tasks.spawn(async move {
-            match job.await {
-                Ok(value) => then(&app, value),
-                Err(error) => app.warn("Something went wrong", error),
-            }
+        self.attempt(work, |app, answer| match answer {
+            Ok(value) => then(app, value),
+            Err(error) => app.warn("Something went wrong", error),
         });
     }
 
@@ -519,7 +598,16 @@ impl App {
         work: impl FnOnce(&Engine) -> Result<T, Error> + Send + 'static,
         then: impl FnOnce(&App, Result<T, String>) + 'static,
     ) {
-        let (app, job) = (self.clone(), self.run(work));
+        self.when(self.run(work), then);
+    }
+
+    /// Goes on with the answer of `job`, whatever screen is shown by then.
+    pub fn when<T: 'static>(
+        &self,
+        job: impl Future<Output = Result<T, String>> + 'static,
+        then: impl FnOnce(&App, Result<T, String>) + 'static,
+    ) {
+        let app = self.clone();
         self.tasks.spawn(async move { then(&app, job.await) });
     }
 
@@ -573,11 +661,10 @@ impl App {
         self.home.turn.set(turn);
         self.attempt(
             |engine| {
-                let favorites = engine.favorites()?.into_iter().filter(|entry| entry.available);
                 Ok((
                     engine.continue_watching_kept(HOME_ROW)?,
                     engine.recent_channels(HOME_ROW)?,
-                    favorites.map(|entry| entry.item).take(HOME_ROW).collect(),
+                    engine.favorites_available(HOME_ROW)?,
                     engine.recently_added(Kind::Movie, HOME_ROW)?,
                     engine.recently_added(Kind::Series, HOME_ROW)?,
                 ))
@@ -611,17 +698,14 @@ impl App {
             return;
         }
         let turn = self.home.turn.get();
-        self.attempt(
-            |engine| engine.continue_watching(HOME_ROW),
-            move |app, answer| {
-                app.home.asking.set(false);
-                if app.home.turn.get() != turn {
-                    app.look_for_episodes();
-                } else if let Ok(continued) = answer {
-                    app.home.continued.set(continued);
-                }
-            },
-        );
+        self.when(self.ask_behind(|engine| engine.continue_watching(HOME_ROW)), move |app, answer| {
+            app.home.asking.set(false);
+            if app.home.turn.get() != turn {
+                app.look_for_episodes();
+            } else if let Ok(continued) = answer {
+                app.home.continued.set(continued);
+            }
+        });
     }
 
     // ---------------------------------------------------------- navigation --
@@ -894,25 +978,22 @@ impl App {
         }
         let asked = Instant::now();
         self.accounts_asked.borrow_mut().insert(id, asked);
-        self.attempt(
-            move |engine| engine.account(id),
-            move |app, answer| {
-                // The account changed since: another answer is to come.
-                if app.accounts_asked.borrow().get(&id) != Some(&asked) {
-                    return;
+        self.when(self.ask_behind(move |engine| engine.account(id)), move |app, answer| {
+            // The account changed since: another answer is to come.
+            if app.accounts_asked.borrow().get(&id) != Some(&asked) {
+                return;
+            }
+            let answer = match answer {
+                Ok(account) => Load::Ready(Rc::new(account)),
+                Err(error) => {
+                    app.accounts_asked.borrow_mut().remove(&id);
+                    Load::Failed(error)
                 }
-                let answer = match answer {
-                    Ok(account) => Load::Ready(Rc::new(account)),
-                    Err(error) => {
-                        app.accounts_asked.borrow_mut().remove(&id);
-                        Load::Failed(error)
-                    }
-                };
-                app.accounts.update(|accounts| {
-                    accounts.insert(id, answer);
-                });
-            },
-        );
+            };
+            app.accounts.update(|accounts| {
+                accounts.insert(id, answer);
+            });
+        });
     }
 
     /// After a source was added, or its account changed.
@@ -1013,7 +1094,7 @@ impl App {
         let Some((id, told)) = std::iter::from_fn(next).find(|(id, _)| self.has_source(*id)) else { return };
         self.syncing.set(Some((id, "Connecting to the provider".into())));
         let (sender, receiver) = bridge::channel();
-        let job = self.run(move |engine| {
+        let job = self.ask_behind(move |engine| {
             engine.sync(id, |progress| {
                 sender.send(match progress.step {
                     Step::Connecting => "Connecting to the provider",

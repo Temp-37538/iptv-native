@@ -1,7 +1,7 @@
 //! What plays in the window: the thread that runs it, and its state for the
 //! player to show.
 use crate::{
-    app::{App, Peek, Route},
+    app::{App, Key, Peek, Route},
     bridge::{self, Receiver},
     native::Place,
     with,
@@ -103,7 +103,7 @@ pub struct Playback {
     thread: RefCell<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
     /// What the thread says, with the source of what it plays.
     messages: RefCell<Option<(i64, Rc<Receiver<Message>>)>>,
-    /// Counts the pictures asked for while a window moves.
+    /// Counts the times the picture must be drawn again.
     pub redraw: Signal<u64>,
     /// What an earlier playback still says is dropped.
     turn: Cell<u64>,
@@ -148,7 +148,7 @@ impl Playback {
             window: cx.window.clone(),
             place,
             _place_restored: place_restored,
-            remote: RefCell::default(),
+            remote: RefCell::new(Arc::new(Remote::new(|| {}))),
             thread: RefCell::default(),
             messages: RefCell::default(),
             redraw: r.signal(0),
@@ -224,6 +224,19 @@ fn choose(tracks: &Signal<Vec<Track>>, id: Option<i64>) -> Option<TrackChoice> {
     remember_track(chosen.as_ref())
 }
 
+/// Has the picture drawn again for each one that comes, and a first time for
+/// the box to tell a new playback its size: without it, mpv draws nothing.
+async fn show(pictures: Receiver<()>, redraw: Signal<u64>) {
+    loop {
+        redraw.update(|count| *count += 1);
+        if pictures.next().await.is_none() {
+            return;
+        }
+        // Only the latest can be shown.
+        while pictures.ready().is_some() {}
+    }
+}
+
 impl App {
     /// Plays in the window. What was playing stops and saves first.
     pub fn play(&self, source_id: i64, name: &str, target: Target) {
@@ -234,8 +247,11 @@ impl App {
         playback.turn.set(turn);
         playback.reset(Playing { source_id, name: name.into(), target: target.clone() });
 
-        let remote = Arc::new(Remote::default());
+        let (came, pictures) = bridge::channel::<()>();
+        let remote = Arc::new(Remote::new(move || came.send(())));
         playback.remote.replace(remote.clone());
+        // Ends with `remote`.
+        self.tasks.spawn(show(pictures, playback.redraw.clone()));
         let stop = Arc::new(AtomicBool::new(false));
         let (sender, receiver) = bridge::channel::<Message>();
         let receiver = Rc::new(receiver);
@@ -350,12 +366,13 @@ impl App {
     fn look_around(&self, source_id: i64, name: String, target: Target) {
         let Target::Episode { series_id, .. } = &target else { return };
         let (series_id, playing) = (series_id.clone(), target.clone());
-        self.attempt(
-            move |engine| {
-                let series = engine.series(source_id, &series_id)?;
+        let page = (source_id, Kind::Series, series_id.clone());
+        self.when(
+            self.read_page(page, move |engine| {
+                let series = engine.series_kept(source_id, &series_id)?;
                 let (previous, next) = iptv_player::neighbors(&series, &name, &target);
                 Ok(Around { previous, next })
-            },
+            }),
             move |app, around| {
                 let same = app.playback.playing.with_untracked(|now| now.as_ref().is_some_and(|n| n.target == playing));
                 // Without them the two buttons stay off: nothing to report.
@@ -364,6 +381,15 @@ impl App {
                 }
             },
         );
+    }
+
+    /// The same once the page of a series changed, if it is the one that plays.
+    pub fn look_around_again(&self, (source, kind, id): &Key) {
+        let Some(Playing { source_id, name, target }) = self.playback.playing.get_untracked() else { return };
+        let same = matches!(&target, Target::Episode { series_id, .. } if series_id == id);
+        if same && (source_id, Kind::Series) == (*source, *kind) {
+            self.look_around(source_id, name, target);
+        }
     }
 
     /// Pauses or goes on; starts over once the end was reached.
@@ -434,5 +460,36 @@ impl App {
         while !thread.is_finished() && Instant::now() < limit {
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zgx::{reactive::Runtime, task::LocalExecutor};
+
+    #[test]
+    fn the_picture_is_drawn_again_only_when_one_came() {
+        let (came, pictures) = bridge::channel::<()>();
+        let (redraw, mut tasks) = (Runtime::new().signal(0), LocalExecutor::new());
+        tasks.spawn(show(pictures, redraw.clone()));
+        let drawn = |tasks: &mut LocalExecutor| {
+            tasks.tick();
+            redraw.get_untracked()
+        };
+        assert_eq!(drawn(&mut tasks), 1, "a new playback learns its size");
+        assert_eq!(drawn(&mut tasks), 1, "paused");
+        came.send(());
+        assert_eq!(drawn(&mut tasks), 2);
+        // Faster than the screen, or while a window moves.
+        std::thread::scope(|scope| {
+            scope.spawn(|| (0..100).for_each(|_| came.send(())));
+        });
+        assert_eq!(drawn(&mut tasks), 3);
+        assert_eq!(drawn(&mut tasks), 3);
+        came.send(());
+        drop(came);
+        assert_eq!(drawn(&mut tasks), 4, "the last one is shown");
+        assert!(tasks.is_empty());
     }
 }
