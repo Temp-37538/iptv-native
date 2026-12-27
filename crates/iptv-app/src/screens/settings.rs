@@ -5,19 +5,20 @@ use super::{
     parts::*,
 };
 use crate::{
-    app::{App, Peek, Route},
+    app::{App, Load, Peek, Route, Spot},
     clock,
     ui::{rgb, *},
     with,
 };
 use iptv_core::{Category, Kind, Source, SourceType};
 use std::rc::Rc;
-use zgx::compose::prelude::*;
+use zgx::{compose::prelude::*, reactive::Signal};
 
 /// What sets a part apart from the next.
 const BETWEEN_PARTS: f32 = 72.;
 
 pub fn screen(app: &App, cx: &mut Context) -> View {
+    let list = hidden_categories(app, cx);
     let sources = keyed(
         with!([app] move || app.sources.with(|all| all.iter().cloned().map(ById).collect())),
         with!([app] move |ById(source), _| source_card(&app, source)),
@@ -40,13 +41,14 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
                 .gap(BETWEEN_PARTS)
                 .items_stretch()
                 .child(part("Playback", playback(app)))
-                .child(part("Content", hidden(app, cx))),
+                .child(part("Content", hidden(app, list.clone()))),
         ))
         .reactive_style(with!([app] move || match in_two(&app) {
             true => Styles::new().w_full().flex_row().items_start().gap(120.),
             false => Styles::new().w_full().max_w(820.).flex_col().items_stretch().gap(BETWEEN_PARTS),
         }));
-    page(cx.state(0.), column().gap(56.).items_start().child(page_title("Settings")).child(parts))
+    let content = column().gap(56.).items_start().child(page_title("Settings")).child(parts);
+    page_to_come(app, move || !list.with(Load::waits), app.offset(Spot::Settings), content)
 }
 
 /// The parts are side by side where one column would leave half the window
@@ -81,7 +83,7 @@ fn source_card(app: &App, source: Source) -> View {
         None => "catalog not downloaded yet".into(),
     };
     let status = text_signal(with!([app] move || match app.account(id) {
-        crate::app::Load::Ready(account) => match account.as_ref() {
+        Load::Ready(account) => match account.as_ref() {
             Some(account) => {
                 let limit = account.max_connections.map(|most| match most {
                     1 => " · 1 screen at a time".to_owned(),
@@ -91,8 +93,8 @@ fn source_card(app: &App, source: Source) -> View {
             }
             None => String::new(),
         },
-        crate::app::Load::Wait => "Checking the account".into(),
-        crate::app::Load::Failed(error) => error,
+        Load::Wait => "Checking the account".into(),
+        Load::Failed(error) => error,
     }));
     let remove = coded_button(Icon::Trash, "Delete", DANGER).on_click(with!([app, source] move || {
         app.deleting.set(Some(source.clone()));
@@ -163,14 +165,10 @@ fn playback(app: &App) -> View {
     )
 }
 
-fn hidden(app: &App, cx: &mut Context) -> View {
-    let lock = toggle(
-        "Adult lock",
-        "Removes adult categories everywhere, search included. A code turns it off.",
-        with!([app] move || app.settings.with(|settings| settings.adult_lock)),
-        with!([app] move || app.toggle_adult_lock()),
-    );
-    let list = app.watch(cx, with!([app] move || {
+type Hidden = Signal<Load<Vec<(Kind, Category)>>>;
+
+fn hidden_categories(app: &App, cx: &mut Context) -> Hidden {
+    app.watch(cx, with!([app] move || {
         app.version.get();
         let source = app.source.get();
         move |engine: &iptv_core::Engine| {
@@ -182,7 +180,16 @@ fn hidden(app: &App, cx: &mut Context) -> View {
             }
             Ok(all)
         }
-    }));
+    }))
+}
+
+fn hidden(app: &App, list: Hidden) -> View {
+    let lock = toggle(
+        "Adult lock",
+        "Removes adult categories everywhere, search included. A code turns it off.",
+        with!([app] move || app.settings.with(|settings| settings.adult_lock)),
+        with!([app] move || app.toggle_adult_lock()),
+    );
     let lines = loaded(
         list,
         with!([app] move |list: Rc<Vec<(Kind, Category)>>, _| {

@@ -172,11 +172,32 @@ impl Route {
     }
 }
 
+/// What scrolls and is found again where it was left, until the app closes.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub enum Spot {
+    Sidebar,
+    Home,
+    /// A row of the home page, by its title.
+    HomeRow(&'static str),
+    Source,
+    Favorites,
+    WatchLater,
+    Settings,
+    Title(Key),
+    Channel,
+}
+
 /// What a worker answers, for a screen to show.
 pub enum Load<T> {
     Wait,
     Ready(Rc<T>),
     Failed(String),
+}
+
+impl<T> Load<T> {
+    pub fn waits(&self) -> bool {
+        matches!(self, Self::Wait)
+    }
 }
 
 impl<T> Clone for Load<T> {
@@ -213,12 +234,58 @@ pub struct Shelf {
     /// Typed above the categories, and above the titles of one.
     pub filter: Signal<String>,
     pub search: Signal<String>,
+    pub search_offset: Signal<f32>,
+    /// The channel last watched and its category, which brings it in sight.
+    pub reveal: Rc<RefCell<Option<(String, String)>>>,
+    tab: Rc<RefCell<Tab>>,
     pub loaded: Signal<bool>,
     pub error: Signal<Option<String>>,
     complete: Rc<Cell<bool>>,
     busy: Rc<Cell<bool>>,
     /// Answers to an earlier choice are dropped.
     turn: Rc<Cell<u64>>,
+}
+
+/// Where a part of the catalogue was left, for its link in the sidebar.
+struct Tab {
+    /// Its categories, or the titles of one.
+    list: Route,
+    /// The page of the title opened from there.
+    title: Option<Route>,
+}
+
+impl Tab {
+    fn new(kind: Kind) -> Self {
+        Self { list: Route::Browse(kind), title: None }
+    }
+
+    /// `route` shows after `before`.
+    fn follow(&mut self, before: &Route, route: &Route) {
+        match route {
+            Route::Browse(_) | Route::Category { .. } => *self = Self { list: route.clone(), title: None },
+            // One opened from another screen is not of this part.
+            Route::Title(_) if *before == self.list || self.title.as_ref() == Some(before) => {
+                self.title = Some(route.clone());
+            }
+            Route::Channel { category: Some((id, name)), .. } => {
+                let list = Route::Category { kind: Kind::Live, id: id.clone(), name: name.clone() };
+                *self = Self { list, title: None };
+            }
+            _ => {}
+        }
+    }
+
+    /// Where its link leads from `now`: to where it was left, then a step up
+    /// each time, to its categories.
+    fn open(&self, kind: Kind, now: &Route) -> Route {
+        if *now == self.list {
+            return Route::Browse(kind);
+        }
+        match &self.title {
+            Some(title) if title != now => title.clone(),
+            _ => self.list.clone(),
+        }
+    }
 }
 
 pub struct Shared {
@@ -270,6 +337,7 @@ pub struct Shared {
 
     pub home: Home,
     shelves: [Shelf; 3],
+    offsets: RefCell<HashMap<Spot, Signal<f32>>>,
     pub query: Signal<String>,
     pub query_kind: Signal<Option<Kind>>,
     pub search_offset: Signal<f32>,
@@ -278,6 +346,8 @@ pub struct Shared {
     /// Bumped when a film or an episode is asked for: its page brings the
     /// player in sight.
     pub title_asked: Signal<u64>,
+    /// The last of these the page answered.
+    pub title_shown: Cell<u64>,
 }
 
 #[derive(Clone)]
@@ -308,6 +378,9 @@ impl App {
             categories_offset: r.signal(0.),
             filter: r.signal(String::new()),
             search: r.signal(String::new()),
+            search_offset: r.signal(0.),
+            reveal: Rc::default(),
+            tab: Rc::new(RefCell::new(Tab::new(kind))),
             loaded: r.signal(false),
             error: r.signal(None),
             complete: Rc::default(),
@@ -317,7 +390,7 @@ impl App {
         let playback = Playback::new(cx, settings.volume as f32);
         let app = Self(Rc::new(Shared {
             pool: BackgroundPool::new(4, 256).map_err(|error| error.to_string())?,
-            route: r.signal(route),
+            route: r.signal(route.clone()),
             channel: r.signal(None),
             history: RefCell::default(),
             ahead: RefCell::default(),
@@ -350,11 +423,13 @@ impl App {
                 asking: Cell::new(false),
             },
             shelves: [shelf(Kind::Live), shelf(Kind::Movie), shelf(Kind::Series)],
+            offsets: RefCell::default(),
             query: r.signal(String::new()),
             query_kind: r.signal(None),
             search_offset: r.signal(0.),
             playback,
             title_asked: r.signal(0),
+            title_shown: Cell::new(0),
             setup: Setup::new(r),
             engine,
             images,
@@ -362,6 +437,7 @@ impl App {
             viewport: cx.viewport.clone(),
             runtime: r.clone(),
         }));
+        app.follow_tab(&Route::Home, &route);
         app.refresh_lists();
         app.refresh_home();
         if !app.set_up_if_needed()
@@ -550,10 +626,44 @@ impl App {
 
     // ---------------------------------------------------------- navigation --
 
+    /// How far a page, or a row of one, is scrolled.
+    pub fn offset(&self, spot: Spot) -> Signal<f32> {
+        self.offsets.borrow_mut().entry(spot).or_insert_with(|| self.runtime.signal(0.)).clone()
+    }
+
+    /// Opens `route`, from its top for the page of a title or a channel.
     pub fn go(&self, route: Route) {
         if self.route.get_untracked() == route {
             return;
         }
+        match &route {
+            Route::Title(item) => self.offset(Spot::Title(key(item))).set(0.),
+            Route::Channel { .. } => self.offset(Spot::Channel).set(0.),
+            _ => false,
+        };
+        self.visit(route);
+    }
+
+    /// Opens a part of the catalogue where it was left. From there, goes up to
+    /// its categories.
+    pub fn open_tab(&self, kind: Kind) {
+        let now = self.route.get_untracked();
+        let route = self.shelf(kind).tab.borrow().open(kind, &now);
+        if route != now {
+            self.visit(route);
+        }
+    }
+
+    fn follow_tab(&self, before: &Route, route: &Route) {
+        let kind = match route {
+            Route::Browse(kind) | Route::Category { kind, .. } => *kind,
+            Route::Title(item) | Route::Channel { item, .. } => item.kind,
+            _ => return,
+        };
+        self.shelf(kind).tab.borrow_mut().follow(before, route);
+    }
+
+    fn visit(&self, route: Route) {
         let current = self.left();
         self.ahead.borrow_mut().clear();
         self.history.borrow_mut().push(current);
@@ -573,6 +683,13 @@ impl App {
     /// channel starts with its page too.
     pub fn show(&self, route: Route) {
         self.keep_pip(&route);
+        let before = self.route.get_untracked();
+        if let (Route::Channel { item, category: Some((id, _)) }, Some(now)) = (&before, self.channel.get_untracked())
+            && now.id != item.id
+        {
+            self.shelf(Kind::Live).reveal.replace(Some((id.clone(), now.id.clone())));
+        }
+        self.follow_tab(&before, &route);
         match &route {
             Route::Channel { item, .. } => self.watch_channel(item.clone()),
             _ => {
@@ -688,7 +805,9 @@ impl App {
     }
 
     pub fn search_in(&self, kind: Option<Kind>) {
-        self.query_kind.set(kind);
+        if self.query_kind.set(kind) {
+            self.search_offset.set(0.);
+        }
         self.go(Route::Search);
     }
 
@@ -728,6 +847,7 @@ impl App {
             shelf.category.set(None);
             shelf.categories_offset.set(0.);
         }
+        self.offset(Spot::Source).set(0.);
         match self.route.get_untracked() {
             Route::Title(_) | Route::AddSource(_) => {
                 self.show(if id.is_some() { Route::Source } else { Route::Home });
@@ -741,9 +861,15 @@ impl App {
             Route::Channel { .. } => self.show(Route::Browse(Kind::Live)),
             _ => {}
         }
+        self.shelves.iter().for_each(|shelf| self.forget_tab(shelf));
         self.source.set(id);
         self.keep_place();
         self.reload();
+    }
+
+    fn forget_tab(&self, shelf: &Shelf) {
+        shelf.tab.replace(Tab::new(shelf.kind));
+        shelf.reveal.take();
     }
 
     pub fn refresh_sources(&self) {
@@ -944,6 +1070,7 @@ impl App {
     pub fn choose_category(&self, shelf: &Shelf, id: &str) {
         if shelf.category.set(Some(id.to_owned())) {
             shelf.search.set(String::new());
+            shelf.search_offset.set(0.);
             self.reload_shelf(shelf);
         }
     }
@@ -978,6 +1105,11 @@ impl App {
         if !shelf.busy.get() && !shelf.complete.get() {
             self.read_shelf(shelf, shelf.items.with_untracked(Vec::len) as u64, PAGE);
         }
+    }
+
+    /// Whether all its titles are read.
+    pub fn is_whole(&self, shelf: &Shelf) -> bool {
+        shelf.complete.get()
     }
 
     /// Puts `limit` titles in the place of those from `offset` on.
@@ -1073,6 +1205,8 @@ impl App {
 
     pub fn adult_lock_changed(&self, settings: Settings) {
         self.settings.set(settings);
+        // The category or the title left may be locked now.
+        self.shelves.iter().for_each(|shelf| self.forget_tab(shelf));
         self.reload();
     }
 
@@ -1109,5 +1243,68 @@ pub trait Peek<T> {
 impl<T: Clone + 'static> Peek<T> for Signal<T> {
     fn get_untracked(&self) -> T {
         self.with_untracked(T::clone)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn category(kind: Kind) -> Route {
+        Route::Category { kind, id: "4".into(), name: "Drama".into() }
+    }
+
+    fn title(id: &str) -> Route {
+        let (image, number, added, rating) = (None, None, None, None);
+        let (id, name) = (id.to_owned(), id.to_owned());
+        Route::Title(Rc::new(Item {
+            source_id: 1,
+            kind: Kind::Movie,
+            id,
+            name,
+            image,
+            number,
+            added,
+            rating,
+            archive_days: 0,
+        }))
+    }
+
+    #[test]
+    fn a_tab_opens_where_it_was_left_then_goes_up() {
+        let (browse, category, film) = (Route::Browse(Kind::Movie), category(Kind::Movie), title("heat"));
+        let mut tab = Tab::new(Kind::Movie);
+        assert_eq!(tab.open(Kind::Movie, &Route::Home), browse);
+        tab.follow(&browse, &category);
+        assert_eq!(tab.open(Kind::Movie, &Route::Settings), category);
+        assert_eq!(tab.open(Kind::Movie, &category), browse);
+        tab.follow(&category, &film);
+        assert_eq!(tab.open(Kind::Movie, &Route::Settings), film);
+        assert_eq!(tab.open(Kind::Movie, &film), category);
+        tab.follow(&film, &category);
+        assert_eq!(tab.open(Kind::Movie, &Route::Settings), category);
+    }
+
+    #[test]
+    fn a_title_opened_elsewhere_leaves_the_tab_alone() {
+        let (category, film) = (category(Kind::Movie), title("heat"));
+        let mut tab = Tab::new(Kind::Movie);
+        tab.follow(&Route::Home, &category);
+        tab.follow(&Route::Favorites, &film);
+        assert_eq!(tab.open(Kind::Movie, &film), category);
+        assert_eq!(tab.open(Kind::Movie, &Route::Favorites), category);
+    }
+
+    #[test]
+    fn a_channel_leads_back_to_its_category() {
+        let Route::Title(item) = title("one") else { unreachable!() };
+        let channel = Route::Channel { item: item.clone(), category: Some(("4".into(), "Drama".into())) };
+        let mut tab = Tab::new(Kind::Live);
+        tab.follow(&Route::Browse(Kind::Live), &channel);
+        assert_eq!(tab.open(Kind::Live, &channel), category(Kind::Live));
+        // Opened from the favourites, it is of no category.
+        let alone = Route::Channel { item, category: None };
+        tab.follow(&Route::Favorites, &alone);
+        assert_eq!(tab.open(Kind::Live, &alone), category(Kind::Live));
     }
 }

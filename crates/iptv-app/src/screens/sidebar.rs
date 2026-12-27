@@ -5,7 +5,7 @@ use super::{
     shell::{SIDEBAR_FOLDED, SIDEBAR_WIDTH},
 };
 use crate::{
-    app::{App, Load, Peek, Route},
+    app::{App, Load, Peek, Route, Spot},
     clock,
     glide::smooth,
     motion::{Ease, follow, opening},
@@ -68,7 +68,7 @@ pub fn sidebar(app: &App) -> View {
         let inside = with!([open] move || {
             Styles::new().w(if open.get() > 0. { SIDEBAR_WIDTH } else { SIDEBAR_FOLDED })
         });
-        let offset = cx.state(0.);
+        let offset = app.offset(Spot::Sidebar);
         let links = scroll(offset.clone())
             .scrollbar_style(edge_bar())
             .w_full()
@@ -259,7 +259,7 @@ fn links_of(app: &App, kind: Kind, [browse, search]: [&'static str; 2], cx: &mut
     let browse = menu_button(browse, LINK_HEIGHT)
         .reactive_style(with!([browsing] move || lit(browsing())))
         .child(name(browse))
-        .on_click(with!([app] move || app.go(Route::Browse(kind))));
+        .on_click(with!([app] move || app.open_tab(kind)));
     let search = menu_button(search, LINK_HEIGHT)
         .reactive_style(with!([searching] move || lit(searching())))
         .child(name(search))

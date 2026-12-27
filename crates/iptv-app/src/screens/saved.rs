@@ -4,7 +4,7 @@ use super::{
     parts::*,
 };
 use crate::{
-    app::{App, List, Load},
+    app::{App, List, Load, Spot},
     clock,
     media::picture,
     ui::{rgb, *},
@@ -40,6 +40,7 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
         with!([answer] move || matches!(answer.get(), Load::Ready(entries) if entries.is_empty())),
         move |none, _| none.then(|| nothing(list)),
     );
+    let ready = with!([answer] move || !answer.with(Load::waits));
     let lines = loaded(
         answer,
         with!([app] move |entries: Rc<Vec<Listed>>, _| {
@@ -54,6 +55,7 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
             in_columns(columns, count, cell)
         }),
     );
+    let spot = if favorites { Spot::Favorites } else { Spot::WatchLater };
     let content = column().gap(24.).items_stretch().child(page_header(list.title(), text_signal(about))).child(lines);
     div()
         .relative()
@@ -62,7 +64,7 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
         .h_full()
         .items_stretch()
         .child(nothing.absolute().left(0.).top(0.).w_full().h_full())
-        .child(page(cx.state(0.), content))
+        .child(page_to_come(app, ready, app.offset(spot), content))
 }
 
 /// Said in the middle of the whole page, its title aside.
