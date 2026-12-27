@@ -1,7 +1,7 @@
 //! A part of the catalogue: the page of its categories, and the page of one
 //! category with its titles.
 use super::{
-    cards::{grid, kind_icon, kind_name, tile_rows, waiting_grid},
+    cards::{bring_in_sight, grid, kind_icon, kind_name, tile_rows, waiting_grid},
     parts::*,
 };
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
     with,
 };
 use iptv_core::{Category, Item, Kind};
-use std::{rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc, time::Duration};
 use zgx::{compose::prelude::*, reactive::Signal, theme::mix};
 
 const LINE: f32 = 44.;
@@ -355,9 +355,32 @@ pub fn category(app: &App, kind: Kind, id: String, name: String, cx: &mut Contex
         _ => kind_name(kind).to_owned(),
     };
 
+    // The channel watched is found again, however far it is in the list.
+    cx.retain(app.runtime.effect(with!([app, shelf] move || {
+        let Some((category, wanted)) = shelf.reveal.borrow().clone() else { return };
+        if Some(category) != shelf.category.get() {
+            return;
+        }
+        let at = shelf.items.with(|items| items.iter().position(|item| item.id == wanted));
+        app.runtime.untracked(|| match at {
+            Some(at) => bring_in_sight(&app, kind, at, &shelf.offset),
+            None => app.more(&shelf),
+        });
+        if at.is_some() || app.is_whole(&shelf) {
+            shelf.reveal.take();
+        }
+    })));
+
     // Kept with the category: back from a title finds the same results.
     let query = shelf.search.clone();
     let wanted = settled(app, &query, cx);
+    let first = Cell::new(true);
+    cx.retain(app.runtime.effect(with!([shelf] move || {
+        shelf.search.with(|_| ());
+        if !first.replace(false) {
+            shelf.search_offset.set(0.);
+        }
+    })));
     let found = app.watch(
         cx,
         with!([app, wanted, id] move || {
@@ -371,8 +394,8 @@ pub fn category(app: &App, kind: Kind, id: String, name: String, cx: &mut Contex
     );
     let body = switch(
         with!([wanted] move || wanted.with(|wanted| is_search(wanted))),
-        with!([app, shelf] move |searching, cx| match searching {
-            true => matches(&app, kind, found.clone(), cx),
+        with!([app, shelf] move |searching, _| match searching {
+            true => matches(&app, kind, found.clone(), shelf.search_offset.clone()),
             false => filling(titles(&app, &shelf)),
         }),
     );
@@ -415,7 +438,8 @@ fn settled(app: &App, query: &Signal<String>, cx: &mut Context) -> Signal<String
     settled
 }
 
-fn matches(app: &App, kind: Kind, found: Signal<Load<Vec<Item>>>, cx: &mut Context) -> View {
+fn matches(app: &App, kind: Kind, found: Signal<Load<Vec<Item>>>, offset: Signal<f32>) -> View {
+    let ready = with!([found] move || !found.with(Load::waits));
     let results = loaded(
         found,
         with!([app] move |found: Rc<Vec<Item>>, _| {
@@ -425,7 +449,7 @@ fn matches(app: &App, kind: Kind, found: Signal<Load<Vec<Item>>>, cx: &mut Conte
             tile_rows(&app, kind, found.iter().cloned().map(Rc::new).collect())
         }),
     );
-    let offset = cx.state(0.);
+    let results = held(app, ready, &offset, results);
     let page = scroll(offset.clone()).scrollbar_style(edge_bar()).w_full().flex_grow(1.).flex_basis(0.);
     smooth(offset, page.child(results.px(40.)))
 }

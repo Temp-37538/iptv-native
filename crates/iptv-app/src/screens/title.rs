@@ -1,5 +1,6 @@
 //! The page of a film or a series.
 use super::{
+    browse::filling,
     cards::{content_width, kind_icon, placeholder},
     header,
     parts::{NARROW, copy_link, counted, ghost, page_title, section_title},
@@ -7,7 +8,7 @@ use super::{
     shell::TITLE_BAR,
 };
 use crate::{
-    app::{App, Load, Peek, key},
+    app::{App, Load, Peek, Spot, key},
     media::picture,
     motion::{Ease, QUICK, pulsing, watch_pointer, while_on},
     ui::{rgb, *},
@@ -18,7 +19,7 @@ use iptv_core::{
     progress::{NextKind, episode_label},
     time::timestamp,
 };
-use std::{collections::HashMap, rc::Rc};
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 use zgx::{
     compose::{RowAlign, ScrollIntoView, prelude::*, switch_keeping_focus},
     reactive::Signal,
@@ -86,7 +87,10 @@ fn newest<T: 'static>(first: &Rc<T>, latest: &Signal<Load<T>>) -> impl Fn() -> R
 }
 
 pub fn screen(app: &App, item: Rc<Item>, cx: &mut Context) -> View {
-    let offset = cx.state(0.);
+    let (offset, top) = (app.offset(Spot::Title(key(&item))), cx.state(0.));
+    let waiting = move || page(top.clone(), waiting_title());
+    // The page scrolls once it has its content: shorter, it would lose its
+    // place.
     let body = match item.kind {
         Kind::Series => {
             let show = app.watch_page(
@@ -104,9 +108,11 @@ pub fn screen(app: &App, item: Rc<Item>, cx: &mut Context) -> View {
                 }),
             );
             loaded_or(
-                waiting_title,
+                waiting,
                 first(app, &show, cx),
-                with!([app, item, offset] move |first: Rc<Show>, _| series_page(&app, &item, &first, &show, &offset)),
+                with!([app, item] move |first: Rc<Show>, _| {
+                    page(offset.clone(), series_page(&app, &item, &first, &show, &offset))
+                }),
             )
         }
         _ => {
@@ -123,13 +129,15 @@ pub fn screen(app: &App, item: Rc<Item>, cx: &mut Context) -> View {
                 }),
             );
             loaded_or(
-                waiting_title,
+                waiting,
                 first(app, &film, cx),
-                with!([app, item] move |first: Rc<Film>, _| film_page(&app, &item, &first, &film)),
+                with!([app, item] move |first: Rc<Film>, _| {
+                    page(offset.clone(), film_page(&app, &item, &first, &film))
+                }),
             )
         }
     };
-    page(offset, body)
+    filling(body)
 }
 
 fn non_empty<'a>(first: &'a str, second: &'a str) -> &'a str {
@@ -261,10 +269,15 @@ fn watched(app: &App) -> View {
         }))
         // Asked for from further down the page, or gone under the poster.
         .on_mount(with!([app] move |player| {
-            let node = player.clone();
+            let (node, first) = (player.clone(), Cell::new(true));
             player.retain(app.runtime.effect(with!([app] move || {
-                app.title_asked.get();
+                let asked = app.title_asked.get();
                 picture_size(&app);
+                // Shown again as it was left: the page stays where it is.
+                if app.title_shown.replace(asked) == asked && first.replace(false) {
+                    return;
+                }
+                first.set(false);
                 let node = node.clone();
                 // Once it has its place in the page.
                 app.tasks.spawn(async move {

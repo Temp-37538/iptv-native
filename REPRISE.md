@@ -32,6 +32,7 @@ Tout le travail part de `main`, où les PR 1 à 39 sont fusionnées. Chaque nouv
 - Le guide des programmes (EPG) n'est pas affiché ; `Engine::guide` et `Target::CatchUp` restent pour y revenir.
 - Sans playlist, l'appli n'est pas accessible : `setup.rs` et `screens/welcome.rs` en font ajouter une, puis comptent les titres lus. Le chargement coupé, ou l'appli fermée avant la fin, reprend au même écran.
 - Un film ou un épisode se lit dans sa fiche, une chaîne dans sa page (`screens/channel.rs`). Le picture in picture (`screens/pip.rs`) continue la même lecture dans une petite fenêtre.
+- Chaque lien de la barre latérale rouvre sa partie là où elle a été laissée ; un nouveau clic remonte de la fiche à la catégorie, puis aux catégories. Toute page qui défile prend sa position dans `App::offset`, qui survit au changement de thème et s'oublie à la fermeture. Une chaîne quittée n'est jamais relancée : sa catégorie s'ouvre avec elle en vue.
 - Le volume, la langue et les sous-titres choisis sont repris au contenu suivant.
 - Le verrou adulte se retire avec le code à 4 chiffres choisi en le posant (`screens/adult_lock.rs`), gardé dans le coffre. Code oublié : le mot de passe d'une playlist, ou son adresse M3U complète.
 - Sous le verrou, un titre dont la catégorie n'a pas de nom chez le fournisseur est caché aussi.

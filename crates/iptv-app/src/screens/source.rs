@@ -1,7 +1,7 @@
 //! The way into one source: its parts, and what was kept from it.
 use super::{cards::content_width, home::subscription, parts::*, saved};
 use crate::{
-    app::{App, List, Load, Route},
+    app::{App, List, Load, Route, Spot},
     motion::{Ease, QUICK, watch_pointer, while_on},
     ui::{rgb, *},
     with,
@@ -69,12 +69,15 @@ pub fn screen(app: &App, cx: &mut Context) -> View {
         let wide = app.viewport.get().0 >= WIDE;
         if wide { Styles::new().flex_row().gap(40.) } else { Styles::new().flex_col().gap(40.) }
     });
+    let [later, favorites] = [List::WatchLater, List::Favorites].map(|list| kept(app, list, cx));
     let lists = div()
         .w_full()
         .reactive_style(lists)
-        .child(preview(app, List::WatchLater, "Nothing saved to Watch Later yet.", cx))
-        .child(preview(app, List::Favorites, "No favorites saved yet.", cx));
-    page(cx.state(0.), column().gap(40.).items_stretch().child(header).child(parts).child(lists))
+        .child(preview(app, List::WatchLater, "Nothing saved to Watch Later yet.", later.clone()))
+        .child(preview(app, List::Favorites, "No favorites saved yet.", favorites.clone()));
+    let ready = move || !later.with(Load::waits) && !favorites.with(Load::waits);
+    let content = column().gap(40.).items_stretch().child(header).child(parts).child(lists);
+    page_to_come(app, ready, app.offset(Spot::Source), content)
 }
 
 /// A part of the source: orange under the pointer, its arrow a little ahead.
@@ -121,9 +124,11 @@ fn entry(symbol: Icon, title: &'static str, about: &'static str, open: Box<dyn F
     })
 }
 
-/// The last titles of a list, from this source only.
-fn preview(app: &App, list: List, nothing: &'static str, cx: &mut Context) -> View {
-    let kept: Signal<Load<Vec<Listed>>> = app.watch(
+type Kept = Signal<Load<Vec<Listed>>>;
+
+/// The titles of a list from this source only.
+fn kept(app: &App, list: List, cx: &mut Context) -> Kept {
+    app.watch(
         cx,
         with!([app] move || {
             app.version.get();
@@ -134,7 +139,11 @@ fn preview(app: &App, list: List, nothing: &'static str, cx: &mut Context) -> Vi
                 Ok(all)
             }
         }),
-    );
+    )
+}
+
+/// The last titles of a list.
+fn preview(app: &App, list: List, nothing: &'static str, kept: Kept) -> View {
     let count = with!([kept] move || match kept.get() {
         Load::Ready(all) => format!("({})", all.len()),
         _ => String::new(),

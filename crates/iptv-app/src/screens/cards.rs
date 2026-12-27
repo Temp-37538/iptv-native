@@ -1,5 +1,8 @@
 //! Posters, channels, and the grids they fill.
-use super::shell::{MARGINS, main_width};
+use super::{
+    header::HEIGHT,
+    shell::{MARGINS, TITLE_BAR, main_width},
+};
 use crate::{
     app::{App, List, Route, key},
     glide::smooth,
@@ -343,6 +346,23 @@ pub fn grid(
     .flex_basis(0.)
 }
 
+/// What a category's page has above its tiles, and a little more.
+const ABOVE_TILES: f32 = TITLE_BAR + HEIGHT + 220.;
+
+/// Scrolls the grid to the tile `at`, no further than it takes.
+pub fn bring_in_sight(app: &App, kind: Kind, at: usize, offset: &Signal<f32>) {
+    let grid = Grid::of(app, kind);
+    let height = app.viewport.get().1 - ABOVE_TILES;
+    offset.update(|offset| {
+        *offset = nearest(*offset, (at / grid.columns) as f32 * grid.row_height(), grid.row_height(), height)
+    });
+}
+
+/// The offset nearest to `offset` that shows a row whole in `height`.
+fn nearest(offset: f32, top: f32, row: f32, height: f32) -> f32 {
+    offset.max(top + row - height).min(top)
+}
+
 /// The tiles of a category that loads.
 pub fn waiting_grid(app: &App, kind: Kind) -> View {
     let grid = Grid::of(app, kind);
@@ -382,6 +402,15 @@ mod tests {
         let windows = [940., 1024., 1280., 1536., 1920., 2560.];
         assert_eq!(windows.map(|window| columns(Kind::Movie, window)), [4, 5, 6, 6, 8, 10]);
         assert_eq!(windows.map(|window| columns(Kind::Live, window)), [4, 5, 6, 8, 10, 12]);
+    }
+
+    #[test]
+    fn a_tile_comes_in_sight_by_the_shortest_way() {
+        // Already there, above, below, and in too low a window.
+        assert_eq!(nearest(100., 200., 150., 500.), 100.);
+        assert_eq!(nearest(1000., 200., 150., 500.), 200.);
+        assert_eq!(nearest(0., 900., 150., 500.), 550.);
+        assert_eq!(nearest(0., 900., 150., 100.), 900.);
     }
 
     #[test]
