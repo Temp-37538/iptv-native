@@ -9,7 +9,8 @@ use iptv_core::{
 use serde_json::{Value, json};
 use std::{
     ops::ControlFlow::{Break, Continue},
-    sync::Arc,
+    sync::{Arc, mpsc::channel},
+    time::Duration,
 };
 use support::*;
 
@@ -447,8 +448,11 @@ fn addresses_are_built_for_the_player() {
 fn pages_are_kept_and_survive_an_absent_provider() {
     let bench = bench();
     let id = bench.source();
+    let has_page = || bench.engine.has_page(id, Kind::Series, "301").unwrap();
+    assert!(!has_page());
     let series = bench.engine.series(id, "301").unwrap();
     assert_eq!(series.episodes().count(), 4);
+    assert!(has_page());
     bench.engine.series(id, "301").unwrap();
     assert_eq!(bench.provider.requests(), ["get_series_info"], "the second time comes from the database");
 }
@@ -467,6 +471,7 @@ fn a_film_without_a_page_opens_with_what_the_catalogue_says() {
         bench.provider.set("get_vod_info", reply);
         let movie = bench.engine.movie(id, "203").unwrap();
         assert_eq!((movie.details.name.as_str(), movie.extension.as_str()), ("Spider-Man", "mp4"));
+        assert!(!bench.engine.has_page(id, Kind::Movie, "203").unwrap());
         assert!(bench.engine.address(id, &target).unwrap().reveal().ends_with("/203.mp4"));
         assert!(matches!(
             bench.engine.movie(id, "999"),
@@ -585,6 +590,7 @@ fn a_silent_provider_is_waited_for_once() {
     // The pages kept are old enough to be asked for again.
     let database = rusqlite::Connection::open(bench.folder.path().join("iptv.db")).unwrap();
     assert_eq!(database.execute("UPDATE details SET fetched_at = 0", []).unwrap(), 2);
+    assert!(!engine.has_page(id, Kind::Series, "301").unwrap());
     bench.provider.requests();
     bench.provider.set("get_series_info", Reply::Silence);
 
@@ -737,6 +743,7 @@ fn an_m3u_file_is_browsed_and_played() {
     assert_eq!(engine.address(id, &channel).unwrap().reveal(), "http://cdn.example/1.ts?token=abc");
     assert!(engine.guide(id, &first(Kind::Live).id, 3).unwrap().is_empty());
     assert_eq!(engine.movie(id, &first(Kind::Movie).id).unwrap().details.name, "Heat");
+    assert!(engine.has_page(id, Kind::Movie, &first(Kind::Movie).id).unwrap(), "a file has nothing more to give");
 
     let show = engine.series(id, &first(Kind::Series).id).unwrap();
     let episodes: Vec<_> = show.episodes().map(|(_, e)| (e.number, e.title.clone(), e.id.clone())).collect();
@@ -827,6 +834,63 @@ fn the_catalogue_stays_readable_during_a_synchronisation() {
 }
 
 #[test]
+fn reads_answer_while_a_write_waits_for_the_database() {
+    let bench = bench();
+    let id = bench.source();
+    bench.engine.set_favorite(id, Kind::Movie, "201", true).unwrap();
+    // As a catalogue being saved, for as long as the test wants.
+    let saving = rusqlite::Connection::open(bench.folder.path().join("iptv.db")).unwrap();
+    saving.execute_batch("BEGIN IMMEDIATE; DELETE FROM items").unwrap();
+    std::thread::scope(|scope| {
+        let (engine, (waits, waiting), (answer, answered)) = (&bench.engine, channel(), channel());
+        let write = scope.spawn(move || {
+            engine.update_settings(|settings| {
+                waits.send(()).unwrap();
+                settings.volume = 40.;
+            })
+        });
+        waiting.recv().unwrap();
+        scope.spawn(move || {
+            assert_eq!(engine.sources().unwrap().len(), 1);
+            assert!(!engine.needs_sync(id).unwrap());
+            assert!(engine.has_catalog(id).unwrap());
+            assert_eq!(engine.categories(id, Kind::Live).unwrap().len(), 2);
+            assert_eq!(engine.items(&all(id, Kind::Movie)).unwrap().len(), 4);
+            assert_eq!(engine.search(id, "film", &Kind::ALL, 10).unwrap().len(), 0);
+            assert_eq!(engine.favorites().unwrap().len(), 1);
+            assert!(engine.continue_watching_kept(10).unwrap().is_empty());
+            assert!(engine.recent_channels(10).unwrap().is_empty());
+            assert_eq!(engine.settings().unwrap().volume, 100.);
+            answer.send(()).unwrap();
+        });
+        // Less than a write waits before it gives up.
+        let answered = answered.recv_timeout(Duration::from_secs(5));
+        let waited = !write.is_finished();
+        saving.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(write.join().unwrap().unwrap().volume, 40.);
+        assert!(answered.is_ok(), "a read waited for the write");
+        assert!(waited, "the write had nothing to wait for");
+    });
+    assert_eq!(bench.engine.settings().unwrap().volume, 40.);
+}
+
+#[test]
+fn a_read_sees_the_write_just_made() {
+    let bench = bench();
+    let id = bench.source();
+    let engine = &bench.engine;
+    let film = Target::Movie { id: "201".into() };
+    for turn in 1..=50 {
+        engine.update_settings(|settings| settings.volume = turn as f64).unwrap();
+        assert_eq!(engine.settings().unwrap().volume, turn as f64);
+        engine.set_favorite(id, Kind::Movie, "201", turn % 2 == 1).unwrap();
+        assert_eq!(engine.favorites().unwrap().len(), turn % 2);
+        engine.save_progress(id, &film, turn as f64, 1000.).unwrap();
+        assert_eq!(engine.resume(id, &film).unwrap().unwrap().position, turn as i64);
+    }
+}
+
+#[test]
 fn the_adult_lock_opens_with_its_code_or_the_password_of_a_source() {
     let bench = bench();
     let engine = &bench.engine;
@@ -871,6 +935,120 @@ fn the_adult_lock_leaves_out_what_the_provider_does_not_name() {
     assert!(engine.search(id, "unnamed", &Kind::ALL, 10).unwrap().is_empty());
     assert!(engine.favorites().unwrap().is_empty());
     assert!(matches!(engine.movie(id, "2"), Err(Error::Blocked)));
+}
+
+#[test]
+fn the_home_page_leaves_out_the_same_as_the_rest() {
+    let bench = bench();
+    let film = |id: i64, categories: &[i64], added: Option<i64>| json!({"stream_id": id, "name": format!("Film {id}"), "category_ids": categories, "added": added});
+    let named = json!([
+        {"category_id": "10", "category_name": "Action"}, {"category_id": "11", "category_name": "Films X"},
+        {"category_id": "12", "category_name": "Drama"}
+    ]);
+    let films = vec![
+        film(1, &[10], Some(500)),
+        film(2, &[11], Some(900)),
+        film(3, &[12], Some(500)),
+        // The provider does not name its category.
+        film(5, &[99], Some(700)),
+        film(6, &[10, 12], None),
+        film(7, &[12, 11], Some(600)),
+        film(8, &[10, 99], Some(400)),
+        film(9, &[12], Some(950)),
+    ];
+    bench.provider.json("get_vod_categories", named.clone());
+    bench.provider.json("get_vod_streams", json!(films));
+    let other = Provider::start();
+    other.json("get_vod_categories", named);
+    other.json("get_vod_streams", json!([film(1, &[10], Some(650))]));
+    let (first, engine) = (bench.source(), &bench.engine);
+    let second = engine.add_xtream("Autre", &other.address, USER, PASSWORD).unwrap().id;
+    engine.sync(second, |_| Continue(())).unwrap();
+
+    // Film 1 of the second source is written 0. The last touched comes first.
+    let films_touched = [(first, 9), (first, 6), (second, 1), (first, 8), (first, 5), (first, 2), (first, 1)];
+    for (source, id) in films_touched.into_iter().rev() {
+        let id = id.to_string();
+        engine.set_favorite(source, Kind::Movie, &id, true).unwrap();
+        engine.save_progress(source, &Target::Movie { id }, 100., 1000.).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    // A series with nothing left to watch does not take the place of a film.
+    engine.series(first, "301").unwrap();
+    let last = Target::Episode { series_id: "301".into(), id: "501".into() };
+    engine.save_progress(first, &last, 1000., 1000.).unwrap();
+    for id in ["101", "102", "103"] {
+        engine.channel_watched(first, id).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    // Film 9 is dropped by its provider. Channel 103 never was in the catalogue.
+    bench.provider.json("get_vod_streams", json!(films[..7]));
+    engine.sync(first, |_| Continue(())).unwrap();
+
+    let short = |source: i64, id: &str| if source == second { 0 } else { id.parse::<i64>().unwrap() };
+    let shown = |items: Vec<Item>| items.iter().map(|item| short(item.source_id, &item.id)).collect::<Vec<_>>();
+    let check = |favorites: &[i64], started: &[i64], added: &[i64], channels: &[i64]| {
+        // A shorter answer is the start of the whole one.
+        for limit in [0, 1, 2, 3, 20] {
+            let first_of = |all: &[i64]| all[..limit.min(all.len())].to_vec();
+            assert_eq!(shown(engine.favorites_available(limit).unwrap()), first_of(favorites));
+            let kept = engine.continue_watching_kept(limit).unwrap();
+            assert_eq!(
+                kept.iter().map(|entry| short(entry.source_id, &entry.id)).collect::<Vec<_>>(),
+                first_of(started)
+            );
+            assert_eq!(shown(engine.recently_added(Kind::Movie, limit).unwrap()), first_of(added));
+            assert_eq!(shown(engine.recent_channels(limit).unwrap()), first_of(channels));
+        }
+    };
+    let hide = |on: bool| {
+        for source in [first, second] {
+            engine.hide_category(source, Kind::Movie, "10", on).unwrap();
+        }
+        engine.hide_category(first, Kind::Live, "2", on).unwrap();
+    };
+    check(&[6, 0, 8, 5, 2, 1], &[9, 6, 0, 8, 5, 2, 1], &[2, 5, 0, 7, 1, 3, 8], &[102, 101]);
+    hide(true);
+    check(&[6, 8, 5, 2], &[9, 6, 8, 5, 2], &[2, 5, 7, 3, 8], &[101]);
+    engine.lock_adult("2580").unwrap();
+    check(&[6, 8], &[6, 8], &[3, 8], &[101]);
+    hide(false);
+    check(&[6, 0, 8, 1], &[6, 0, 8, 1], &[0, 1, 3, 8], &[102, 101]);
+}
+
+#[test]
+fn search_finds_what_is_shown_behind_many_matches_left_out() {
+    let bench = bench();
+    // The best 40 matches are for adults, the next 40 have a hidden category.
+    let films: Vec<_> = (1..=100)
+        .map(|id| {
+            let category = if id <= 40 {
+                "11"
+            } else if id <= 80 {
+                "12"
+            } else {
+                "10"
+            };
+            json!({"stream_id": id, "name": format!("Spider {}", "a".repeat(id)), "category_id": category})
+        })
+        .collect();
+    bench.provider.json("get_vod_streams", json!(films));
+    let (id, engine) = (bench.source(), &bench.engine);
+    let check = |shown: std::ops::RangeInclusive<usize>| {
+        let shown: Vec<String> = shown.map(|id| id.to_string()).collect();
+        for limit in [0, 1, 3, 15, 90, 200, u64::MAX] {
+            let found = engine.search(id, "spider", &[Kind::Movie], limit).unwrap();
+            assert_eq!(ids(&found), shown[..shown.len().min(limit as usize)], "{limit}");
+        }
+    };
+    check(1..=100);
+    engine.hide_category(id, Kind::Movie, "11", true).unwrap();
+    check(41..=100);
+    engine.hide_category(id, Kind::Movie, "12", true).unwrap();
+    check(81..=100);
+    engine.hide_category(id, Kind::Movie, "11", false).unwrap();
+    engine.lock_adult("2580").unwrap();
+    check(81..=100);
 }
 
 #[test]

@@ -16,6 +16,7 @@ mod setup;
 mod toaster;
 mod ui;
 mod video;
+mod workers;
 
 use app::App;
 use iptv_core::{Engine, Theme, http::HttpOptions, vault::Vault};

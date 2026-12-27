@@ -7,7 +7,7 @@ use super::{
     shell::TITLE_BAR,
 };
 use crate::{
-    app::{App, Load, Peek},
+    app::{App, Load, Peek, key},
     media::picture,
     motion::{Ease, QUICK, pulsing, watch_pointer, while_on},
     ui::{rgb, *},
@@ -68,8 +68,9 @@ pub fn screen(app: &App, item: Rc<Item>, cx: &mut Context) -> View {
     let offset = cx.state(0.);
     let body = match item.kind {
         Kind::Series => {
-            let show = app.watch(
+            let show = app.watch_page(
                 cx,
+                key(&item),
                 with!([app, item] move || {
                     app.version.get();
                     let (source, id) = (item.source_id, item.id.clone());
@@ -88,8 +89,9 @@ pub fn screen(app: &App, item: Rc<Item>, cx: &mut Context) -> View {
             )
         }
         _ => {
-            let film = app.watch(
+            let film = app.watch_page(
                 cx,
+                key(&item),
                 with!([app, item] move || {
                     app.version.get();
                     let (source, id) = (item.source_id, item.id.clone());

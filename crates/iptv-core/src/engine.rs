@@ -47,7 +47,11 @@ const ADULT_CODE: &str = "adult-code";
 /// those that contact the provider belong on a thread of their own.
 pub struct Engine {
     path: PathBuf,
-    store: Mutex<Store>,
+    /// For what only reads: it never waits for a write.
+    reader: Mutex<Store>,
+    /// Every write but a new catalogue, which has a connection of its own. No
+    /// call holds it along with `reader`.
+    writer: Mutex<Store>,
     vault: Arc<dyn Vault>,
     http: Http,
     syncing: Mutex<HashSet<i64>>,
@@ -214,6 +218,11 @@ impl Default for Settings {
     }
 }
 
+/// Whether a page fetched at `at` is still good.
+fn is_recent(at: i64) -> bool {
+    (0..DETAILS_SECONDS).contains(&(now_ms() / 1000 - at))
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Every write is a transaction: a panic elsewhere left nothing half done.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -224,7 +233,9 @@ impl Engine {
     pub fn open(path: impl AsRef<Path>, vault: Arc<dyn Vault>, http: HttpOptions) -> Result<Self> {
         let path = path.as_ref().to_owned();
         Ok(Self {
-            store: Mutex::new(Store::open(&path)?),
+            // First: it makes or upgrades the database.
+            writer: Mutex::new(Store::open(&path)?),
+            reader: Mutex::new(Store::open_reader(&path)?),
             path,
             vault,
             http: Http::new(http),
@@ -234,7 +245,12 @@ impl Engine {
     }
 
     fn store(&self) -> MutexGuard<'_, Store> {
-        lock(&self.store)
+        lock(&self.reader)
+    }
+
+    /// Also for what reads before it writes, to do both without letting go.
+    fn writer(&self) -> MutexGuard<'_, Store> {
+        lock(&self.writer)
     }
 
     // ------------------------------------------------------------- sources --
@@ -285,14 +301,14 @@ impl Engine {
 
     pub fn rename_source(&self, id: i64, name: &str) -> Result<()> {
         let name = clip(name, 100);
-        if name.is_empty() { Ok(()) } else { self.store().rename_source(id, &name) }
+        if name.is_empty() { Ok(()) } else { self.writer().rename_source(id, &name) }
     }
 
     /// Forgets the source with its catalogue, favourites and progress.
     pub fn remove_source(&self, id: i64) -> Result<()> {
         let row = self.store().source(id)?;
         self.vault.remove(&row.secret)?;
-        self.store().remove_source(id)
+        self.writer().remove_source(id)
     }
 
     /// The subscription, asked of the provider. `None` for an M3U file.
@@ -302,7 +318,7 @@ impl Engine {
             return Ok(None);
         };
         let login = self.xtream(&server, &username, &password)?.login()?;
-        self.store().set_live_formats(id, &login.live_formats)?;
+        self.writer().set_live_formats(id, &login.live_formats)?;
         Ok(Some(login.account))
     }
 
@@ -387,7 +403,7 @@ impl Engine {
         let secret_name = format!("source-{}", hex(&random::<16>()?));
         let source_type = access.source_type();
         self.write_secret(&secret_name, &Secret { key: BASE64.encode(random::<32>()?), access })?;
-        let added = self.store().add_source(&name, source_type, &secret_name, formats);
+        let added = self.writer().add_source(&name, source_type, &secret_name, formats);
         match added {
             Ok(id) => Ok(Source { id, name, source_type, synced_at: None }),
             Err(error) => {
@@ -407,7 +423,7 @@ impl Engine {
             Err(_) => BASE64.encode(random::<32>()?),
         };
         self.write_secret(&row.secret, &Secret { key, access })?;
-        self.store().source_changed(id, source_type, formats)
+        self.writer().source_changed(id, source_type, formats)
     }
 
     fn secret(&self, row: &SourceRow) -> Result<Secret> {
@@ -461,7 +477,7 @@ impl Engine {
                 let client = self.xtream(server, username, password)?;
                 // Panels answer a wrong password with empty lists: ask first.
                 let login = self.http.insist(&mut meter, Progress::default(), || client.login())?;
-                self.store().set_live_formats(id, &login.live_formats)?;
+                self.writer().set_live_formats(id, &login.live_formats)?;
                 reason = ended(&login.account);
                 Box::new(client.catalog(&mut meter).map_err(|error| match error {
                     Error::Rejected | Error::NothingThere | Error::Http(_) | Error::InvalidResponse => {
@@ -484,8 +500,14 @@ impl Engine {
         meter.tell(Progress::of(Step::Saving, &catalog))?;
         let key = cipher(&secret.key)?;
         // A connection of its own: the application goes on reading meanwhile.
-        Store::open(&self.path)?
-            .replace_catalog(id, row.revision, now_ms() / 1000, &catalog, |item, address| seal(&key, item, address))?;
+        Store::open(&self.path)?.replace_catalog(
+            id,
+            row.revision,
+            now_ms() / 1000,
+            &catalog,
+            |item, address| seal(&key, item, address),
+            |item, sealed| unseal(&key, item, sealed),
+        )?;
         Ok(SyncReport {
             live: catalog.live.rows.len(),
             movies: catalog.movies.rows.len(),
@@ -530,11 +552,11 @@ impl Engine {
     }
 
     pub fn pin_category(&self, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<()> {
-        self.store().choose_category(source_id, kind, id, "pinned", on)
+        self.writer().choose_category(source_id, kind, id, "pinned", on)
     }
 
     pub fn hide_category(&self, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<()> {
-        self.store().choose_category(source_id, kind, id, "hidden", on)
+        self.writer().choose_category(source_id, kind, id, "hidden", on)
     }
 
     pub fn items(&self, query: &ItemQuery) -> Result<Vec<Item>> {
@@ -641,6 +663,15 @@ impl Engine {
         Ok(store.category_names(source_id, kind)?.into_iter().find(|(known, _)| known == id).map(|(_, name)| name))
     }
 
+    /// Whether `movie` or `series` answers without asking the provider. A
+    /// channel has no page to ask for.
+    pub fn has_page(&self, source_id: i64, kind: Kind, id: &str) -> Result<bool> {
+        let store = self.store();
+        Ok(kind == Kind::Live
+            || store.source(source_id)?.source.source_type == SourceType::M3u
+            || store.details_at(source_id, kind, id)?.is_some_and(is_recent))
+    }
+
     pub fn movie(&self, source_id: i64, id: &str) -> Result<Movie> {
         self.check_open(&self.store(), source_id, Kind::Movie, id)?;
         let row = self.store().source(source_id)?;
@@ -686,10 +717,9 @@ impl Engine {
         let source_id = row.source.id;
         let kept = self.store().details(source_id, kind, id)?;
         let kept = kept.and_then(|(json, at)| Some((serde_json::from_str::<T>(&json).ok()?, at)));
-        let now = now_ms() / 1000;
         let is_m3u = row.source.source_type == SourceType::M3u;
         let kept = match kept {
-            Some((page, at)) if is_m3u || (0..DETAILS_SECONDS).contains(&(now - at)) => return Ok((page, None)),
+            Some((page, at)) if is_m3u || is_recent(at) => return Ok((page, None)),
             other => other.map(|(page, _)| page),
         };
         let Access::Xtream { server, username, password } = self.secret(row)?.access else {
@@ -698,7 +728,7 @@ impl Engine {
         match fetch(&self.xtream(&server, &username, &password)?) {
             Ok(page) => {
                 if let Ok(json) = serde_json::to_string(&page) {
-                    self.store().set_details(source_id, kind, id, &json, now)?;
+                    self.writer().set_details(source_id, kind, id, &json, now_ms() / 1000)?;
                 }
                 Ok((page, None))
             }
@@ -788,6 +818,22 @@ impl Engine {
         self.saved(FAVORITES)
     }
 
+    /// The latest favourites that the provider still has.
+    pub fn favorites_available(&self, limit: usize) -> Result<Vec<Item>> {
+        let store = self.store();
+        let mut is_open = self.open_ones(&store);
+        let mut kept = Vec::new();
+        for (item, available, _) in store.saved(FAVORITES)? {
+            if kept.len() == limit {
+                break;
+            }
+            if available && is_open(item.source_id, item.kind, &item.id)? {
+                kept.push(item);
+            }
+        }
+        Ok(kept)
+    }
+
     pub fn set_watch_later(&self, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<Before> {
         self.set_saved(WATCH_LATER, source_id, kind, id, on)
     }
@@ -797,7 +843,7 @@ impl Engine {
     }
 
     fn set_saved(&self, list: i64, source_id: i64, kind: Kind, id: &str, on: bool) -> Result<Before> {
-        let store = self.store();
+        let store = self.writer();
         let entry = store.saved(list)?.into_iter().find_map(|(item, _, saved_at)| {
             let same = (item.source_id, item.kind, item.id.as_str()) == (source_id, kind, id);
             same.then_some((item, saved_at))
@@ -813,7 +859,7 @@ impl Engine {
 
     /// Takes back a change to a list or to what was watched.
     pub fn restore(&self, before: Before) -> Result<()> {
-        let mut store = self.store();
+        let mut store = self.writer();
         match before.0 {
             Replaced::Saved { list, source_id, kind, id, entry } => {
                 store.unsave(list, source_id, kind, &id)?;
@@ -871,7 +917,7 @@ impl Engine {
         }
         let duration = duration as i64;
         let position = if duration > 0 { (position as i64).min(duration) } else { position as i64 };
-        let mut store = self.store();
+        let mut store = self.writer();
         let row = match target {
             Target::Live { .. } | Target::CatchUp { .. } => return Ok(()),
             Target::Movie { id } => {
@@ -907,7 +953,7 @@ impl Engine {
     /// Marks episodes watched or not. Those that are not in the series are
     /// ignored.
     pub fn mark_episodes(&self, source_id: i64, series_id: &str, ids: &[&str], watched: bool) -> Result<Before> {
-        let mut store = self.store();
+        let mut store = self.writer();
         let series = kept_series(&store, source_id, series_id)?.ok_or(Error::NotFound)?;
         let known = store.progress_rows(source_id, series_id, None)?;
         let (name, image) = name_and_image(&store, source_id, &series)?;
@@ -963,9 +1009,15 @@ impl Engine {
             let store = self.store();
             let mut is_open = self.open_ones(&store);
             let mut open = Vec::new();
+            let mut unfinished = 0;
             for row in store.recent()? {
+                // A finished episode may have none after it. These always count.
+                if unfinished == limit {
+                    break;
+                }
                 let (kind, id) = title_of(&row);
                 if is_open(row.source_id, kind, id)? {
+                    unfinished += usize::from(!row.resume.completed);
                     open.push(row);
                 }
             }
@@ -1029,7 +1081,7 @@ impl Engine {
 
     /// Remembers that a channel was watched just now.
     pub fn channel_watched(&self, source_id: i64, id: &str) -> Result<()> {
-        self.store().save_channel(source_id, id, now_ms())
+        self.writer().save_channel(source_id, id, now_ms())
     }
 
     /// The channels last watched, from every source, latest first.
@@ -1053,9 +1105,8 @@ impl Engine {
     pub fn recently_added(&self, kind: Kind, limit: usize) -> Result<Vec<Item>> {
         let mut all = Vec::new();
         for source in self.sources()? {
-            let sort = Sort::Recent;
-            let query = ItemQuery { source_id: source.id, kind, category: None, sort, offset: 0, limit: limit as u64 };
-            all.extend(self.items(&query)?.into_iter().filter(|item| item.added.is_some()));
+            let store = self.store();
+            all.extend(store.latest(source.id, kind, limit as u64, &self.veil(&store, source.id, kind)?)?);
         }
         all.sort_by_key(|item| std::cmp::Reverse(item.added));
         all.truncate(limit);
@@ -1071,7 +1122,7 @@ impl Engine {
             // A channel has no progress, and no film an empty id.
             Kind::Live => ("", Some("")),
         };
-        let store = self.store();
+        let store = self.writer();
         let rows = store.progress_rows(source_id, series_id, item_id)?;
         store.forget_progress(source_id, series_id, item_id)?;
         let ids = rows.iter().map(|row| row.item_id.clone()).collect();
@@ -1138,7 +1189,7 @@ impl Engine {
     }
 
     fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<Settings> {
-        let store = self.store();
+        let store = self.writer();
         let mut settings = read_settings(&store)?;
         change(&mut settings);
         settings.volume = if settings.volume.is_finite() { settings.volume.clamp(0., 100.) } else { 100. };
@@ -1157,10 +1208,10 @@ fn title_of(row: &ProgressRow) -> (Kind, &str) {
 /// Whether the restrictions let a title through. One that is not in the
 /// catalogue is out under the adult lock: nothing says it is not for adults.
 fn is_open(store: &Store, source_id: i64, kind: Kind, id: &str, veil: &Veil) -> Result<bool> {
-    match store.item(source_id, kind, id)? {
-        Some(_) => store.is_visible(source_id, kind, id, veil),
-        None => Ok(!veil.locked),
+    if !veil.restricts() {
+        return Ok(true);
     }
+    if store.lists(source_id, kind, id)? { store.passes(source_id, kind, id, veil) } else { Ok(!veil.locked) }
 }
 
 fn read_settings(store: &Store) -> Result<Settings> {
