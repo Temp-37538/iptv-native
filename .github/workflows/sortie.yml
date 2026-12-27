@@ -1,0 +1,51 @@
+name: Sortie
+
+# Une seule fois : publie dans les Releases l'exe deja construit depuis main.
+# Cette branche n'est pas a fusionner.
+on:
+  push:
+    branches: [temp/project-thread-iyqxzk]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: "52172733951"
+      MOTEUR: "52172733970"
+      SHA: 03b31980a58f56877cc43c7a254c4811005269c8
+      EXE: IPTV-1.1.0.exe
+    steps:
+      - name: Wait for the build of main
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq '.head_branch + " " + .head_sha')" = "main $SHA"
+          test "$(gh api "repos/$GH_REPO/actions/runs/$MOTEUR" --jq '.head_branch + " " + .head_sha')" = "main $SHA"
+          gh run watch "$RUN" --exit-status --interval 20 > /dev/null
+          gh run watch "$MOTEUR" --exit-status --interval 20 > /dev/null
+      - name: Fetch the exe
+        run: |
+          set -euo pipefail
+          read -r id digest < <(gh api "repos/$GH_REPO/actions/runs/$RUN/artifacts" --jq ".artifacts[] | select(.name == \"$EXE\") | \"\(.id) \(.digest)\"")
+          gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$EXE"
+          echo "${digest#sha256:}  $EXE" | sha256sum -c -
+          test "$(head -c 2 "$EXE")" = MZ
+      - name: Publish it
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'N'
+          Télécharger `IPTV-1.1.0.exe` et le lancer : rien à installer. Pour mettre à jour la 1.0.0, remplacer l'ancien fichier par celui-ci, les données restent.
+
+          - Chaque onglet se rouvre là où il a été laissé, et changer de thème ne fait plus remonter la page.
+          - Accueil, recherche et favoris plus rapides, même avec un très gros catalogue.
+          - L'appli reste fluide pendant l'actualisation d'une playlist, et n'enregistre que ce qui a changé.
+          - Un fournisseur lent ou muet ne bloque plus les listes ni les affiches ; une fiche déjà vue s'ouvre tout de suite.
+          - Vidéo en pause : l'image n'est plus redessinée sans raison, le processeur travaille beaucoup moins.
+          N
+          gh release create v1.1.0 "$EXE" --target "$SHA" --title "IPTV 1.1.0" --notes-file notes.md --latest
