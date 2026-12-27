@@ -1050,3 +1050,18 @@ fn search_finds_what_is_shown_behind_many_matches_left_out() {
     engine.lock_adult("2580").unwrap();
     check(81..=100);
 }
+
+#[test]
+fn an_image_tells_as_soon_as_its_host_answers() {
+    let bench = bench();
+    bench.provider.set("/poster.png", Reply::Raw(200, "pixels".into()));
+    for (path, expected) in [("poster.png", Some(b"pixels".to_vec())), ("nothing.png", None)] {
+        let mut answered = false;
+        let image = bench.engine.image(&format!("{}/{path}", bench.provider.address), || answered = true);
+        assert_eq!(image.ok(), expected);
+        assert!(answered, "{path}");
+    }
+    let mut answered = false;
+    assert!(bench.engine.image("http://127.0.0.1:1/poster.png", || answered = true).is_err());
+    assert!(!answered);
+}
