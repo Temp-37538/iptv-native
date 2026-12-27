@@ -1,6 +1,6 @@
 //! The look of the site: its colours, its two typefaces, its small parts.
 use crate::{
-    app::{App, List, Load, key},
+    app::{App, List, Load, Peek, key},
     glide::smooth,
     motion::{on_hover, pulsing},
     with,
@@ -473,6 +473,22 @@ pub fn page(offset: Signal<f32>, content: View) -> View {
         .flex_basis(0.)
         .child(content.w_full().px(40.).pt(24.).pb(48.));
     smooth(offset, page)
+}
+
+/// The same while some of its content is still to come.
+pub fn page_to_come(app: &App, ready: impl Fn() -> bool + 'static, offset: Signal<f32>, content: View) -> View {
+    let content = held(app, ready, &offset, content);
+    page(offset, content)
+}
+
+/// `content` as tall as it was left until it is `ready`: what scrolls it opens
+/// at the same place.
+pub fn held(app: &App, ready: impl Fn() -> bool + 'static, offset: &Signal<f32>, content: View) -> View {
+    let height = offset.get_untracked() + app.viewport.get_untracked().1;
+    column()
+        .items_stretch()
+        .child(content.w_full())
+        .reactive_style(move || if ready() { Styles::new() } else { Styles::new().min_h(height) })
 }
 
 #[cfg(test)]

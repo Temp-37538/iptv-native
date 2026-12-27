@@ -4,7 +4,7 @@ use super::{
     parts::*,
 };
 use crate::{
-    app::{App, Load, Route},
+    app::{App, Load, Route, Spot},
     glide::Glide,
     motion::{Ease, on_hover, opening, watch_pointer, while_on},
     ui::{rgb, *},
@@ -65,7 +65,7 @@ fn library(app: &App, cx: &mut Context) -> View {
         .child(titles(app, cx, "Recently added movies", &home.films, POSTER_MIDDLE, title_card))
         .child(titles(app, cx, "Recently added series", &home.series, POSTER_MIDDLE, title_card))
         .child(playlists(app));
-    page(cx.state(0.), content)
+    page(app.offset(Spot::Home), content)
 }
 
 /// Posters are a little narrower in a narrow window.
@@ -90,7 +90,7 @@ fn titles<T: Clone + PartialEq + 'static>(
     middle: f32,
     card: fn(&App, &T, f32) -> View,
 ) -> View {
-    let offset = cx.state(0.);
+    let offset = app.offset(Spot::HomeRow(title));
     let glide = Glide::new(cx, offset.clone());
     switch_or_none(
         with!([list] move || list.get()),

@@ -2,7 +2,7 @@
 //! it, to go from one to the next.
 use super::{cards::content_width, header, parts::*, player, shell::TITLE_BAR};
 use crate::{
-    app::{App, Load, Peek},
+    app::{App, Load, Peek, Spot},
     glide::Glide,
     media::picture,
     ui::{rgb, *},
@@ -47,6 +47,7 @@ pub fn screen(app: &App, first: Rc<Item>, category: Option<String>, cx: &mut Con
             move |engine: &iptv_core::Engine| engine.channels_beside(source, &id, category.as_deref())
         }),
     );
+    let ready = with!([answer] move || !answer.with(Load::waits));
     let channels: Channels = cx.state(Vec::new());
     let effect = app.runtime.effect(with!([channels] move || {
         // Kept while the answer to a change comes: the list does not blink.
@@ -81,7 +82,7 @@ pub fn screen(app: &App, first: Rc<Item>, category: Option<String>, cx: &mut Con
         }
     ));
     let content = column().gap(GAP).items_stretch().child(heading).child(body);
-    page(cx.state(0.), content).on_document_event(with!([app, channels] move |event| {
+    page_to_come(app, ready, app.offset(Spot::Channel), content).on_document_event(with!([app, channels] move |event| {
         let InputEvent::KeyDown { key: Pressed::Character(typed), modifiers, repeat: false } = event else { return };
         if modifiers.alt || modifiers.control || modifiers.meta || app.in_dialog() {
             return;

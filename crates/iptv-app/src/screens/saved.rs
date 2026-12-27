@@ -4,7 +4,7 @@ use super::{
     parts::*,
 };
 use crate::{
-    app::{App, List, Load},
+    app::{App, List, Load, Spot},
     clock,
     media::picture,
     ui::{rgb, *},
@@ -43,7 +43,8 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
         with!([answer] move || matches!(answer.get(), Load::Ready(entries) if entries.is_empty())),
         move |none, _| none.then(|| nothing(list)),
     );
-    let offset = cx.state(0.);
+    let offset = app.offset(if favorites { Spot::Favorites } else { Spot::WatchLater });
+    let ready = with!([answer] move || !answer.with(Load::waits));
     let lines = loaded(
         answer,
         with!([app, offset] move |entries: Rc<Vec<Listed>>, _| {
@@ -66,7 +67,7 @@ pub fn screen(app: &App, favorites: bool, cx: &mut Context) -> View {
         .h_full()
         .items_stretch()
         .child(nothing.absolute().left(0.).top(0.).w_full().h_full())
-        .child(page(offset, content))
+        .child(page_to_come(app, ready, offset, content))
 }
 
 /// `in_columns`, only the lines in sight of the page being built.
