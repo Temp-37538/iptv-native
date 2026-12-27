@@ -620,6 +620,14 @@ impl Store {
         Ok(query.query_row(params![source_id, kind.code(), id], |row| Ok((row.get(0)?, row.get(1)?))).optional()?)
     }
 
+    /// When a page was fetched, without reading it.
+    pub fn details_at(&self, source_id: i64, kind: Kind, id: &str) -> Result<Option<i64>> {
+        let mut query = self
+            .db
+            .prepare_cached("SELECT fetched_at FROM details WHERE source_id = ?1 AND kind = ?2 AND item_id = ?3")?;
+        Ok(query.query_row(params![source_id, kind.code(), id], |row| row.get(0)).optional()?)
+    }
+
     pub fn set_details(&self, source_id: i64, kind: Kind, id: &str, json: &str, now: i64) -> Result<()> {
         self.db.execute(
             "INSERT OR REPLACE INTO details VALUES (?1, ?2, ?3, ?4, ?5)",
