@@ -457,6 +457,93 @@ fn pages_are_kept_and_survive_an_absent_provider() {
     assert_eq!(bench.provider.requests(), ["get_series_info"], "the second time comes from the database");
 }
 
+/// Makes the pages kept old enough to be asked for again. How many.
+fn age_pages(bench: &Bench) -> usize {
+    let database = rusqlite::Connection::open(bench.folder.path().join("iptv.db")).unwrap();
+    database.execute("UPDATE details SET fetched_at = 0", []).unwrap()
+}
+
+#[test]
+fn an_old_page_waits_for_no_provider() {
+    for trouble in [Reply::Silence, Reply::Cut, Reply::Raw(500, String::new())] {
+        let bench = bench();
+        let (id, engine) = (bench.source(), &bench.engine);
+        engine.series(id, "301").unwrap();
+        let film = engine.movie(id, "203").unwrap();
+        age_pages(&bench);
+        bench.provider.requests();
+        bench.provider.set("get_series_info", trouble);
+
+        assert!(engine.has_page(id, Kind::Series, "301").unwrap());
+        assert_eq!(engine.series_kept(id, "301").unwrap().episodes().count(), 4);
+        assert_eq!(engine.movie_kept(id, "203").unwrap(), film);
+        engine.address(id, &episode("402")).unwrap();
+        engine.address(id, &Target::Movie { id: "203".into() }).unwrap();
+        assert!(bench.provider.requests().is_empty());
+
+        // Two openings of the page, one request between them.
+        std::thread::scope(|scope| {
+            let renewals = [(); 2].map(|()| scope.spawn(|| engine.renew_page(id, Kind::Series, "301").unwrap()));
+            assert_eq!(renewals.map(|renewal| renewal.join().unwrap()), [false, false]);
+        });
+        assert!(!engine.renew_page(id, Kind::Series, "301").unwrap(), "it just failed");
+        assert_eq!(engine.series_kept(id, "301").unwrap().episodes().count(), 4);
+        assert_eq!(bench.provider.requests(), ["get_series_info"]);
+    }
+}
+
+#[test]
+fn an_old_page_follows_its_provider_once_renewed() {
+    let bench = bench();
+    let (id, engine) = (bench.source(), &bench.engine);
+    let renew = || engine.renew_page(id, Kind::Series, "301").unwrap();
+    assert!(!renew(), "never read, it is not there to renew");
+    engine.series(id, "301").unwrap();
+    assert!(!renew(), "still recent");
+    assert_eq!(bench.provider.requests(), ["get_series_info"]);
+
+    age_pages(&bench);
+    bench.provider.json("get_series_info", series_info(4));
+    assert!(renew());
+    assert_eq!(engine.series_kept(id, "301").unwrap().episodes().count(), 5);
+    engine.address(id, &episode("404")).unwrap();
+    assert!(!renew(), "recent again");
+    assert_eq!(bench.provider.requests(), ["get_series_info"]);
+}
+
+#[test]
+fn an_episode_is_looked_for_at_the_provider_when_the_old_page_lacks_it() {
+    let bench = bench();
+    let (id, engine) = (bench.source(), &bench.engine);
+    engine.series(id, "301").unwrap();
+    age_pages(&bench);
+    bench.provider.requests();
+    bench.provider.json("get_series_info", series_info(2));
+    engine.address(id, &episode("403")).unwrap();
+    assert!(bench.provider.requests().is_empty(), "removed since, but not known yet");
+    assert!(engine.renew_page(id, Kind::Series, "301").unwrap());
+    assert!(matches!(engine.address(id, &episode("403")), Err(Error::NotFound)));
+
+    age_pages(&bench);
+    bench.provider.json("get_series_info", series_info(3));
+    bench.provider.requests();
+    engine.address(id, &episode("403")).unwrap();
+    assert_eq!(bench.provider.requests(), ["get_series_info"], "added since");
+}
+
+#[test]
+fn an_old_page_that_did_not_change_is_not_shown_again() {
+    let bench = bench();
+    let (id, engine) = (bench.source(), &bench.engine);
+    engine.movie(id, "203").unwrap();
+    age_pages(&bench);
+    bench.provider.requests();
+    for _ in 0..2 {
+        assert!(!engine.renew_page(id, Kind::Movie, "203").unwrap());
+    }
+    assert_eq!(bench.provider.requests(), ["get_vod_info"]);
+}
+
 #[test]
 fn a_film_without_a_page_opens_with_what_the_catalogue_says() {
     let bench = bench();
@@ -587,10 +674,7 @@ fn a_silent_provider_is_waited_for_once() {
         engine.series(id, series).unwrap();
         engine.mark_episodes(id, series, &["401"], true).unwrap();
     }
-    // The pages kept are old enough to be asked for again.
-    let database = rusqlite::Connection::open(bench.folder.path().join("iptv.db")).unwrap();
-    assert_eq!(database.execute("UPDATE details SET fetched_at = 0", []).unwrap(), 2);
-    assert!(!engine.has_page(id, Kind::Series, "301").unwrap());
+    assert_eq!(age_pages(&bench), 2);
     bench.provider.requests();
     bench.provider.set("get_series_info", Reply::Silence);
 
@@ -745,7 +829,11 @@ fn an_m3u_file_is_browsed_and_played() {
     assert_eq!(engine.movie(id, &first(Kind::Movie).id).unwrap().details.name, "Heat");
     assert!(engine.has_page(id, Kind::Movie, &first(Kind::Movie).id).unwrap(), "a file has nothing more to give");
 
-    let show = engine.series(id, &first(Kind::Series).id).unwrap();
+    age_pages(&bench);
+    bench.provider.requests();
+    let show = engine.series_kept(id, &first(Kind::Series).id).unwrap();
+    assert!(!engine.renew_page(id, Kind::Series, &show.id).unwrap());
+    assert!(bench.provider.requests().is_empty(), "the file is the only page there is");
     let episodes: Vec<_> = show.episodes().map(|(_, e)| (e.number, e.title.clone(), e.id.clone())).collect();
     assert_eq!((episodes[0].0, episodes[0].1.as_str()), (1, "Début"));
     let target = Target::Episode { series_id: show.id.clone(), id: episodes[0].2.clone() };

@@ -18,7 +18,7 @@ use std::{
     future::Future,
     ops::{ControlFlow, Deref},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 use zgx::{
@@ -267,6 +267,8 @@ pub struct Shared {
     pub watch_later: Signal<HashSet<Key>>,
     /// Bumped when the catalogue or what was watched changes.
     pub version: Signal<u64>,
+    /// Bumped when a provider changed a page kept for too long.
+    pages: Signal<u64>,
 
     pub home: Home,
     shelves: [Shelf; 3],
@@ -339,6 +341,7 @@ impl App {
             favorites: r.signal(HashSet::new()),
             watch_later: r.signal(HashSet::new()),
             version: r.signal(0),
+            pages: r.signal(0),
             home: Home {
                 ready: r.signal(false),
                 continued: r.signal(Vec::new()),
@@ -446,14 +449,33 @@ impl App {
         self.follow(cx, move || app.run(ask()))
     }
 
-    /// Like `watch`, for what `read_page` reads.
+    /// Like `watch`, for what `read_page` reads. A page kept for too long shows
+    /// at once, and its provider is asked behind it.
     pub fn watch_page<T, W>(&self, cx: &mut Context, page: Key, mut ask: impl FnMut() -> W + 'static) -> Signal<Load<T>>
     where
         T: Send + 'static,
         W: FnOnce(&Engine) -> Result<T, Error> + Send + 'static,
     {
-        let app = self.clone();
-        self.follow(cx, move || app.read_page(page.clone(), ask()))
+        let (app, open) = (self.clone(), Arc::new(()));
+        self.follow(cx, move || {
+            app.pages.get();
+            app.renew_page(page.clone(), Arc::downgrade(&open));
+            app.read_page(page.clone(), ask())
+        })
+    }
+
+    /// Nothing is asked once the page is no longer `open`. Asked before that,
+    /// the answer serves whatever shows the page by then.
+    fn renew_page(&self, page: Key, open: Weak<()>) {
+        let (source, kind, id) = page.clone();
+        let renewed = self.ask(move |engine| Ok(open.strong_count() > 0 && engine.renew_page(source, kind, &id)?));
+        self.when(renewed, move |app, changed| {
+            // A failure leaves the page as it was: nothing to report.
+            if changed == Ok(true) {
+                app.pages.update(|pages| *pages += 1);
+                app.look_around_again(&page);
+            }
+        });
     }
 
     fn follow<T, F>(&self, cx: &mut Context, mut start: impl FnMut() -> F + 'static) -> Signal<Load<T>>
