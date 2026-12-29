@@ -33,18 +33,23 @@ thread_local! {
     static MAXIMIZED: Cell<Option<Window>> = const { Cell::new(None) };
 }
 
-/// Until it is `done`, this thread's windows maximize without a move.
-pub struct Opening(Hook);
+/// Until the first frame, a window of this thread that maximizes is hidden. It
+/// does so without a move until all is `done`.
+pub struct Opening(Cell<Hook>);
 
 impl Opening {
     /// To be called before the window is made: zgx shows it at once.
     pub fn in_place() -> Self {
         // SAFETY: a hook on this thread alone, whose procedure is ours.
-        Self(unsafe { SetWindowsHookExW(WH_CBT, resizes, 0, GetCurrentThreadId()) })
+        Self(Cell::new(unsafe { SetWindowsHookExW(WH_CBT, resizes, 0, GetCurrentThreadId()) }))
     }
 
-    /// Once the window has something to show.
+    /// Once the window has something to show. From then on it is the user who
+    /// maximizes it: hidden again, it would seem to close.
     pub fn show(&self) {
+        // SAFETY: the hook `in_place` set, from the same thread; nothing the
+        // second time.
+        unsafe { UnhookWindowsHookEx(self.0.take()) };
         if let Some(window) = MAXIMIZED.get() {
             set_attribute(window, CLOAK, 0);
         }
@@ -52,8 +57,6 @@ impl Opening {
 
     pub fn done(&self) {
         self.show();
-        // SAFETY: the hook `in_place` set, from the same thread.
-        unsafe { UnhookWindowsHookEx(self.0) };
         if let Some(window) = MAXIMIZED.take() {
             set_attribute(window, NO_TRANSITIONS, 0);
         }
