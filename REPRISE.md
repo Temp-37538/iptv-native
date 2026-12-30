@@ -37,7 +37,7 @@ Tout le travail part de `main`, où les PR 1 à 39 sont fusionnées. Chaque nouv
 - Le verrou adulte se retire avec le code à 4 chiffres choisi en le posant (`screens/adult_lock.rs`), gardé dans le coffre. Code oublié : le mot de passe d'une playlist, ou son adresse M3U complète.
 - Sous le verrou, un titre dont la catégorie n'a pas de nom chez le fournisseur est caché aussi.
 - Une adresse tapée sans `http://` ni `https://` est essayée en `https` seulement. Si le serveur ne le propose pas, l'appli demande d'écrire `http://`, avant tout envoi du compte.
-- Le catalogue de la playlist affichée s'actualise au lancement, puis pendant que l'appli reste ouverte, s'il a plus de 6 h et que rien ne joue.
+- Le catalogue ne s'actualise que si l'utilisateur le demande (bouton à gauche des réglages, menu des playlists, réglages). Seul un catalogue jamais reçu en entier (playlist ajoutée ou compte changé, téléchargement coupé) se télécharge sans clic.
 
 ## Ce que le site a encore, et l'appli non
 
@@ -57,7 +57,7 @@ Les animations passent par `motion.rs` : zgx n'a pas de transitions en Rust. Ses
 - les boutons latéraux de la souris sont `Other(4)` et `Other(5)` ;
 - il ne sait ni cacher le curseur ni mettre la fenêtre en plein écran d'un coup sous Windows : `native.rs` et `native/place.rs` s'en chargent ;
 - sous Windows, il s'arrête tant que l'on déplace ou redimensionne une fenêtre : `native/moving.rs` prend le relais, pour ce qui joue seulement ;
-- sous Windows, l'animation d'ouverture dessine une fenêtre agrandie trop haut : `native/opening.rs` la retire, et cache la fenêtre jusqu'à sa première image.
+- sous Windows, l'animation d'ouverture dessine une fenêtre agrandie trop haut : `native/opening.rs` la retire, et cache la fenêtre jusqu'à sa première image. Pas après : agrandie juste après l'ouverture, elle disparaissait.
 
 Les DLL de Windows ne se cherchent que dans son dossier système : option de l'éditeur de liens dans `build.rs`, puis `native/libraries.rs`, qui y tient aussi le ffmpeg de libmpv. L'essai qui lit une vidéo au milieu de fausses DLL et l'étape « Open it among decoys » le vérifient à chaque version.
 

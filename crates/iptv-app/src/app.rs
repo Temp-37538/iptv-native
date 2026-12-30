@@ -40,9 +40,6 @@ const ACCOUNT_FRESH: Duration = Duration::from_secs(600);
 /// How long a channel is watched before it counts as such.
 const CHANNEL_WATCHED: Duration = Duration::from_secs(5);
 
-/// How often the age of the catalogue shown is looked at.
-const LOOK_AT_AGE: Duration = Duration::from_secs(600);
-
 /// A title, wherever it is listed.
 pub type Key = (i64, Kind, String);
 
@@ -312,9 +309,8 @@ pub struct Shared {
     pub source: Signal<Option<i64>>,
     /// The source being synchronised and how far it is.
     pub syncing: Signal<Option<(i64, String)>>,
-    /// Those to synchronise after it, one at a time, and whether the user is
-    /// told how it went.
-    to_sync: RefCell<VecDeque<(i64, bool)>>,
+    /// Those to synchronise after it, one at a time.
+    to_sync: RefCell<VecDeque<i64>>,
     /// The source whose name or account is being changed.
     pub editing: Signal<Option<Source>>,
     /// The source asked to be deleted, until it is confirmed.
@@ -445,11 +441,10 @@ impl App {
         app.refresh_home();
         if !app.set_up_if_needed()
             && let Some(id) = app.source.get()
-            && app.engine.needs_sync(id).unwrap_or(false)
+            && app.awaits_catalog(id)
         {
             app.sync(id);
         }
-        app.refresh_with_time();
         Ok(app)
     }
 
@@ -919,7 +914,7 @@ impl App {
             return;
         }
         self.use_source(Some(id));
-        if self.engine.needs_sync(id).unwrap_or(false) {
+        if self.awaits_catalog(id) {
             self.sync(id);
         }
     }
@@ -1009,7 +1004,7 @@ impl App {
             self.use_source(Some(id));
         }
         // Even while it refreshes: that one started with the old account.
-        self.queue_sync(id, true);
+        self.queue_sync(id);
     }
 
     pub fn remove_source(&self, id: i64) {
@@ -1034,51 +1029,26 @@ impl App {
                 if now.is_some() {
                     self.tell("This playlist refreshes after the current one.");
                 }
-                self.queue_sync(id, true);
+                self.queue_sync(id);
             }
         }
     }
 
-    fn queue_sync(&self, id: i64, told: bool) {
+    fn queue_sync(&self, id: i64) {
         if !self.is_to_sync(id) {
-            self.to_sync.borrow_mut().push_back((id, told));
+            self.to_sync.borrow_mut().push_back(id);
         }
         self.next_sync();
     }
 
     fn is_to_sync(&self, id: i64) -> bool {
-        self.to_sync.borrow().iter().any(|(waiting, _)| *waiting == id)
+        self.to_sync.borrow().contains(&id)
     }
 
-    /// Refreshes the catalogue shown once it is old, for as long as the app is
-    /// open.
-    fn refresh_with_time(&self) {
-        let app = Rc::downgrade(&self.0);
-        self.tasks.spawn(async move {
-            loop {
-                zgx::timer::sleep(LOOK_AT_AGE).await;
-                let Some(shared) = app.upgrade() else { return };
-                App(shared).refresh_if_old();
-            }
-        });
-    }
-
-    /// Says nothing, and lets what plays have the whole connection.
-    fn refresh_if_old(&self) {
-        let busy = |app: &App| {
-            app.setup.open.get_untracked()
-                || app.syncing.with_untracked(Option::is_some)
-                || app.playback.playing.with_untracked(Option::is_some)
-        };
-        let Some(id) = self.source.get_untracked().filter(|_| !busy(self)) else { return };
-        self.attempt(
-            move |engine| engine.needs_sync(id),
-            move |app, old| {
-                if old == Ok(true) && app.source.get_untracked() == Some(id) && !busy(app) {
-                    app.queue_sync(id, false);
-                }
-            },
-        );
+    /// Whether the catalogue of a source, or of its new account, never came
+    /// whole. An old one is only refreshed when the user asks.
+    pub fn awaits_catalog(&self, id: i64) -> bool {
+        self.sources.with_untracked(|all| all.iter().any(|source| source.id == id && source.synced_at.is_none()))
     }
 
     fn has_source(&self, id: i64) -> bool {
@@ -1091,7 +1061,7 @@ impl App {
             return;
         }
         let next = || self.to_sync.borrow_mut().pop_front();
-        let Some((id, told)) = std::iter::from_fn(next).find(|(id, _)| self.has_source(*id)) else { return };
+        let Some(id) = std::iter::from_fn(next).find(|id| self.has_source(*id)) else { return };
         self.syncing.set(Some((id, "Connecting to the provider".into())));
         let (sender, receiver) = bridge::channel();
         let job = self.ask_behind(move |engine| {
@@ -1117,10 +1087,8 @@ impl App {
             app.refresh_sources();
             match result {
                 Ok(report) => {
-                    if told {
-                        let count = report.live + report.movies + report.series;
-                        app.tell(format!("Catalog refreshed: {} titles", crate::ui::thousands(count as u64)));
-                    }
+                    let count = report.live + report.movies + report.series;
+                    app.tell(format!("Catalog refreshed: {} titles", crate::ui::thousands(count as u64)));
                     // The subscription may have been renewed.
                     app.check_account(id);
                     if app.source.get_untracked() == Some(id) {
@@ -1130,7 +1098,7 @@ impl App {
                     app.changed();
                 }
                 // Deleted meanwhile, or about to be read again: nothing to say.
-                Err(_) if !app.has_source(id) || app.is_to_sync(id) || !told => {}
+                Err(_) if !app.has_source(id) || app.is_to_sync(id) => {}
                 Err(error) => app.warn("Unable to refresh the catalog", error),
             }
             app.next_sync();

@@ -303,8 +303,8 @@ fn progress_of_sync(app: &App) -> View {
     .w_full()
 }
 
-/// The settings and the theme, side by side, then one over the other as the
-/// sidebar folds.
+/// The refresh, the settings and the theme, side by side, then one over the
+/// other as the sidebar folds.
 fn foot(app: &App, open: &Signal<f32>) -> View {
     // From its place in the folded sidebar to its place in the whole one.
     let placed = |view: View, folded: (f32, f32), whole: (f32, f32)| {
@@ -316,6 +316,13 @@ fn foot(app: &App, open: &Signal<f32>) -> View {
                 .top(folded.1 + (whole.1 - folded.1) * part)
         }))
     };
+    let refresh = round(ghost(Icon::Refresh, "Refresh catalog"))
+        .on_click(with!([app] move || {
+            if let Some(id) = app.source.get_untracked() {
+                app.sync(id);
+            }
+        }))
+        .tooltip("Refresh catalog");
     let current = with!([app] move || app.route.get() == Route::Settings);
     let settings = round(ghost(Icon::Settings, "Settings"))
         .reactive_style(move || lit(current()))
@@ -327,9 +334,10 @@ fn foot(app: &App, open: &Signal<f32>) -> View {
         .shrink_0()
         .border_edges(Insets { top: 2., ..Default::default() })
         .border_color(rgb(BORDER))
-        .reactive_style(with!([open] move || Styles::new().h(104. - (104. - HEIGHT) * open.get())))
-        .child(placed(settings, (-16., 14.), (-36., 14.)))
-        .child(placed(theme_button(app), (-16., 54.), (4., 14.)))
+        .reactive_style(with!([open] move || Styles::new().h(144. - (144. - HEIGHT) * open.get())))
+        .child(placed(refresh, (-16., 14.), (-56., 14.)))
+        .child(placed(settings, (-16., 54.), (-16., 14.)))
+        .child(placed(theme_button(app), (-16., 94.), (24., 14.)))
 }
 
 fn round(button: View) -> View {
